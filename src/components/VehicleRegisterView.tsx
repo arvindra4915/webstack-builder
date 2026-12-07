@@ -1,0 +1,2491 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
+import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  Download,
+  Pencil,
+  Plus,
+  Printer,
+  Search,
+  Smartphone,
+  Trash2,
+  TrendingUp,
+  Truck,
+  X,
+} from 'lucide-react';
+import * as XLSX from 'xlsx';
+import type { TranslationKey } from '../i18n/translations.ts';
+import {
+  buildDailyReportPrintableHtml,
+  downloadPrintableReportHtml,
+  isRunningInsideIframe,
+  triggerPrintableIframePrint,
+} from '../lib/dailyReportPrint.ts';
+import { exportVehicleRegisterToExcel } from '../lib/excelUtils.ts';
+import { makeIdempotencyKey } from '../lib/inventoryService.ts';
+import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
+import {
+  computeDailyVehicleReport,
+  computeSmartStockMonitoring,
+} from '../lib/stockLedger.ts';
+import type {
+  Movement,
+  Part,
+  StockBalance,
+  UserProfile,
+  VehicleIssueType,
+  VehicleRegisterEntry,
+} from '../types/rackstock.ts';
+
+const DAILY_REPORT_DATE_KEY = 'rackstock_daily_report_date';
+
+interface VehicleRegisterViewProps {
+  t: (key: TranslationKey) => string;
+  currentUser: UserProfile;
+  parts: Part[];
+  racks: any[];
+  balances: StockBalance[];
+  entries: VehicleRegisterEntry[];
+  movements: Movement[];
+  canOperate: boolean;
+  saving: boolean;
+  onSaveEntries: (
+    items: Array<{
+      idempotencyKey?: string;
+      date: string;
+      vehicleNumber: string;
+      partId: string;
+      partNumber: string;
+      description: string;
+      quantity: number;
+      jobCardNumber: string;
+      issueType?: VehicleIssueType;
+      paidPrice: number;
+      warrantyPrice: number;
+      amcPrice: number;
+      fmsPrice: number;
+      rackId?: string;
+    }>
+  ) => Promise<void>;
+  onUpdateEntry: (
+    entry: VehicleRegisterEntry,
+    updates: {
+      date: string;
+      vehicleNumber: string;
+      jobCardNumber: string;
+      issueType?: VehicleIssueType;
+      quantity: number;
+      paidPrice: number;
+      warrantyPrice: number;
+      amcPrice: number;
+      fmsPrice: number;
+    },
+    idempotencyKey: string
+  ) => Promise<void>;
+  onDeleteEntry: (id: string, vehicleNumber: string) => Promise<void>;
+}
+
+type ReportTab =
+  | 'ledger'
+  | 'dateWise'
+  | 'monthly'
+  | 'financialSummary'
+  | 'smartMonitoring';
+
+interface NewItemRow {
+  id: string;
+  partNumberInput: string;
+  partId: string;
+  description: string;
+  quantity: string;
+  issueType: VehicleIssueType;
+  category: 'paid' | 'warranty' | 'amc' | 'fms';
+  unitPrice: string;
+  rackId: string;
+}
+
+const createEmptyItemRow = (): NewItemRow => ({
+  id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  partNumberInput: '',
+  partId: '',
+  description: '',
+  quantity: '1',
+  issueType: 'FLOOR',
+  category: 'paid',
+  unitPrice: '0',
+  rackId: '',
+});
+
+export function VehicleRegisterView({
+  t,
+  parts,
+  balances,
+  entries,
+  movements,
+  canOperate,
+  saving,
+  onSaveEntries,
+  onUpdateEntry,
+  onDeleteEntry,
+}: VehicleRegisterViewProps) {
+  const [entryFormOpen, setEntryFormOpen] = useState(false);
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [vehicleNumber, setVehicleNumber] = useState('');
+  const [jobCardNumber, setJobCardNumber] = useState('');
+  const [itemRows, setItemRows] = useState<NewItemRow[]>(() => [createEmptyItemRow()]);
+  const [scanningRowIdx, setScanningRowIdx] = useState<number | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [successNotice, setSuccessNotice] = useState<string | null>(null);
+
+  // Edit Job Card entry modal state (adjusts inventory atomically by difference)
+  const [editEntry, setEditEntry] = useState<VehicleRegisterEntry | null>(null);
+  const [editDate, setEditDate] = useState('');
+  const [editVehicleNumber, setEditVehicleNumber] = useState('');
+  const [editJobCardNumber, setEditJobCardNumber] = useState('');
+  const [editQuantity, setEditQuantity] = useState('1');
+  const [editIssueType, setEditIssueType] = useState<VehicleIssueType>('FLOOR');
+  const [editCategory, setEditCategory] = useState<'paid' | 'warranty' | 'amc' | 'fms'>('paid');
+  const [editUnitPrice, setEditUnitPrice] = useState('0');
+  const [editIdempotencyKey, setEditIdempotencyKey] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+
+  // Filters & Reports state (Exactly 5 tabs)
+  const [activeTab, setActiveTab] = useState<ReportTab>('ledger');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterVehicle, setFilterVehicle] = useState('');
+  const [filterJobCard, setFilterJobCard] = useState('');
+  const [filterCategory, setFilterCategory] = useState<string>('all');
+  const [filterIssueType, setFilterIssueType] = useState<'all' | VehicleIssueType>('all');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+
+  // Daily Report / Daily Vehicle Summary state (persisted selected date + compact print/screenshot view)
+  const [dailyReportDate, setDailyReportDate] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem(DAILY_REPORT_DATE_KEY);
+      if (saved && /^\d{4}-\d{2}-\d{2}$/.test(saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return new Date().toISOString().slice(0, 10);
+  });
+  const [compactDailyView, setCompactDailyView] = useState(false);
+  const [dailyPrintPreviewOpen, setDailyPrintPreviewOpen] = useState(false);
+  const [printFeedback, setPrintFeedback] = useState<string | null>(null);
+
+  const handlePrintDailyReport = async (autoTriggerOsDialog = true) => {
+    setPrintFeedback(null);
+    setDailyPrintPreviewOpen(true);
+
+    if (!autoTriggerOsDialog) return;
+
+    const html = buildDailyReportPrintableHtml({
+      reportDate: dailyReportDate,
+      rows: dailyVehicleSummary.rows,
+      totals: dailyVehicleSummary.totals,
+    });
+
+    if (isRunningInsideIframe()) {
+      setPrintFeedback(
+        'Preview mode mein browser direct Print dialog block karta hai. Neeche "Download Printable Report" dabakar Chrome mein kholein aur turant Print / Save PDF karein, ya app ko Published link par kholein.'
+      );
+      return;
+    }
+
+    const ok = await triggerPrintableIframePrint(html);
+    if (!ok) {
+      setPrintFeedback(
+        'Direct print dialog open nahi ho paya. Neeche "Download Printable Report" use karke Print / Save PDF karein.'
+      );
+    }
+  };
+
+  const handleTriggerPrintFromModal = async () => {
+    setPrintFeedback(null);
+    const html = buildDailyReportPrintableHtml({
+      reportDate: dailyReportDate,
+      rows: dailyVehicleSummary.rows,
+      totals: dailyVehicleSummary.totals,
+    });
+    const ok = await triggerPrintableIframePrint(html);
+    if (!ok) {
+      setPrintFeedback(
+        'Is preview window mein browser OS Print popup block kar raha hai. "Download Printable Report" par click karein aur download file khol kar Print / Save PDF karein.'
+      );
+    }
+  };
+
+  const handleDownloadPrintableDailyReport = () => {
+    const html = buildDailyReportPrintableHtml({
+      reportDate: dailyReportDate,
+      rows: dailyVehicleSummary.rows,
+      totals: dailyVehicleSummary.totals,
+    });
+    downloadPrintableReportHtml(html, dailyReportDate);
+    setPrintFeedback('Printable report download ho gayi hai. File open karke Print / Save PDF kar sakte hain.');
+  };
+
+  const handleDailyReportDateChange = (nextDate: string) => {
+    setDailyReportDate(nextDate);
+    try {
+      if (nextDate) {
+        window.localStorage.setItem(DAILY_REPORT_DATE_KEY, nextDate);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  // Smart Monitoring state
+  const [smartDaysWindow, setSmartDaysWindow] = useState<'7' | '30' | '90' | 'custom'>('30');
+  const [smartFromDate, setSmartFromDate] = useState('');
+  const [smartToDate, setSmartToDate] = useState('');
+  const [supplierLeadTime, setSupplierLeadTime] = useState<number>(7);
+  const [smartSearch, setSmartSearch] = useState('');
+  const [smartStatusFilter, setSmartStatusFilter] = useState<string>('all');
+
+  const openEditModal = (entry: VehicleRegisterEntry) => {
+    let cat: 'paid' | 'warranty' | 'amc' | 'fms' = 'paid';
+    let price = entry.paidPrice;
+    if (entry.warrantyPrice > 0) {
+      cat = 'warranty';
+      price = entry.warrantyPrice;
+    } else if (entry.amcPrice > 0) {
+      cat = 'amc';
+      price = entry.amcPrice;
+    } else if (entry.fmsPrice > 0) {
+      cat = 'fms';
+      price = entry.fmsPrice;
+    }
+    setEditEntry(entry);
+    setEditDate(entry.date);
+    setEditVehicleNumber(entry.vehicleNumber);
+    setEditJobCardNumber(entry.jobCardNumber);
+    setEditQuantity(String(entry.quantity));
+    setEditIssueType(entry.issueType === 'OTC' ? 'OTC' : 'FLOOR');
+    setEditCategory(cat);
+    setEditUnitPrice(String(price));
+    setEditIdempotencyKey(makeIdempotencyKey('jc_edit'));
+    setEditError(null);
+  };
+
+  const handleUpdateSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editEntry) return;
+    setEditError(null);
+
+    const vNum = editVehicleNumber.trim().toUpperCase();
+    const jNum = editJobCardNumber.trim().toUpperCase();
+    const nextQty = Number(editQuantity);
+    const nextPrice = Math.max(0, Number(editUnitPrice) || 0);
+
+    if (!editDate) {
+      setEditError('Date is required.');
+      return;
+    }
+    if (!vNum || !jNum) {
+      setEditError('Vehicle Number and Job Card Number are required.');
+      return;
+    }
+    if (!Number.isFinite(nextQty) || nextQty <= 0) {
+      setEditError('Quantity must be greater than zero.');
+      return;
+    }
+
+    const delta = nextQty - editEntry.quantity;
+    if (delta > 0) {
+      const matchedBal = editEntry.rackId
+        ? balances.find((b) => b.partId === editEntry.partId && b.rackId === editEntry.rackId)
+        : balances
+            .filter((b) => b.partId === editEntry.partId && b.currentBalance > 0)
+            .sort((a, b) => b.currentBalance - a.currentBalance)[0];
+      const avail = matchedBal?.currentBalance ?? 0;
+      if (avail < delta) {
+        setEditError(
+          `Insufficient stock to increase quantity by ${delta}. Available in ${
+            matchedBal?.rackCode ?? editEntry.rackCode ?? 'rack'
+          }: ${avail}.`
+        );
+        return;
+      }
+    }
+
+    try {
+      await onUpdateEntry(
+        editEntry,
+        {
+          date: editDate,
+          vehicleNumber: vNum,
+          jobCardNumber: jNum,
+          issueType: editIssueType,
+          quantity: nextQty,
+          paidPrice: editCategory === 'paid' ? nextPrice : 0,
+          warrantyPrice: editCategory === 'warranty' ? nextPrice : 0,
+          amcPrice: editCategory === 'amc' ? nextPrice : 0,
+          fmsPrice: editCategory === 'fms' ? nextPrice : 0,
+        },
+        editIdempotencyKey || makeIdempotencyKey('jc_edit')
+      );
+      setEditEntry(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Failed to update job card entry.');
+    }
+  };
+
+  const toggleEntryForm = () => {
+    if (entryFormOpen) {
+      setEntryFormOpen(false);
+      return;
+    }
+    setDate(new Date().toISOString().slice(0, 10));
+    setFormError(null);
+    setSuccessNotice(null);
+    if (itemRows.length === 0) {
+      setItemRows([createEmptyItemRow()]);
+    }
+    setEntryFormOpen(true);
+  };
+
+  const addItemRows = (count = 1) => {
+    setItemRows((prev) => [
+      ...prev,
+      ...Array.from({ length: count }, () => createEmptyItemRow()),
+    ]);
+  };
+
+  const removeItemRow = (idx: number) => {
+    if (itemRows.length <= 1) {
+      setItemRows([createEmptyItemRow()]);
+      return;
+    }
+    setItemRows((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const updateItemRow = (idx: number, updates: Partial<NewItemRow>) => {
+    setItemRows((prev) =>
+      prev.map((r, i) => {
+        if (i !== idx) return r;
+        const next = { ...r, ...updates };
+        if (updates.partNumberInput !== undefined) {
+          const typed = updates.partNumberInput.trim().toLowerCase();
+          const found = parts.find(
+            (p) =>
+              p.partNumber.toLowerCase() === typed ||
+              p.barcode.toLowerCase() === typed
+          );
+          if (found) {
+            next.partId = found.id;
+            next.description = found.description;
+            const partBals = balances.filter((b) => b.partId === found.id && b.currentBalance > 0);
+            const bestRack = partBals.sort((a, b) => b.currentBalance - a.currentBalance)[0];
+            next.rackId = bestRack?.rackId ?? '';
+          } else {
+            next.partId = '';
+            next.description = '';
+            next.rackId = '';
+          }
+        }
+        return next;
+      })
+    );
+  };
+
+  const handleSelectAutocomplete = (idx: number, part: Part) => {
+    const partBals = balances.filter((b) => b.partId === part.id && b.currentBalance > 0);
+    const bestRack = partBals.sort((a, b) => b.currentBalance - a.currentBalance)[0];
+    setItemRows((prev) =>
+      prev.map((r, i) => {
+        if (i !== idx) return r;
+        return {
+          ...r,
+          partNumberInput: part.partNumber,
+          partId: part.id,
+          description: part.description,
+          rackId: bestRack?.rackId ?? '',
+        };
+      })
+    );
+  };
+
+  const entryDraftTotals = useMemo(() => {
+    let filledCount = 0;
+    let totalQty = 0;
+    let grandTotal = 0;
+    for (const row of itemRows) {
+      if (row.partNumberInput.trim()) filledCount += 1;
+      const q = Math.max(0, Number(row.quantity) || 0);
+      const p = Math.max(0, Number(row.unitPrice) || 0);
+      if (row.partNumberInput.trim()) {
+        totalQty += q;
+        grandTotal += q * p;
+      }
+    }
+    return { filledCount, totalQty, grandTotal };
+  }, [itemRows]);
+
+  const handleSaveEntries = async (e: FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    setSuccessNotice(null);
+    const vNum = vehicleNumber.trim().toUpperCase();
+    const jNum = jobCardNumber.trim().toUpperCase();
+    if (!date) {
+      setFormError('Date is required');
+      return;
+    }
+    if (!vNum) {
+      setFormError('Vehicle Number is required');
+      return;
+    }
+    if (!jNum) {
+      setFormError('Job Card Number is required');
+      return;
+    }
+
+    const activeRows = itemRows.filter(
+      (row) =>
+        row.partNumberInput.trim() !== '' ||
+        (Number(row.unitPrice) || 0) > 0 ||
+        (Number(row.quantity) || 1) !== 1
+    );
+
+    if (activeRows.length === 0) {
+      setFormError('Please enter at least one Part Number.');
+      return;
+    }
+
+    const payload: Array<{
+      idempotencyKey?: string;
+      date: string;
+      vehicleNumber: string;
+      partId: string;
+      partNumber: string;
+      description: string;
+      quantity: number;
+      jobCardNumber: string;
+      issueType?: VehicleIssueType;
+      paidPrice: number;
+      warrantyPrice: number;
+      amcPrice: number;
+      fmsPrice: number;
+      rackId?: string;
+    }> = [];
+
+    const partNumMap = new Map(parts.map((p) => [p.partNumber.trim().toUpperCase(), p]));
+    const requestedByPartRack = new Map<string, number>();
+
+    for (let i = 0; i < activeRows.length; i++) {
+      const row = activeRows[i];
+      const typedNum = row.partNumberInput.trim().toUpperCase();
+      if (!typedNum) {
+        setFormError(`Row ${i + 1}: Part Number is required.`);
+        return;
+      }
+
+      const part = partNumMap.get(typedNum) ?? parts.find((p) => p.barcode.trim().toUpperCase() === typedNum);
+      if (!part) {
+        setFormError(`Row ${i + 1}: Part Not Found ("${row.partNumberInput}"). Please enter a valid existing Part Number.`);
+        return;
+      }
+
+      const qty = Number(row.quantity) || 0;
+      if (qty <= 0) {
+        setFormError(`Row ${i + 1}: Quantity must be greater than zero.`);
+        return;
+      }
+
+      const partBals = balances.filter((b) => b.partId === part.id && b.currentBalance > 0);
+      const totalAvail = partBals.reduce((acc, b) => acc + b.currentBalance, 0);
+      const targetBal = row.rackId
+        ? partBals.find((b) => b.rackId === row.rackId)
+        : partBals.sort((a, b) => b.currentBalance - a.currentBalance)[0];
+
+      if (totalAvail <= 0 || !targetBal || targetBal.currentBalance <= 0) {
+        setFormError(`Row ${i + 1}: Part ${part.partNumber} is out of stock (Available: 0). Issue blocked.`);
+        return;
+      }
+
+      const rackKey = `${part.id}__${targetBal.rackId}`;
+      const prevRequested = requestedByPartRack.get(rackKey) ?? 0;
+      const cumulativeRequested = prevRequested + qty;
+
+      if (targetBal.currentBalance < cumulativeRequested) {
+        setFormError(
+          `Row ${i + 1}: Total requested quantity (${cumulativeRequested}) exceeds available stock (${targetBal.currentBalance}) for part ${part.partNumber} in Rack ${targetBal.rackCode}.`
+        );
+        return;
+      }
+
+      requestedByPartRack.set(rackKey, cumulativeRequested);
+
+      const price = Math.max(0, Number(row.unitPrice) || 0);
+
+      payload.push({
+        idempotencyKey: `veh_${row.id}`,
+        date,
+        vehicleNumber: vNum,
+        partId: part.id,
+        partNumber: part.partNumber,
+        description: part.description,
+        quantity: qty,
+        jobCardNumber: jNum,
+        issueType: row.issueType,
+        paidPrice: row.category === 'paid' ? price : 0,
+        warrantyPrice: row.category === 'warranty' ? price : 0,
+        amcPrice: row.category === 'amc' ? price : 0,
+        fmsPrice: row.category === 'fms' ? price : 0,
+        rackId: targetBal.rackId,
+      });
+    }
+
+    try {
+      await onSaveEntries(payload);
+      setSuccessNotice(
+        `Successfully issued ${payload.length} part(s) for vehicle ${vNum} (JC: ${jNum}). Stock deducted atomically.`
+      );
+      setVehicleNumber('');
+      setJobCardNumber('');
+      setItemRows([createEmptyItemRow()]);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save vehicle entries');
+    }
+  };
+
+  // Filtered entries for All Records (ledger) with Vehicle-wise and Job Card-wise filtering retained
+  const filteredEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return entries.filter((e) => {
+      if (filterVehicle && e.vehicleNumber !== filterVehicle) return false;
+      if (filterJobCard && e.jobCardNumber !== filterJobCard) return false;
+      if (fromDate && e.date < fromDate) return false;
+      if (toDate && e.date > toDate) return false;
+      if (filterIssueType !== 'all' && e.issueType !== filterIssueType) return false;
+      if (filterCategory !== 'all') {
+        if (filterCategory === 'paid' && e.paidPrice <= 0) return false;
+        if (filterCategory === 'warranty' && e.warrantyPrice <= 0) return false;
+        if (filterCategory === 'amc' && e.amcPrice <= 0) return false;
+        if (filterCategory === 'fms' && e.fmsPrice <= 0) return false;
+      }
+      if (q) {
+        const hit =
+          e.vehicleNumber.toLowerCase().includes(q) ||
+          e.jobCardNumber.toLowerCase().includes(q) ||
+          e.partNumber.toLowerCase().includes(q) ||
+          e.description.toLowerCase().includes(q) ||
+          (e.issueType ?? '').toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [entries, searchQuery, filterVehicle, filterJobCard, filterCategory, filterIssueType, fromDate, toDate]);
+
+  // Daily Vehicle Summary Data for Daily Reports (dateWise)
+  const dailyVehicleSummary = useMemo(() => {
+    const targetDate = dailyReportDate || new Date().toISOString().slice(0, 10);
+    return computeDailyVehicleReport(entries, targetDate);
+  }, [entries, dailyReportDate]);
+
+  // Monthly Report Summary Data (monthly)
+  const monthlySummary = useMemo(() => {
+    const map = new Map<string, {
+      month: string;
+      totalQty: number;
+      paid: number;
+      warranty: number;
+      amc: number;
+      fms: number;
+    }>();
+
+    for (const e of entries) {
+      const monthKey = (e.date ?? '').slice(0, 7) || 'Unknown';
+      const existing = map.get(monthKey) ?? {
+        month: monthKey,
+        totalQty: 0,
+        paid: 0,
+        warranty: 0,
+        amc: 0,
+        fms: 0,
+      };
+
+      existing.totalQty += e.quantity;
+      if (e.paidPrice > 0) existing.paid += e.quantity * e.paidPrice;
+      if (e.warrantyPrice > 0) existing.warranty += e.quantity * e.warrantyPrice;
+      if (e.amcPrice > 0) existing.amc += e.quantity * e.amcPrice;
+      if (e.fmsPrice > 0) existing.fms += e.quantity * e.fmsPrice;
+
+      map.set(monthKey, existing);
+    }
+
+    const rows = Array.from(map.values())
+      .sort((a, b) => b.month.localeCompare(a.month))
+      .map((r) => ({
+        ...r,
+        grandTotal: r.paid + r.warranty + r.amc + r.fms,
+      }));
+
+    let totalQty = 0;
+    let paid = 0;
+    let warranty = 0;
+    let amc = 0;
+    let fms = 0;
+    let grandTotal = 0;
+
+    for (const r of rows) {
+      totalQty += r.totalQty;
+      paid += r.paid;
+      warranty += r.warranty;
+      amc += r.amc;
+      fms += r.fms;
+      grandTotal += r.grandTotal;
+    }
+
+    return { rows, totals: { totalQty, paid, warranty, amc, fms, grandTotal } };
+  }, [entries]);
+
+  // Financial Summary Data (financialSummary)
+  const financialTotals = useMemo(() => {
+    let paidAmt = 0;
+    let warrantyAmt = 0;
+    let amcAmt = 0;
+    let fmsAmt = 0;
+    let totalQty = 0;
+
+    for (const e of entries) {
+      totalQty += e.quantity;
+      if (e.paidPrice > 0) paidAmt += e.quantity * e.paidPrice;
+      if (e.warrantyPrice > 0) warrantyAmt += e.quantity * e.warrantyPrice;
+      if (e.amcPrice > 0) amcAmt += e.quantity * e.amcPrice;
+      if (e.fmsPrice > 0) fmsAmt += e.quantity * e.fmsPrice;
+    }
+    const grandTotal = paidAmt + warrantyAmt + amcAmt + fmsAmt;
+    return { totalQty, paidAmt, warrantyAmt, amcAmt, fmsAmt, grandTotal };
+  }, [entries]);
+
+  const uniqueVehicles = useMemo(
+    () => Array.from(new Set(entries.map((e) => e.vehicleNumber))).sort(),
+    [entries]
+  );
+  const uniqueJobCards = useMemo(
+    () => Array.from(new Set(entries.map((e) => e.jobCardNumber))).sort(),
+    [entries]
+  );
+
+  const totals = useMemo(() => {
+    let qty = 0;
+    let paidAmt = 0;
+    let warrantyAmt = 0;
+    let amcAmt = 0;
+    let fmsAmt = 0;
+    for (const e of filteredEntries) {
+      qty += e.quantity;
+      if (e.paidPrice > 0) paidAmt += e.quantity * e.paidPrice;
+      if (e.warrantyPrice > 0) warrantyAmt += e.quantity * e.warrantyPrice;
+      if (e.amcPrice > 0) amcAmt += e.quantity * e.amcPrice;
+      if (e.fmsPrice > 0) fmsAmt += e.quantity * e.fmsPrice;
+    }
+    const grandTotal = paidAmt + warrantyAmt + amcAmt + fmsAmt;
+    return { qty, paidAmt, warrantyAmt, amcAmt, fmsAmt, grandTotal };
+  }, [filteredEntries]);
+
+  // Smart Monitoring Analytics computation (excludes transfers, deletes, reversals & duplicates)
+  const smartAnalysis = useMemo(() => {
+    let daysWindow = 30;
+    const nowIso = new Date().toISOString().slice(0, 10);
+    let cutoffDate = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    let endDate: string | undefined;
+
+    if (smartDaysWindow === '7') {
+      daysWindow = 7;
+      cutoffDate = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+    } else if (smartDaysWindow === '90') {
+      daysWindow = 90;
+      cutoffDate = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+    } else if (smartDaysWindow === 'custom' && smartFromDate) {
+      cutoffDate = smartFromDate;
+      endDate = smartToDate || nowIso;
+      const diff = Math.max(
+        1,
+        Math.round((new Date(endDate).getTime() - new Date(smartFromDate).getTime()) / 86400000)
+      );
+      daysWindow = diff;
+    }
+
+    const computed = computeSmartStockMonitoring({
+      parts,
+      balances,
+      movements,
+      cutoffDate,
+      endDate,
+      daysWindow,
+      leadTimeDays: supplierLeadTime,
+    });
+
+    const filteredItems = computed.items.filter((item) => {
+      if (smartStatusFilter === 'fast_moving' && item.movementClass !== 'fast_moving') return false;
+      if (smartStatusFilter === 'slow_moving' && item.movementClass !== 'slow_moving') return false;
+      if (smartStatusFilter === 'non_moving' && item.movementClass !== 'non_moving') return false;
+      if (smartStatusFilter === 'low_stock' && !item.isLowStock) return false;
+      if (smartStatusFilter === 'out_of_stock' && !item.isOutOfStock) return false;
+
+      if (smartSearch) {
+        const q = smartSearch.toLowerCase();
+        const hit =
+          item.part.partNumber.toLowerCase().includes(q) ||
+          item.part.description.toLowerCase().includes(q) ||
+          item.part.category.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+
+    return {
+      items: filteredItems,
+      counts: computed.counts,
+      daysWindow: computed.daysWindow,
+    };
+  }, [parts, balances, movements, smartDaysWindow, smartFromDate, smartToDate, supplierLeadTime, smartSearch, smartStatusFilter]);
+
+  const handleExport = () => {
+    if (activeTab === 'smartMonitoring') {
+      const rows = smartAnalysis.items.map((i) => ({
+        'Part Number': i.part.partNumber,
+        'Part Description': i.part.description,
+        'Category': i.part.category,
+        'Current Stock': i.currentStock,
+        'Total Issued': i.totalIssued,
+        'Last Issue Date': i.lastIssueDate,
+        'Avg Daily Usage': i.avgDailyUsage,
+        'Status': i.status,
+        'Suggested Reorder Qty': i.suggestedReorder,
+      }));
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Smart Stock Monitoring');
+      XLSX.writeFile(wb, 'rackstock-smart-monitoring.xlsx');
+      return;
+    }
+
+    if (activeTab === 'dateWise') {
+      const exportRows = dailyVehicleSummary.rows.map((r) => ({
+        'Date': r.date,
+        'Vehicle Number': r.vehicleNumber,
+        'Job Card Number': r.jobCardNumber,
+        'Paid': r.paid,
+        'Warranty': r.warranty,
+        'AMC': r.amc,
+        'FMS': r.fms,
+        'Grand Total': r.grandTotal,
+      }));
+      exportRows.push({
+        'Date': 'TOTAL',
+        'Vehicle Number': '',
+        'Job Card Number': '',
+        'Paid': dailyVehicleSummary.totals.paid,
+        'Warranty': dailyVehicleSummary.totals.warranty,
+        'AMC': dailyVehicleSummary.totals.amc,
+        'FMS': dailyVehicleSummary.totals.fms,
+        'Grand Total': dailyVehicleSummary.totals.grandTotal,
+      });
+      const ws = XLSX.utils.json_to_sheet(exportRows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, `Daily_Summary_${dailyReportDate}`);
+      XLSX.writeFile(wb, `RackStock_Daily_Vehicle_Report_${dailyReportDate}.xlsx`);
+      return;
+    }
+
+    if (activeTab === 'monthly') {
+      const exportRows = monthlySummary.rows.map((r) => ({
+        'Month': r.month,
+        'Total Quantity': r.totalQty,
+        'Paid': r.paid,
+        'Warranty': r.warranty,
+        'AMC': r.amc,
+        'FMS': r.fms,
+        'Grand Total': r.grandTotal,
+      }));
+      exportRows.push({
+        'Month': 'TOTAL',
+        'Total Quantity': monthlySummary.totals.totalQty,
+        'Paid': monthlySummary.totals.paid,
+        'Warranty': monthlySummary.totals.warranty,
+        'AMC': monthlySummary.totals.amc,
+        'FMS': monthlySummary.totals.fms,
+        'Grand Total': monthlySummary.totals.grandTotal,
+      });
+      const ws = XLSX.utils.json_to_sheet(exportRows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Monthly_Report');
+      XLSX.writeFile(wb, 'RackStock_Monthly_Report.xlsx');
+      return;
+    }
+
+    if (activeTab === 'financialSummary') {
+      const exportRows = [
+        { 'Metric': 'Total Entries', 'Value': entries.length },
+        { 'Metric': 'Total Quantity Issued', 'Value': financialTotals.totalQty },
+        { 'Metric': 'Paid Amount', 'Value': financialTotals.paidAmt },
+        { 'Metric': 'Warranty Amount', 'Value': financialTotals.warrantyAmt },
+        { 'Metric': 'AMC Amount', 'Value': financialTotals.amcAmt },
+        { 'Metric': 'FMS Amount', 'Value': financialTotals.fmsAmt },
+        { 'Metric': 'Grand Total', 'Value': financialTotals.grandTotal },
+      ];
+      const ws = XLSX.utils.json_to_sheet(exportRows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Financial_Summary');
+      XLSX.writeFile(wb, 'RackStock_Financial_Summary.xlsx');
+      return;
+    }
+
+    exportVehicleRegisterToExcel(filteredEntries, `Vehicle_Register_${activeTab}.xlsx`);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="rs-reveal flex flex-col sm:flex-row sm:items-end justify-between gap-4 print:hidden">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
+            <Truck className="w-7 h-7 text-blue-700 dark:text-blue-400" />
+            <span>{t('vehicleRegisterTitle')}</span>
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            {t('vehicleRegisterSubtitle')}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleExport}
+            className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            <span>
+              {activeTab === 'smartMonitoring'
+                ? 'Export Reorder Excel'
+                : activeTab === 'dateWise'
+                ? 'Export Daily Report'
+                : activeTab === 'monthly'
+                ? 'Export Monthly Excel'
+                : activeTab === 'financialSummary'
+                ? 'Export Financial Excel'
+                : t('exportVehicleExcel')}
+            </span>
+          </button>
+
+          {canOperate && (
+            <button
+              type="button"
+              onClick={toggleEntryForm}
+              className={`min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap ${
+                entryFormOpen
+                  ? 'rs-btn-secondary'
+                  : 'rs-btn-primary'
+              }`}
+            >
+              {entryFormOpen ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              <span>{entryFormOpen ? t('close') : t('addVehicleEntry')}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Inline Row-Wise Multi-Part Vehicle Issue Entry Panel (No Pop-up) */}
+      {canOperate && entryFormOpen && (
+        <div className="rs-reveal rs-surface border-blue-200/80 dark:border-blue-900/70 rounded-2xl overflow-hidden print:hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 bg-blue-50/50 dark:bg-blue-950/20 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Truck className="w-5 h-5 text-blue-700 dark:text-blue-400" />
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {t('addVehicleEntry')}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Enter Vehicle & Job Card once, then add as many part rows as needed.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 text-xs font-mono">
+              <span className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300">
+                Parts: <strong>{entryDraftTotals.filledCount}</strong> / {itemRows.length}
+              </span>
+              <span className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300">
+                Qty: <strong>{entryDraftTotals.totalQty}</strong>
+              </span>
+              <span className="px-2.5 py-1 rounded-md bg-blue-700 text-white font-semibold">
+                Total: ₹{entryDraftTotals.grandTotal.toLocaleString()}
+              </span>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveEntries} className="p-5 space-y-5">
+            {formError && (
+              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-900 dark:text-red-200 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{formError}</span>
+              </div>
+            )}
+
+            {successNotice && (
+              <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{successNotice}</span>
+              </div>
+            )}
+
+            {/* Common Vehicle & Job Card Header */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {t('date')} *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {t('vehicleNumber')} *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={vehicleNumber}
+                  onChange={(e) => setVehicleNumber(e.target.value)}
+                  placeholder=""
+                  className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono uppercase"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {t('jobCardNumber')} *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={jobCardNumber}
+                  onChange={(e) => setJobCardNumber(e.target.value)}
+                  placeholder=""
+                  className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono uppercase"
+                />
+              </div>
+            </div>
+
+            {/* Row-Wise Parts Table */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                  Parts List (Row-Wise Entry)
+                </h3>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => addItemRows(1)}
+                    className="min-h-[34px] px-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/70 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{t('addRow')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addItemRows(5)}
+                    className="min-h-[34px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>5 Rows</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                        <th className="py-2.5 pl-3 pr-2 w-10 text-center">#</th>
+                        <th className="py-2.5 px-2 min-w-[210px]">{t('partNumber')} *</th>
+                        <th className="py-2.5 px-2 min-w-[180px]">{t('partDescription')} & Stock</th>
+                        <th className="py-2.5 px-2 w-28">Rack</th>
+                        <th className="py-2.5 px-2 whitespace-nowrap">{t('quantity')} *</th>
+                        <th className="py-2.5 px-2 w-[108px] whitespace-nowrap">FLOOR / OTC</th>
+                        <th className="py-2.5 px-2 w-[124px]">Category</th>
+                        <th className="py-2.5 px-2 min-w-[150px]">Unit Price (₹)</th>
+                        <th className="py-2.5 px-2 w-[96px] text-right">Amount</th>
+                        <th className="py-2.5 pl-2 pr-3 w-11 text-center"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {itemRows.map((row, idx) => {
+                        const typed = row.partNumberInput.trim().toLowerCase();
+                        const matchedPart = typed
+                          ? parts.find(
+                              (p) =>
+                                p.partNumber.toLowerCase() === typed ||
+                                p.barcode.toLowerCase() === typed
+                            )
+                          : null;
+
+                        const suggestions = typed && !matchedPart
+                          ? parts
+                              .filter(
+                                (p) =>
+                                  p.partNumber.toLowerCase().includes(typed) ||
+                                  p.description.toLowerCase().includes(typed) ||
+                                  p.barcode.toLowerCase().includes(typed)
+                              )
+                              .slice(0, 6)
+                          : [];
+
+                        const partBalances = matchedPart
+                          ? balances
+                              .filter((b) => b.partId === matchedPart.id && b.currentBalance > 0)
+                              .sort((a, b) => b.currentBalance - a.currentBalance)
+                          : [];
+                        const totalAvail = partBalances.reduce((acc, b) => acc + b.currentBalance, 0);
+                        const selectedRackBal =
+                          partBalances.find((b) => b.rackId === row.rackId) ?? partBalances[0];
+                        const rowQty = Math.max(0, Number(row.quantity) || 0);
+                        const rowPrice = Math.max(0, Number(row.unitPrice) || 0);
+                        const rowAmount = rowQty * rowPrice;
+
+                        return (
+                          <tr
+                            key={row.id}
+                            className="align-top bg-white dark:bg-slate-900 hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
+                          >
+                            <td className="py-2.5 pl-3 pr-2 text-center font-mono text-slate-400 pt-4">
+                              {idx + 1}
+                            </td>
+
+                            <td className="py-2 px-2">
+                              <div className="flex items-center gap-1">
+                                <div className="relative flex-1">
+                                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                  <input
+                                    type="text"
+                                    value={row.partNumberInput}
+                                    onChange={(e) => updateItemRow(idx, { partNumberInput: e.target.value })}
+                                    placeholder="Part No. or Scan..."
+                                    className="w-full min-h-[36px] pl-8 pr-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setScanningRowIdx(idx)}
+                                  aria-label={t('scanBarcode')}
+                                  title={t('scanBarcode')}
+                                  className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center shrink-0"
+                                >
+                                  <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
+
+                              {typed && !matchedPart && suggestions.length > 0 && (
+                                <div className="mt-1 bg-white dark:bg-slate-950 border border-blue-200 dark:border-blue-900 rounded-lg shadow-sm overflow-hidden max-h-40 overflow-y-auto">
+                                  {suggestions.map((p) => {
+                                    const sAvail = balances
+                                      .filter((b) => b.partId === p.id && b.currentBalance > 0)
+                                      .reduce((acc, b) => acc + b.currentBalance, 0);
+                                    return (
+                                      <button
+                                        key={p.id}
+                                        type="button"
+                                        onClick={() => handleSelectAutocomplete(idx, p)}
+                                        className="w-full px-2.5 py-1.5 text-left text-[11px] hover:bg-blue-50 dark:hover:bg-slate-800 flex items-center justify-between gap-2 border-b last:border-b-0 border-slate-100 dark:border-slate-800"
+                                      >
+                                        <span className="font-mono font-semibold text-blue-700 dark:text-blue-400 shrink-0">
+                                          {p.partNumber}
+                                        </span>
+                                        <span className="text-slate-500 truncate flex-1">
+                                          {p.description}
+                                        </span>
+                                        <span
+                                          className={`font-mono shrink-0 ${
+                                            sAvail > 0
+                                              ? 'text-emerald-700 dark:text-emerald-400'
+                                              : 'text-red-600'
+                                          }`}
+                                        >
+                                          ({sAvail})
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              {typed && !matchedPart && suggestions.length === 0 && (
+                                <p className="mt-1 text-[11px] text-red-600 font-medium">
+                                  Part Not Found
+                                </p>
+                              )}
+                            </td>
+
+                            <td className="py-2 px-2">
+                              {matchedPart ? (
+                                <div className="space-y-0.5 pt-1">
+                                  <p className="text-xs text-slate-800 dark:text-slate-200 font-medium line-clamp-1">
+                                    {matchedPart.description}
+                                  </p>
+                                  <p
+                                    className={`font-mono text-[11px] ${
+                                      totalAvail === 0
+                                        ? 'text-red-600 font-bold'
+                                        : 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                    }`}
+                                  >
+                                    Avail: {totalAvail} {matchedPart.unit}
+                                  </p>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-slate-400 inline-block pt-2">
+                                  —
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-2 px-2">
+                              {matchedPart && partBalances.length > 1 ? (
+                                <select
+                                  value={selectedRackBal?.rackId ?? ''}
+                                  onChange={(e) => updateItemRow(idx, { rackId: e.target.value })}
+                                  className="w-full min-h-[36px] px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                                >
+                                  {partBalances.map((b) => (
+                                    <option key={b.rackId} value={b.rackId}>
+                                      {b.rackCode} ({b.currentBalance})
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : matchedPart && selectedRackBal ? (
+                                <span className="inline-flex items-center px-2 py-1.5 mt-0.5 rounded-md bg-slate-100 dark:bg-slate-800 font-mono text-[11px] text-slate-700 dark:text-slate-200">
+                                  {selectedRackBal.rackCode} ({selectedRackBal.currentBalance})
+                                </span>
+                              ) : matchedPart ? (
+                                <span className="inline-block pt-2 font-mono text-[11px] text-red-600 font-semibold">
+                                  Out of Stock
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-400 inline-block pt-2">
+                                  —
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-2 px-2">
+                              <input
+                                type="number"
+                                min="1"
+                                value={row.quantity}
+                                onChange={(e) => updateItemRow(idx, { quantity: e.target.value })}
+                                className="w-full min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums"
+                              />
+                            </td>
+
+                            <td className="py-2 px-2">
+                              <select
+                                value={row.issueType}
+                                onChange={(e) =>
+                                  updateItemRow(idx, {
+                                    issueType: e.target.value as VehicleIssueType,
+                                  })
+                                }
+                                className="w-full min-h-[36px] px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold"
+                              >
+                                <option value="FLOOR">FLOOR</option>
+                                <option value="OTC">OTC</option>
+                              </select>
+                            </td>
+
+                            <td className="py-2 px-2">
+                              <select
+                                value={row.category}
+                                onChange={(e) =>
+                                  updateItemRow(idx, {
+                                    category: e.target.value as 'paid' | 'warranty' | 'amc' | 'fms',
+                                  })
+                                }
+                                className="w-full min-h-[36px] px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                              >
+                                <option value="paid">{t('paid')}</option>
+                                <option value="warranty">{t('warranty')}</option>
+                                <option value="amc">{t('amc')}</option>
+                                <option value="fms">{t('fms')}</option>
+                              </select>
+                            </td>
+
+                            <td className="py-2 px-2">
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                value={row.unitPrice}
+                                onChange={(e) => updateItemRow(idx, { unitPrice: e.target.value })}
+                                className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-semibold font-mono tabular-nums"
+                              />
+                            </td>
+
+                            <td className="py-2 px-2 text-right font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100 pt-4 whitespace-nowrap">
+                              ₹{rowAmount.toLocaleString()}
+                            </td>
+
+                            <td className="py-2 pl-2 pr-3 text-center">
+                              <button
+                                type="button"
+                                onClick={() => removeItemRow(idx)}
+                                aria-label={t('delete')}
+                                title={itemRows.length > 1 ? 'Remove row' : 'Clear row'}
+                                className="min-h-[34px] min-w-[34px] rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center justify-center"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer Controls */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => addItemRows(1)}
+                  className="min-h-[38px] px-3.5 py-2 rounded-lg border border-dashed border-blue-400 dark:border-blue-700 text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Another Part Row</span>
+                </button>
+                <span className="text-[11px] text-slate-500">
+                  All rows will be issued to the same vehicle &amp; job card.
+                </span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setEntryFormOpen(false)}
+                  className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  {t('close')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="min-h-[40px] px-5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium disabled:opacity-50"
+                >
+                  {saving
+                    ? t('saving')
+                    : `Save & Issue ${entryDraftTotals.filledCount > 1 ? `${entryDraftTotals.filledCount} Parts` : 'Part'}`}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Reports & Ledger Tabs: Exactly 5 main tabs in exact order */}
+      <div className="rs-reveal rs-stagger-1 flex flex-wrap gap-1 p-1.5 bg-slate-200/70 dark:bg-slate-800/80 rounded-2xl text-xs font-medium print:hidden">
+        {(
+          [
+            { id: 'ledger', label: '1. All Records' },
+            { id: 'dateWise', label: '2. Daily Reports' },
+            { id: 'monthly', label: '3. Monthly Report' },
+            { id: 'financialSummary', label: '4. Financial Summary' },
+            { id: 'smartMonitoring', label: '5. Smart Monitoring & Records' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id as ReportTab)}
+            className={`px-3.5 py-2 rounded-xl transition-all duration-150 whitespace-nowrap ${
+              activeTab === tab.id
+                ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs font-semibold'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Filters Bar directly below tabs (specifically for All Records tab, or global across records) */}
+      {activeTab === 'ledger' && (
+        <div className="rs-reveal rs-stagger-1 rs-surface rounded-2xl p-4 flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t('search')}
+              className="rs-input w-full min-h-[38px] pl-10 pr-3 py-1.5 rounded-xl text-sm"
+            />
+          </div>
+
+          <select
+            value={filterVehicle}
+            onChange={(e) => setFilterVehicle(e.target.value)}
+            className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-sm"
+          >
+            <option value="">{t('vehicleNumber')} (All)</option>
+            {uniqueVehicles.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={filterJobCard}
+            onChange={(e) => setFilterJobCard(e.target.value)}
+            className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-sm"
+          >
+            <option value="">{t('jobCardNumber')} (All)</option>
+            {uniqueJobCards.map((j) => (
+              <option key={j} value={j}>
+                {j}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={filterCategory}
+            onChange={(e) => setFilterCategory(e.target.value)}
+            className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-sm"
+          >
+            <option value="all">Category (All)</option>
+            <option value="paid">{t('paid')}</option>
+            <option value="warranty">{t('warranty')}</option>
+            <option value="amc">{t('amc')}</option>
+            <option value="fms">{t('fms')}</option>
+          </select>
+
+          <select
+            value={filterIssueType}
+            onChange={(e) => setFilterIssueType(e.target.value as 'all' | VehicleIssueType)}
+            className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-sm"
+          >
+            <option value="all">FLOOR / OTC (All)</option>
+            <option value="FLOOR">FLOOR</option>
+            <option value="OTC">OTC</option>
+          </select>
+
+          <input
+            type="date"
+            aria-label={t('fromDate')}
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+            className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-mono"
+          />
+          <input
+            type="date"
+            aria-label={t('toDate')}
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+            className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-mono"
+          />
+
+          {(searchQuery || filterVehicle || filterJobCard || filterCategory !== 'all' || filterIssueType !== 'all' || fromDate || toDate) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setFilterVehicle('');
+                setFilterJobCard('');
+                setFilterCategory('all');
+                setFilterIssueType('all');
+                setFromDate('');
+                setToDate('');
+              }}
+              className="text-xs text-blue-700 dark:text-blue-400 hover:underline px-2"
+            >
+              {t('clearFilters')}
+            </button>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'smartMonitoring' ? (
+        <div className="space-y-6">
+          {/* Smart Monitoring Header & Filters */}
+          <div className="rs-reveal rs-surface rounded-2xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <TrendingUp className="w-5 h-5 text-blue-700" />
+                  <span>Smart Fast-Moving / Slow-Moving & Reorder Analytics</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  Demand calculation based on Job Card automatic deductions and manual Stock OUT over the selected time window.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+                  {(['7', '30', '90', 'custom'] as const).map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setSmartDaysWindow(w)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium ${
+                        smartDaysWindow === w
+                          ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {w === 'custom' ? 'Custom' : `${w} Days`}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                    Supplier Lead Time (Days):
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="90"
+                    value={supplierLeadTime}
+                    onChange={(e) => setSupplierLeadTime(Math.max(1, Number(e.target.value) || 7))}
+                    className="w-16 min-h-[36px] px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {smartDaysWindow === 'custom' && (
+              <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <input
+                  type="date"
+                  aria-label={t('fromDate')}
+                  value={smartFromDate}
+                  onChange={(e) => setSmartFromDate(e.target.value)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                />
+                <input
+                  type="date"
+                  aria-label={t('toDate')}
+                  value={smartToDate}
+                  onChange={(e) => setSmartToDate(e.target.value)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                />
+              </div>
+            )}
+
+            {/* Smart KPI Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 pt-2">
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
+                <p className="text-xs font-medium text-slate-500">Fast-Moving</p>
+                <p className="mt-1 text-2xl font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                  {smartAnalysis.counts.fastCount}
+                </p>
+              </div>
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
+                <p className="text-xs font-medium text-slate-500">Slow-Moving</p>
+                <p className="mt-1 text-2xl font-mono font-bold text-blue-700 dark:text-blue-400">
+                  {smartAnalysis.counts.slowCount}
+                </p>
+              </div>
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
+                <p className="text-xs font-medium text-slate-500">Non-Moving</p>
+                <p className="mt-1 text-2xl font-mono font-bold text-slate-600 dark:text-slate-400">
+                  {smartAnalysis.counts.nonMovingCount}
+                </p>
+              </div>
+              <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20">
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-400">Low Stock</p>
+                <p className="mt-1 text-2xl font-mono font-bold text-amber-800 dark:text-amber-300">
+                  {smartAnalysis.counts.lowStockCount}
+                </p>
+              </div>
+              <div className="p-4 rounded-xl border border-red-200 dark:border-red-900 bg-red-50/50 dark:bg-red-950/20">
+                <p className="text-xs font-medium text-red-700 dark:text-red-400">Out of Stock</p>
+                <p className="mt-1 text-2xl font-mono font-bold text-red-800 dark:text-red-300">
+                  {smartAnalysis.counts.outOfStockCount}
+                </p>
+              </div>
+            </div>
+
+            {/* Sub-filter Bar */}
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              <div className="relative flex-1 min-w-[220px] max-w-sm">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={smartSearch}
+                  onChange={(e) => setSmartSearch(e.target.value)}
+                  placeholder={t('search')}
+                  className="w-full min-h-[38px] pl-10 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </div>
+
+              <select
+                value={smartStatusFilter}
+                onChange={(e) => setSmartStatusFilter(e.target.value)}
+                className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              >
+                <option value="all">All Classifications & Statuses</option>
+                <option value="fast_moving">Fast-Moving</option>
+                <option value="slow_moving">Slow-Moving</option>
+                <option value="non_moving">Non-Moving</option>
+                <option value="low_stock">Low Stock</option>
+                <option value="out_of_stock">Out of Stock</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Smart Monitoring Table */}
+          <div className="rs-reveal rs-stagger-1 rs-surface rounded-2xl overflow-hidden">
+            {smartAnalysis.items.length === 0 ? (
+              <p className="p-12 text-center text-sm text-slate-500">{t('noData')}</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs font-medium text-slate-500">
+                      <th className="py-3 pl-5 pr-3 whitespace-nowrap">{t('partNumber')}</th>
+                      <th className="py-3 px-3">{t('partDescription')}</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">Current Stock</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">Total Issued</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Last Issue</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">Avg Usage / day</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Classification</th>
+                      <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap">Suggested Reorder</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {smartAnalysis.items.map((item) => (
+                      <tr key={item.part.id} className="rs-table-row">
+                        <td className="py-3 pl-5 pr-3 font-mono text-xs font-semibold text-blue-700 dark:text-blue-400 whitespace-nowrap">
+                          {item.part.partNumber}
+                        </td>
+                        <td className="py-3 px-3 text-xs text-slate-700 dark:text-slate-300 max-w-[240px] truncate">
+                          {item.part.description}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs font-bold tabular-nums whitespace-nowrap">
+                          {item.currentStock} {item.part.unit}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-slate-800 dark:text-slate-200">
+                          {item.totalIssued}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-xs tabular-nums text-slate-500 whitespace-nowrap">
+                          {item.lastIssueDate}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                          {item.avgDailyUsage}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              item.status === 'out_of_stock'
+                                ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                                : item.status === 'low_stock'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                : item.status === 'fast_moving'
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : item.status === 'slow_moving'
+                                ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
+                                : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            {item.status === 'out_of_stock'
+                              ? 'Out of Stock'
+                              : item.status === 'low_stock'
+                              ? 'Low Stock'
+                              : item.status === 'fast_moving'
+                              ? 'Fast-Moving'
+                              : item.status === 'slow_moving'
+                              ? 'Slow-Moving'
+                              : 'Non-Moving'}
+                          </span>
+                        </td>
+                        <td className="py-3 pl-3 pr-5 text-right font-mono text-xs font-bold tabular-nums whitespace-nowrap text-blue-700 dark:text-blue-400">
+                          {item.suggestedReorder > 0 ? `+${item.suggestedReorder}` : '0'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : activeTab === 'dateWise' ? (
+        /* Daily Reports View */
+        <div className="space-y-4 sm:space-y-6">
+          <div className="rs-reveal rs-surface rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                Select Report Date:
+              </label>
+              <input
+                type="date"
+                value={dailyReportDate}
+                onChange={(e) => handleDailyReportDateChange(e.target.value)}
+                className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-sm font-mono"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCompactDailyView((prev) => !prev)}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                  compactDailyView
+                    ? 'border-blue-600 bg-blue-50 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-700'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>{compactDailyView ? 'Standard View' : 'Compact Mobile / Screenshot View'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handlePrintDailyReport(true)}
+                className="min-h-[38px] px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/70 inline-flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Report</span>
+              </button>
+            </div>
+          </div>
+
+          <div
+            className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs print:border-0 print:shadow-none print:p-0 ${
+              compactDailyView
+                ? 'rounded-xl p-3 sm:p-4 space-y-3'
+                : 'rounded-2xl p-4 sm:p-6 space-y-5'
+            }`}
+          >
+            <div
+              className={`text-center border-b border-slate-200 dark:border-slate-800 ${
+                compactDailyView ? 'pb-2.5 space-y-0.5' : 'pb-4 space-y-1'
+              }`}
+            >
+              <h2
+                className={`font-bold tracking-tight text-slate-900 dark:text-slate-100 font-display ${
+                  compactDailyView ? 'text-base sm:text-lg' : 'text-xl sm:text-2xl'
+                }`}
+              >
+                RackStock Daily Vehicle Report
+              </h2>
+              <p
+                className={`font-mono font-medium text-slate-600 dark:text-slate-400 ${
+                  compactDailyView ? 'text-xs' : 'text-sm'
+                }`}
+              >
+                Date: {dailyReportDate} • Vehicles: {dailyVehicleSummary.rows.length}
+              </p>
+            </div>
+
+            {dailyVehicleSummary.rows.length === 0 ? (
+              <p className="p-10 text-center text-sm text-slate-500">
+                No vehicle part issues recorded for date {dailyReportDate}.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table
+                  className={`w-full text-left border-collapse ${
+                    compactDailyView ? 'text-[11px] leading-tight' : 'text-sm'
+                  }`}
+                >
+                  <thead>
+                    <tr
+                      className={`border-b-2 border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/60 font-semibold text-slate-700 dark:text-slate-200 uppercase tracking-wider ${
+                        compactDailyView ? 'text-[10px]' : 'text-xs'
+                      }`}
+                    >
+                      <th className={compactDailyView ? 'py-1.5 pl-2 pr-1.5 whitespace-nowrap' : 'py-3 pl-4 pr-3 whitespace-nowrap'}>
+                        Date
+                      </th>
+                      <th className={compactDailyView ? 'py-1.5 px-1.5 whitespace-nowrap' : 'py-3 px-3 whitespace-nowrap'}>
+                        Vehicle Number
+                      </th>
+                      <th className={compactDailyView ? 'py-1.5 px-1.5 whitespace-nowrap' : 'py-3 px-3 whitespace-nowrap'}>
+                        Job Card Number
+                      </th>
+                      <th className={compactDailyView ? 'py-1.5 px-1.5 text-right whitespace-nowrap' : 'py-3 px-3 text-right whitespace-nowrap'}>
+                        Paid
+                      </th>
+                      <th className={compactDailyView ? 'py-1.5 px-1.5 text-right whitespace-nowrap' : 'py-3 px-3 text-right whitespace-nowrap'}>
+                        Warranty
+                      </th>
+                      <th className={compactDailyView ? 'py-1.5 px-1.5 text-right whitespace-nowrap' : 'py-3 px-3 text-right whitespace-nowrap'}>
+                        AMC
+                      </th>
+                      <th className={compactDailyView ? 'py-1.5 px-1.5 text-right whitespace-nowrap' : 'py-3 px-3 text-right whitespace-nowrap'}>
+                        FMS
+                      </th>
+                      <th className={compactDailyView ? 'py-1.5 pl-1.5 pr-2 text-right whitespace-nowrap' : 'py-3 pl-3 pr-4 text-right whitespace-nowrap'}>
+                        Grand Total
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {dailyVehicleSummary.rows.map((r, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                        <td
+                          className={`font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap ${
+                            compactDailyView ? 'py-1.5 pl-2 pr-1.5 text-[10px]' : 'py-3 pl-4 pr-3 text-xs'
+                          }`}
+                        >
+                          {r.date}
+                        </td>
+                        <td
+                          className={`font-mono font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap ${
+                            compactDailyView ? 'py-1.5 px-1.5 text-[11px]' : 'py-3 px-3 text-xs'
+                          }`}
+                        >
+                          {r.vehicleNumber}
+                        </td>
+                        <td
+                          className={`font-mono font-semibold text-blue-700 dark:text-blue-400 whitespace-nowrap ${
+                            compactDailyView ? 'py-1.5 px-1.5 text-[11px]' : 'py-3 px-3 text-xs'
+                          }`}
+                        >
+                          {r.jobCardNumber}
+                        </td>
+                        <td
+                          className={`text-right font-mono tabular-nums whitespace-nowrap text-emerald-700 dark:text-emerald-400 font-medium ${
+                            compactDailyView ? 'py-1.5 px-1.5 text-[11px]' : 'py-3 px-3 text-xs'
+                          }`}
+                        >
+                          ₹{r.paid.toLocaleString()}
+                        </td>
+                        <td
+                          className={`text-right font-mono tabular-nums whitespace-nowrap text-slate-700 dark:text-slate-300 ${
+                            compactDailyView ? 'py-1.5 px-1.5 text-[11px]' : 'py-3 px-3 text-xs'
+                          }`}
+                        >
+                          ₹{r.warranty.toLocaleString()}
+                        </td>
+                        <td
+                          className={`text-right font-mono tabular-nums whitespace-nowrap text-slate-700 dark:text-slate-300 ${
+                            compactDailyView ? 'py-1.5 px-1.5 text-[11px]' : 'py-3 px-3 text-xs'
+                          }`}
+                        >
+                          ₹{r.amc.toLocaleString()}
+                        </td>
+                        <td
+                          className={`text-right font-mono tabular-nums whitespace-nowrap text-slate-700 dark:text-slate-300 ${
+                            compactDailyView ? 'py-1.5 px-1.5 text-[11px]' : 'py-3 px-3 text-xs'
+                          }`}
+                        >
+                          ₹{r.fms.toLocaleString()}
+                        </td>
+                        <td
+                          className={`text-right font-mono font-bold tabular-nums whitespace-nowrap text-blue-900 dark:text-blue-200 ${
+                            compactDailyView ? 'py-1.5 pl-1.5 pr-2 text-[11px]' : 'py-3 pl-3 pr-4 text-xs'
+                          }`}
+                        >
+                          ₹{r.grandTotal.toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr
+                      className={`border-t-2 border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 font-bold text-slate-900 dark:text-slate-100 ${
+                        compactDailyView ? 'text-[11px]' : 'text-xs'
+                      }`}
+                    >
+                      <td
+                        colSpan={3}
+                        className={`uppercase tracking-wider text-right ${
+                          compactDailyView ? 'py-2 pl-2 pr-1.5' : 'py-3.5 pl-4 pr-3'
+                        }`}
+                      >
+                        TOTAL
+                      </td>
+                      <td
+                        className={`text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap ${
+                          compactDailyView ? 'py-2 px-1.5' : 'py-3.5 px-3'
+                        }`}
+                      >
+                        ₹{dailyVehicleSummary.totals.paid.toLocaleString()}
+                      </td>
+                      <td
+                        className={`text-right font-mono tabular-nums whitespace-nowrap ${
+                          compactDailyView ? 'py-2 px-1.5' : 'py-3.5 px-3'
+                        }`}
+                      >
+                        ₹{dailyVehicleSummary.totals.warranty.toLocaleString()}
+                      </td>
+                      <td
+                        className={`text-right font-mono tabular-nums whitespace-nowrap ${
+                          compactDailyView ? 'py-2 px-1.5' : 'py-3.5 px-3'
+                        }`}
+                      >
+                        ₹{dailyVehicleSummary.totals.amc.toLocaleString()}
+                      </td>
+                      <td
+                        className={`text-right font-mono tabular-nums whitespace-nowrap ${
+                          compactDailyView ? 'py-2 px-1.5' : 'py-3.5 px-3'
+                        }`}
+                      >
+                        ₹{dailyVehicleSummary.totals.fms.toLocaleString()}
+                      </td>
+                      <td
+                        className={`text-right font-mono tabular-nums text-blue-700 dark:text-blue-400 whitespace-nowrap ${
+                          compactDailyView ? 'py-2 pl-1.5 pr-2 text-xs' : 'py-3.5 pl-3 pr-4 text-sm'
+                        }`}
+                      >
+                        ₹{dailyVehicleSummary.totals.grandTotal.toLocaleString()}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : activeTab === 'monthly' ? (
+        /* Monthly Report View */
+        <div className="space-y-6">
+          <div className="rs-reveal rs-surface rounded-2xl p-6 space-y-6">
+            <div className="text-center border-b border-slate-200 dark:border-slate-800 pb-5 space-y-1">
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 font-display">
+                RackStock Monthly Vehicle Report
+              </h2>
+              <p className="text-sm font-mono font-medium text-slate-600 dark:text-slate-400">
+                Aggregated by Month (YYYY-MM)
+              </p>
+            </div>
+
+            {monthlySummary.rows.length === 0 ? (
+              <p className="p-12 text-center text-sm text-slate-500">No monthly records found.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b-2 border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/60 text-xs font-semibold text-slate-700 dark:text-slate-200 uppercase tracking-wider">
+                      <th className="py-3 pl-4 pr-3 whitespace-nowrap">Month</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">Total Qty</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">Paid</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">Warranty</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">AMC</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">FMS</th>
+                      <th className="py-3 pl-3 pr-4 text-right whitespace-nowrap">Grand Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {monthlySummary.rows.map((r, idx) => (
+                      <tr key={idx} className="rs-table-row">
+                        <td className="py-3 pl-4 pr-3 font-mono text-xs font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                          {r.month}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                          {r.totalQty}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-emerald-700 dark:text-emerald-400 font-medium">
+                          {r.paid > 0 ? `₹${r.paid.toLocaleString()}` : '₹0'}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-slate-700 dark:text-slate-300">
+                          {r.warranty > 0 ? `₹${r.warranty.toLocaleString()}` : '₹0'}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-slate-700 dark:text-slate-300">
+                          {r.amc > 0 ? `₹${r.amc.toLocaleString()}` : '₹0'}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-slate-700 dark:text-slate-300">
+                          {r.fms > 0 ? `₹${r.fms.toLocaleString()}` : '₹0'}
+                        </td>
+                        <td className="py-3 pl-3 pr-4 text-right font-mono text-xs font-bold tabular-nums whitespace-nowrap text-blue-900 dark:text-blue-200">
+                          ₹{r.grandTotal.toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 font-bold text-slate-900 dark:text-slate-100 text-xs">
+                      <td className="py-3.5 pl-4 pr-3 uppercase tracking-wider">TOTAL:</td>
+                      <td className="py-3.5 px-3 text-right font-mono tabular-nums">{monthlySummary.totals.totalQty}</td>
+                      <td className="py-3.5 px-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                        ₹{monthlySummary.totals.paid.toLocaleString()}
+                      </td>
+                      <td className="py-3.5 px-3 text-right font-mono tabular-nums">
+                        ₹{monthlySummary.totals.warranty.toLocaleString()}
+                      </td>
+                      <td className="py-3.5 px-3 text-right font-mono tabular-nums">
+                        ₹{monthlySummary.totals.amc.toLocaleString()}
+                      </td>
+                      <td className="py-3.5 px-3 text-right font-mono tabular-nums">
+                        ₹{monthlySummary.totals.fms.toLocaleString()}
+                      </td>
+                      <td className="py-3.5 pl-3 pr-4 text-right font-mono tabular-nums text-blue-700 dark:text-blue-400 text-sm">
+                        ₹{monthlySummary.totals.grandTotal.toLocaleString()}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : activeTab === 'financialSummary' ? (
+        /* Financial Summary View */
+        <div className="space-y-6">
+          <div className="rs-reveal rs-surface rounded-2xl p-6 space-y-6">
+            <div className="text-center border-b border-slate-200 dark:border-slate-800 pb-5 space-y-1">
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 font-display">
+                RackStock Financial Summary Report
+              </h2>
+              <p className="text-sm font-mono font-medium text-slate-600 dark:text-slate-400">
+                Overall Category Breakdown & Grand Total
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="p-5 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/20">
+                <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">Paid Total</p>
+                <p className="mt-2 text-2xl font-mono font-bold text-emerald-800 dark:text-emerald-300">
+                  ₹{financialTotals.paidAmt.toLocaleString()}
+                </p>
+              </div>
+              <div className="p-5 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/20">
+                <p className="text-xs font-medium text-blue-700 dark:text-blue-400">Warranty Total</p>
+                <p className="mt-2 text-2xl font-mono font-bold text-blue-800 dark:text-blue-300">
+                  ₹{financialTotals.warrantyAmt.toLocaleString()}
+                </p>
+              </div>
+              <div className="p-5 rounded-xl border border-purple-200 dark:border-purple-900 bg-purple-50/50 dark:bg-purple-950/20">
+                <p className="text-xs font-medium text-purple-700 dark:text-purple-400">AMC Total</p>
+                <p className="mt-2 text-2xl font-mono font-bold text-purple-800 dark:text-purple-300">
+                  ₹{financialTotals.amcAmt.toLocaleString()}
+                </p>
+              </div>
+              <div className="p-5 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20">
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-400">FMS Total</p>
+                <p className="mt-2 text-2xl font-mono font-bold text-amber-800 dark:text-amber-300">
+                  ₹{financialTotals.fmsAmt.toLocaleString()}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-blue-700 text-white flex flex-col sm:flex-row items-center justify-between gap-4 shadow-md">
+              <div>
+                <p className="text-xs uppercase tracking-wider font-semibold opacity-90">Overall Grand Total</p>
+                <p className="text-3xl font-display font-bold font-mono mt-1">
+                  ₹{financialTotals.grandTotal.toLocaleString()}
+                </p>
+              </div>
+              <div className="text-right font-mono text-xs opacity-90">
+                Total Parts Issued: {financialTotals.totalQty} Units across {entries.length} entries
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* All Records View (ledger) */
+        <>
+          {/* Summary KPI Cards */}
+          <div className="rs-reveal rs-stagger-2 grid grid-cols-2 sm:grid-cols-6 gap-4">
+            <div className="rs-card-interactive rounded-2xl p-4">
+              <p className="text-xs text-slate-500">Total Entries</p>
+              <p className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                {filteredEntries.length}
+              </p>
+            </div>
+            <div className="rs-card-interactive rounded-2xl p-4">
+              <p className="text-xs text-slate-500">Total Qty</p>
+              <p className="mt-1 text-xl font-mono font-bold tabular-nums text-blue-700 dark:text-blue-400">
+                {totals.qty}
+              </p>
+            </div>
+            <div className="rs-card-interactive rounded-2xl p-4">
+              <p className="text-xs text-slate-500">Paid Amount</p>
+              <p className="mt-1 text-xl font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                ₹{totals.paidAmt.toLocaleString()}
+              </p>
+            </div>
+            <div className="rs-card-interactive rounded-2xl p-4">
+              <p className="text-xs text-slate-500">Warranty Amount</p>
+              <p className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                ₹{totals.warrantyAmt.toLocaleString()}
+              </p>
+            </div>
+            <div className="rs-card-interactive rounded-2xl p-4">
+              <p className="text-xs text-slate-500">AMC / FMS</p>
+              <p className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                ₹{(totals.amcAmt + totals.fmsAmt).toLocaleString()}
+              </p>
+            </div>
+            <div className="bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-2xl p-4 shadow-xs">
+              <p className="text-xs text-blue-700 dark:text-blue-400 font-semibold">{t('grandTotal')}</p>
+              <p className="mt-1 text-xl font-mono font-bold tabular-nums text-blue-900 dark:text-blue-200">
+                ₹{totals.grandTotal.toLocaleString()}
+              </p>
+            </div>
+          </div>
+
+          {/* Main Table: Exact 10-column structure */}
+          <div className="rs-reveal rs-stagger-3 rs-surface rounded-2xl overflow-hidden">
+            {filteredEntries.length === 0 ? (
+              <p className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
+                {t('noData')}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs font-medium text-slate-500">
+                      <th className="py-3 pl-5 pr-3 whitespace-nowrap">{t('date')}</th>
+                      <th className="py-3 px-3 whitespace-nowrap">{t('vehicleNumber')}</th>
+                      <th className="py-3 px-3 whitespace-nowrap">{t('partNumber')}</th>
+                      <th className="py-3 px-3">{t('partDescription')}</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('quantity')}</th>
+                      <th className="py-3 px-3 whitespace-nowrap">{t('jobCardNumber')}</th>
+                      <th className="py-3 px-3 whitespace-nowrap">FLOOR / OTC</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('paid')}</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('warranty')}</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('amc')}</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('fms')}</th>
+                      {canOperate && <th className="py-3 pl-3 pr-5 text-right">{t('actions')}</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredEntries.map((e) => (
+                      <tr key={e.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                        <td className="py-3 pl-5 pr-3 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {e.date}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-xs font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                          {e.vehicleNumber}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-xs font-semibold text-blue-700 dark:text-blue-400 whitespace-nowrap">
+                          {e.partNumber}
+                        </td>
+                        <td className="py-3 px-3 text-xs text-slate-700 dark:text-slate-300 max-w-[220px] truncate">
+                          {e.description}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs font-bold tabular-nums whitespace-nowrap">
+                          {e.quantity}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-xs whitespace-nowrap text-slate-600 dark:text-slate-300">
+                          {e.jobCardNumber}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {e.issueType === 'OTC' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                              OTC
+                            </span>
+                          ) : e.issueType === 'FLOOR' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+                              FLOOR
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-emerald-700 dark:text-emerald-400">
+                          {e.paidPrice > 0 ? `₹${e.paidPrice}` : '—'}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
+                          {e.warrantyPrice > 0 ? `₹${e.warrantyPrice}` : '—'}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
+                          {e.amcPrice > 0 ? `₹${e.amcPrice}` : '—'}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
+                          {e.fmsPrice > 0 ? `₹${e.fmsPrice}` : '—'}
+                        </td>
+                        {canOperate && (
+                          <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(e)}
+                                aria-label="Edit entry"
+                                title="Edit quantity & details (adjusts stock by difference)"
+                                className="p-1.5 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void onDeleteEntry(e.id, e.vehicleNumber)}
+                                aria-label={t('delete')}
+                                title="Cancel & reverse stock to rack"
+                                className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* Edit Job Card Entry Modal (Atomic Difference-Based Stock Adjustment) */}
+      {canOperate && editEntry && (() => {
+        const parsedQty = Math.max(0, Number(editQuantity) || 0);
+        const qtyDelta = parsedQty - editEntry.quantity;
+        const matchedRackBal = editEntry.rackId
+          ? balances.find((b) => b.partId === editEntry.partId && b.rackId === editEntry.rackId)
+          : balances
+              .filter((b) => b.partId === editEntry.partId && b.currentBalance > 0)
+              .sort((a, b) => b.currentBalance - a.currentBalance)[0];
+        const rackAvail = matchedRackBal?.currentBalance ?? 0;
+        const rackLabel = matchedRackBal?.rackCode ?? editEntry.rackCode ?? 'Auto Rack';
+
+        return (
+          <div
+            className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm print:hidden"
+            role="dialog"
+            aria-modal="true"
+            onClick={(ev) => {
+              if (ev.target === ev.currentTarget && !saving) setEditEntry(null);
+            }}
+          >
+            <div className="rs-modal-zoom rs-surface w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    Edit Job Card Part Issue
+                  </h2>
+                  <p className="text-xs font-mono text-slate-500 mt-0.5">
+                    {editEntry.partNumber} • {editEntry.description}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setEditEntry(null)}
+                  aria-label={t('close')}
+                  className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleUpdateSubmit} className="p-5 space-y-4">
+                {editError && (
+                  <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-900 dark:text-red-200 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                    <span>{editError}</span>
+                  </div>
+                )}
+
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    Rack: <strong>{rackLabel}</strong> (Avail: <strong>{rackAvail}</strong>)
+                  </span>
+                  <span
+                    className={
+                      qtyDelta > 0
+                        ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                        : qtyDelta < 0
+                        ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                        : 'text-slate-500'
+                    }
+                  >
+                    {qtyDelta > 0
+                      ? `Will deduct +${qtyDelta} more`
+                      : qtyDelta < 0
+                      ? `Will return ${Math.abs(qtyDelta)} to stock`
+                      : 'No stock qty change'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      {t('date')} *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={editDate}
+                      onChange={(ev) => setEditDate(ev.target.value)}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      {t('vehicleNumber')} *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editVehicleNumber}
+                      onChange={(ev) => setEditVehicleNumber(ev.target.value)}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      {t('jobCardNumber')} *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editJobCardNumber}
+                      onChange={(ev) => setEditJobCardNumber(ev.target.value)}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono uppercase"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      {t('quantity')} * (was {editEntry.quantity})
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      required
+                      value={editQuantity}
+                      onChange={(ev) => {
+                        setEditQuantity(ev.target.value);
+                        setEditIdempotencyKey(makeIdempotencyKey('jc_edit'));
+                      }}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      FLOOR / OTC
+                    </label>
+                    <select
+                      value={editIssueType}
+                      onChange={(ev) =>
+                        setEditIssueType(ev.target.value as VehicleIssueType)
+                      }
+                      className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold"
+                    >
+                      <option value="FLOOR">FLOOR</option>
+                      <option value="OTC">OTC</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Category
+                    </label>
+                    <select
+                      value={editCategory}
+                      onChange={(ev) =>
+                        setEditCategory(ev.target.value as 'paid' | 'warranty' | 'amc' | 'fms')
+                      }
+                      className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                    >
+                      <option value="paid">{t('paid')}</option>
+                      <option value="warranty">{t('warranty')}</option>
+                      <option value="amc">{t('amc')}</option>
+                      <option value="fms">{t('fms')}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Unit Price (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={editUnitPrice}
+                      onChange={(ev) => setEditUnitPrice(ev.target.value)}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setEditEntry(null)}
+                    className="rs-btn-secondary min-h-[40px] px-4 py-2 rounded-xl text-sm font-medium"
+                  >
+                    {t('cancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="rs-btn-primary min-h-[40px] px-5 py-2 rounded-xl text-sm font-semibold disabled:opacity-50"
+                  >
+                    {saving ? t('saving') : t('save')}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Daily Report Print Preview & Printable Download Modal */}
+      {dailyPrintPreviewOpen && (
+        <div
+          className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-sm print:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="daily-print-preview-title"
+          onClick={(ev) => {
+            if (ev.target === ev.currentTarget) setDailyPrintPreviewOpen(false);
+          }}
+        >
+          <div className="rs-modal-zoom rs-surface w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <Printer className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
+                <h2
+                  id="daily-print-preview-title"
+                  className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate"
+                >
+                  Print Preview — Daily Vehicle Report ({dailyReportDate})
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleTriggerPrintFromModal()}
+                  className="rs-btn-primary min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print / Save PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadPrintableDailyReport}
+                  className="min-h-[36px] px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download Printable Report</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDailyPrintPreviewOpen(false)}
+                  aria-label={t('close')}
+                  className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {printFeedback && (
+              <div className="px-4 sm:px-5 py-2.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200">
+                {printFeedback}
+              </div>
+            )}
+
+            <div className="p-4 sm:p-6 overflow-y-auto bg-slate-100 dark:bg-slate-950 flex-1">
+              <div className="bg-white text-slate-900 rounded-xl border border-slate-200 shadow-xs p-5 sm:p-7 space-y-4">
+                <div className="text-center border-b-2 border-slate-300 pb-3 space-y-1">
+                  <h3 className="text-lg sm:text-xl font-bold text-slate-900">
+                    RackStock Daily Vehicle Report
+                  </h3>
+                  <p className="text-xs font-mono text-slate-600">
+                    Date: {dailyReportDate} • Vehicles: {dailyVehicleSummary.rows.length}
+                  </p>
+                </div>
+
+                {dailyVehicleSummary.rows.length === 0 ? (
+                  <p className="py-8 text-center text-sm text-slate-500">
+                    No vehicle part issues recorded for date {dailyReportDate}.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b-2 border-slate-300 bg-slate-100 text-[11px] font-semibold text-slate-700 uppercase">
+                          <th className="py-2 px-2.5 border border-slate-300 whitespace-nowrap">Date</th>
+                          <th className="py-2 px-2.5 border border-slate-300 whitespace-nowrap">Vehicle Number</th>
+                          <th className="py-2 px-2.5 border border-slate-300 whitespace-nowrap">Job Card Number</th>
+                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">Paid</th>
+                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">Warranty</th>
+                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">AMC</th>
+                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">FMS</th>
+                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">Grand Total</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {dailyVehicleSummary.rows.map((r, idx) => (
+                          <tr key={idx}>
+                            <td className="py-2 px-2.5 border border-slate-200 font-mono whitespace-nowrap">{r.date}</td>
+                            <td className="py-2 px-2.5 border border-slate-200 font-mono font-bold whitespace-nowrap">{r.vehicleNumber}</td>
+                            <td className="py-2 px-2.5 border border-slate-200 font-mono font-semibold text-blue-700 whitespace-nowrap">{r.jobCardNumber}</td>
+                            <td className="py-2 px-2.5 border border-slate-200 font-mono text-right text-emerald-700 whitespace-nowrap">₹{r.paid.toLocaleString()}</td>
+                            <td className="py-2 px-2.5 border border-slate-200 font-mono text-right whitespace-nowrap">₹{r.warranty.toLocaleString()}</td>
+                            <td className="py-2 px-2.5 border border-slate-200 font-mono text-right whitespace-nowrap">₹{r.amc.toLocaleString()}</td>
+                            <td className="py-2 px-2.5 border border-slate-200 font-mono text-right whitespace-nowrap">₹{r.fms.toLocaleString()}</td>
+                            <td className="py-2 px-2.5 border border-slate-200 font-mono font-bold text-right text-blue-900 whitespace-nowrap">₹{r.grandTotal.toLocaleString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-slate-100 font-bold">
+                          <td colSpan={3} className="py-2.5 px-2.5 border border-slate-300 text-right uppercase">TOTAL</td>
+                          <td className="py-2.5 px-2.5 border border-slate-300 font-mono text-right text-emerald-700 whitespace-nowrap">₹{dailyVehicleSummary.totals.paid.toLocaleString()}</td>
+                          <td className="py-2.5 px-2.5 border border-slate-300 font-mono text-right whitespace-nowrap">₹{dailyVehicleSummary.totals.warranty.toLocaleString()}</td>
+                          <td className="py-2.5 px-2.5 border border-slate-300 font-mono text-right whitespace-nowrap">₹{dailyVehicleSummary.totals.amc.toLocaleString()}</td>
+                          <td className="py-2.5 px-2.5 border border-slate-300 font-mono text-right whitespace-nowrap">₹{dailyVehicleSummary.totals.fms.toLocaleString()}</td>
+                          <td className="py-2.5 px-2.5 border border-slate-300 font-mono text-right text-blue-900 whitespace-nowrap">₹{dailyVehicleSummary.totals.grandTotal.toLocaleString()}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <BarcodeScannerModal
+        isOpen={entryFormOpen && scanningRowIdx !== null}
+        t={t}
+        requireDescription={false}
+        onClose={() => setScanningRowIdx(null)}
+        onScanSuccess={(scanned) => {
+          if (scanningRowIdx === null) return;
+          const targetIdx = scanningRowIdx;
+          setItemRows((prev) =>
+            prev.map((row, i) => {
+              if (i !== targetIdx) return row;
+              const typed = scanned.partNumber.trim().toLowerCase();
+              const found = parts.find(
+                (p) =>
+                  p.partNumber.toLowerCase() === typed ||
+                  p.barcode.toLowerCase() === typed
+              );
+              // Fill ONLY Part Number & Description (preserve Rack, Quantity, Category, Unit Price)
+              return {
+                ...row,
+                partNumberInput: scanned.partNumber,
+                partId: found ? found.id : '',
+                description: scanned.description || found?.description || row.description,
+              };
+            })
+          );
+        }}
+      />
+    </div>
+  );
+}

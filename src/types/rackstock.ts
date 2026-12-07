@@ -1,0 +1,391 @@
+export type UserRole =
+  | 'PLATFORM_OWNER'
+  | 'STORE_ADMIN'
+  | 'STORE_MANAGER'
+  | 'STORE_STAFF';
+
+export type LegacyUserRole = 'admin' | 'store_executive' | 'normal_user';
+
+export type Language = 'en' | 'hi';
+
+export type ThemeMode = 'light' | 'dark' | 'system';
+
+export type StockStatus = 'in_stock' | 'low_stock' | 'out_of_stock';
+
+export type MovementType =
+  | 'IN'
+  | 'OUT'
+  | 'TRANSFER_OUT'
+  | 'TRANSFER_IN'
+  | 'ADJUSTMENT'
+  | 'IMPORT'
+  | 'DELETE';
+
+export type NavSection =
+  | 'platform'
+  | 'dashboard'
+  | 'inventory'
+  | 'racks'
+  | 'operations'
+  | 'vehicleRegister'
+  | 'movements'
+  | 'reports'
+  | 'excel'
+  | 'users'
+  | 'backup'
+  | 'settings';
+
+export type UserApprovalStatus = 'pending' | 'approved' | 'rejected';
+
+export type AccountStatus =
+  | 'ACTIVE'
+  | 'PENDING'
+  | 'REJECTED'
+  | 'SUSPENDED'
+  | 'DEACTIVATED';
+
+export type StoreStatus = 'ACTIVE' | 'SUSPENDED';
+
+export type StoreRegistrationStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export const OWNER_ORGANIZATION_ID = 'rackstock-main' as const;
+export const WORKSPACE_ID = OWNER_ORGANIZATION_ID;
+
+export const PLATFORM_OWNER_EMAIL = 'arvindrasolanki4915@gmail.com';
+export const BOOTSTRAP_ADMIN_EMAIL = PLATFORM_OWNER_EMAIL;
+
+export const PLATFORM_OWNER_EMAILS = [
+  'arvindrasolanki4915@gmail.com',
+  'arvindsolanki7746@gmail.com',
+] as const;
+
+export const BOOTSTRAP_ADMIN_EMAILS = PLATFORM_OWNER_EMAILS;
+
+export function isPlatformOwnerEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  const cleaned = email.trim().toLowerCase();
+  return PLATFORM_OWNER_EMAILS.some((e) => e.toLowerCase() === cleaned);
+}
+
+export function isBootstrapAdminEmail(email: string | null | undefined): boolean {
+  return isPlatformOwnerEmail(email);
+}
+
+export function normalizeUserRole(
+  rawRole: unknown,
+  email?: string | null
+): UserRole {
+  if (isPlatformOwnerEmail(email)) {
+    return 'PLATFORM_OWNER';
+  }
+  const value = String(rawRole ?? '').trim();
+  if (value === 'PLATFORM_OWNER') return 'PLATFORM_OWNER';
+  if (value === 'STORE_ADMIN' || value === 'admin') return 'STORE_ADMIN';
+  if (value === 'STORE_MANAGER' || value === 'store_executive') return 'STORE_MANAGER';
+  if (value === 'STORE_STAFF' || value === 'normal_user') return 'STORE_STAFF';
+  return 'STORE_STAFF';
+}
+
+export function deriveAccountStatus(
+  rawAccountStatus: unknown,
+  active: boolean,
+  approvalStatus: UserApprovalStatus
+): AccountStatus {
+  const s = String(rawAccountStatus ?? '').trim().toUpperCase();
+  if (
+    s === 'ACTIVE' ||
+    s === 'PENDING' ||
+    s === 'REJECTED' ||
+    s === 'SUSPENDED' ||
+    s === 'DEACTIVATED'
+  ) {
+    return s;
+  }
+  if (approvalStatus === 'pending') return 'PENDING';
+  if (approvalStatus === 'rejected') return 'REJECTED';
+  return active ? 'ACTIVE' : 'DEACTIVATED';
+}
+
+export interface Organization {
+  id: string;
+  organizationId: string;
+  storeName: string;
+  adminUid: string;
+  adminName: string;
+  adminEmail: string;
+  mobile: string;
+  address: string;
+  status: StoreStatus;
+  isOwnerStore: boolean;
+  supportAccessGranted: boolean;
+  supportAccessExpiresAt: string | null;
+  subscriptionPlan?: 'FREE' | 'PRO' | 'ENTERPRISE';
+  subscriptionStatus?: 'ACTIVE' | 'TRIAL' | 'EXPIRED';
+  approvedByUid: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface StoreRegistrationRequest {
+  id: string;
+  uid: string;
+  storeName: string;
+  adminName: string;
+  mobile: string;
+  email: string;
+  address: string;
+  status: StoreRegistrationStatus;
+  organizationId: string;
+  reviewedByUid: string;
+  reviewedByName: string;
+  rejectionReason: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface PlatformAuditLog {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  targetOrgId: string;
+  summary: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: UserRole;
+  createdAt: string | null;
+}
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  mobile?: string;
+  role: UserRole;
+  organizationId: string;
+  active: boolean;
+  accountStatus: AccountStatus;
+  approvalStatus?: UserApprovalStatus;
+  language: Language;
+  theme: ThemeMode;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface Part {
+  id: string;
+  workspaceId: string;
+  organizationId?: string;
+  partNumber: string;
+  description: string;
+  barcode: string;
+  category: string;
+  unit: string;
+  partMinStock: number;
+  createdBy: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface Rack {
+  id: string;
+  workspaceId: string;
+  organizationId?: string;
+  code: string;
+  name: string;
+  zone: string;
+  notes: string;
+  active: boolean;
+  createdBy: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface StockBalance {
+  id: string;
+  workspaceId: string;
+  organizationId?: string;
+  partId: string;
+  partNumber: string;
+  partDescription: string;
+  barcode: string;
+  rackId: string;
+  rackCode: string;
+  totalIn: number;
+  totalOut: number;
+  currentBalance: number;
+  rackMinStock: number;
+  updatedBy: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface Movement {
+  id: string;
+  workspaceId: string;
+  organizationId?: string;
+  idempotencyKey: string;
+  type: MovementType;
+  transferGroupId: string;
+  partId: string;
+  partNumber: string;
+  partDescription: string;
+  rackId: string;
+  rackCode: string;
+  counterpartRackCode: string;
+  quantity: number;
+  previousBalance: number;
+  newBalance: number;
+  referenceNo: string;
+  remarks: string;
+  performedByUid: string;
+  performedByName: string;
+  createdAt: string | null;
+}
+
+export interface AuditLog {
+  id: string;
+  workspaceId: string;
+  organizationId?: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  summary: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: UserRole;
+  createdAt: string | null;
+}
+
+export interface WorkspaceSettings {
+  id: string;
+  workspaceId: string;
+  organizationId?: string;
+  organizationName: string;
+  warehouseCode: string;
+  defaultMinStock: number;
+  lowStockAlertPercent: number;
+  updatedBy: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface StockOperationPayload {
+  idempotencyKey: string;
+  operation: 'IN' | 'OUT' | 'TRANSFER' | 'ADJUSTMENT';
+  partId: string;
+  rackId: string;
+  balanceId?: string;
+  destinationRackId?: string;
+  destinationBalanceId?: string;
+  quantity: number;
+  targetBalance?: number;
+  rackMinStock?: number;
+  referenceNo: string;
+  remarks: string;
+}
+
+export interface PendingOfflineOp {
+  id: string;
+  organizationId?: string;
+  createdAtIso: string;
+  payload: StockOperationPayload;
+  summaryLabel: string;
+  error?: string;
+}
+
+export interface ExcelImportRow {
+  rowIndex: number;
+  partNumber: string;
+  partDescription: string;
+  barcode: string;
+  category: string;
+  unit: string;
+  rackCode: string;
+  targetBalance: number;
+  minStock: number;
+}
+
+export type ReconciliationAction =
+  | 'create_new'
+  | 'increase'
+  | 'decrease'
+  | 'min_only'
+  | 'unchanged'
+  | 'invalid';
+
+export interface ExcelReconciliationItem {
+  row: ExcelImportRow;
+  action: ReconciliationAction;
+  existingBalance: number | null;
+  existingMinStock: number | null;
+  delta: number;
+  willCreatePart: boolean;
+  willCreateRack: boolean;
+  errorReason?: string;
+}
+
+export interface BackupSnapshot {
+  app: 'RackStock';
+  version: '2.0';
+  organizationId?: string;
+  exportedAt: string;
+  exportedBy: string;
+  counts: {
+    parts: number;
+    racks: number;
+    stockBalances: number;
+    movements: number;
+  };
+  settings: Omit<WorkspaceSettings, 'id' | 'createdAt' | 'updatedAt' | 'updatedBy'> | null;
+  parts: Array<Omit<Part, 'createdAt' | 'updatedAt' | 'createdBy'>>;
+  racks: Array<Omit<Rack, 'createdAt' | 'updatedAt' | 'createdBy'>>;
+  stockBalances: Array<
+    Omit<StockBalance, 'createdAt' | 'updatedAt' | 'updatedBy'> & {
+      locationMinStock?: number;
+    }
+  >;
+  movements?: Array<Omit<Movement, 'createdAt'>>;
+}
+
+export type VehicleIssueType = 'FLOOR' | 'OTC';
+
+export interface VehicleRegisterEntry {
+  id: string;
+  workspaceId: string;
+  organizationId?: string;
+  date: string;
+  vehicleNumber: string;
+  partId: string;
+  partNumber: string;
+  description: string;
+  quantity: number;
+  jobCardNumber: string;
+  issueType?: VehicleIssueType;
+  paidPrice: number;
+  warrantyPrice: number;
+  amcPrice: number;
+  fmsPrice: number;
+  rackId?: string;
+  rackCode?: string;
+  movementId?: string;
+  createdByUid: string;
+  createdBy: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface OwnerMigrationReport {
+  ownerOrganizationId: string;
+  ownerOrgCreated: boolean;
+  migratedUsersCount: number;
+  verifiedCounts: {
+    parts: number;
+    racks: number;
+    stockBalances: number;
+    totalUnitsInStock: number;
+    movements: number;
+    vehicleRegisters: number;
+  };
+  completedAt: string;
+}

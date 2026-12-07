@@ -1,0 +1,6 @@
+{
+  "name": "Fieldwork",
+  "description": "Responsive full-stack project, task, and notes workspace powered by React, TypeScript, and Node.js.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

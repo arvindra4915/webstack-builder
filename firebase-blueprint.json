@@ -1,0 +1,927 @@
+{
+  "entities": {
+    "Organization": {
+      "title": "Organization",
+      "description": "Independent customer store tenant record managed by Platform Owner.",
+      "type": "object",
+      "properties": {
+        "organizationId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storeName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "adminUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "adminName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "adminEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "mobile": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "SUSPENDED"]
+        },
+        "isOwnerStore": {
+          "type": "boolean"
+        },
+        "supportAccessGranted": {
+          "type": "boolean"
+        },
+        "supportAccessExpiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "approvedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "organizationId",
+        "storeName",
+        "adminUid",
+        "adminName",
+        "adminEmail",
+        "mobile",
+        "address",
+        "status",
+        "isOwnerStore",
+        "supportAccessGranted",
+        "approvedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StoreRegistration": {
+      "title": "StoreRegistration",
+      "description": "Pending, approved, or rejected customer store registration request reviewed exclusively by Platform Owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storeName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "adminName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "mobile": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "address": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"]
+        },
+        "organizationId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "reviewedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reviewedByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "storeName",
+        "adminName",
+        "mobile",
+        "email",
+        "address",
+        "status",
+        "organizationId",
+        "reviewedByUid",
+        "reviewedByName",
+        "rejectionReason",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlatformAuditLog": {
+      "title": "PlatformAuditLog",
+      "description": "Immutable platform-level audit history for approvals, rejections, suspensions, reactivations, migrations, and authorized support access.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "entityType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "entityId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "targetOrgId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["PLATFORM_OWNER", "STORE_ADMIN"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "action",
+        "entityType",
+        "entityId",
+        "targetOrgId",
+        "summary",
+        "actorUid",
+        "actorName",
+        "actorRole",
+        "createdAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated RackStock user profile scoped to a single organizationId with 4-role RBAC.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "mobile": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "PLATFORM_OWNER",
+            "STORE_ADMIN",
+            "STORE_MANAGER",
+            "STORE_STAFF",
+            "admin",
+            "store_executive",
+            "normal_user"
+          ]
+        },
+        "organizationId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["ACTIVE", "PENDING", "REJECTED", "SUSPENDED", "DEACTIVATED"]
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "language": {
+          "type": "string",
+          "enum": ["en", "hi"]
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "system"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "role",
+        "active",
+        "language",
+        "theme",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Part": {
+      "title": "Part",
+      "description": "Tenant-isolated master spare part record that can be stocked across multiple Rack Numbers.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizationId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "barcode": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "partMinStock": {
+          "type": "number"
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "organizationId",
+        "partNumber",
+        "description",
+        "barcode",
+        "category",
+        "unit",
+        "partMinStock",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Rack": {
+      "title": "Rack",
+      "description": "Tenant-isolated physical storage Rack Number.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizationId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "zone": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "organizationId",
+        "code",
+        "name",
+        "zone",
+        "notes",
+        "active",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockBalance": {
+      "title": "StockBalance",
+      "description": "Tenant-isolated independent stock balance record for a specific Part Number inside a specific Rack Number.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizationId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "partDescription": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "barcode": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "rackId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rackCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "totalIn": {
+          "type": "number"
+        },
+        "totalOut": {
+          "type": "number"
+        },
+        "currentBalance": {
+          "type": "number"
+        },
+        "rackMinStock": {
+          "type": "number"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "organizationId",
+        "partId",
+        "partNumber",
+        "partDescription",
+        "barcode",
+        "rackId",
+        "rackCode",
+        "totalIn",
+        "totalOut",
+        "currentBalance",
+        "rackMinStock",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Movement": {
+      "title": "Movement",
+      "description": "Tenant-isolated immutable stock movement ledger entry keyed by idempotency key.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizationId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["IN", "OUT", "TRANSFER_OUT", "TRANSFER_IN", "ADJUSTMENT", "IMPORT", "DELETE"]
+        },
+        "transferGroupId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "partId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "partDescription": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "rackId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rackCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "counterpartRackCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "previousBalance": {
+          "type": "number"
+        },
+        "newBalance": {
+          "type": "number"
+        },
+        "referenceNo": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "performedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "performedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "organizationId",
+        "idempotencyKey",
+        "type",
+        "transferGroupId",
+        "partId",
+        "partNumber",
+        "partDescription",
+        "rackId",
+        "rackCode",
+        "counterpartRackCode",
+        "quantity",
+        "previousBalance",
+        "newBalance",
+        "referenceNo",
+        "remarks",
+        "performedByUid",
+        "performedByName",
+        "createdAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Tenant-isolated immutable store audit log entry.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizationId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "entityType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "entityId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": [
+            "PLATFORM_OWNER",
+            "STORE_ADMIN",
+            "STORE_MANAGER",
+            "STORE_STAFF",
+            "admin",
+            "store_executive",
+            "normal_user"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "organizationId",
+        "action",
+        "entityType",
+        "entityId",
+        "summary",
+        "actorUid",
+        "actorName",
+        "actorRole",
+        "createdAt"
+      ]
+    },
+    "WorkspaceSettings": {
+      "title": "WorkspaceSettings",
+      "description": "Per-store warehouse configuration document.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizationId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizationName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "warehouseCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "defaultMinStock": {
+          "type": "number"
+        },
+        "lowStockAlertPercent": {
+          "type": "number"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "organizationId",
+        "organizationName",
+        "warehouseCode",
+        "defaultMinStock",
+        "lowStockAlertPercent",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VehicleRegisterEntry": {
+      "title": "VehicleRegisterEntry",
+      "description": "Tenant-isolated Vehicle & Job Card parts issue entry with FLOOR/OTC category.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizationId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "vehicleNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "partId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "jobCardNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "issueType": {
+          "type": "string",
+          "enum": ["FLOOR", "OTC"]
+        },
+        "paidPrice": { "type": "number" },
+        "warrantyPrice": { "type": "number" },
+        "amcPrice": { "type": "number" },
+        "fmsPrice": { "type": "number" },
+        "rackId": { "type": "string", "maxLength": 128 },
+        "rackCode": { "type": "string", "maxLength": 50 },
+        "movementId": { "type": "string", "maxLength": 128 },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "organizationId",
+        "date",
+        "vehicleNumber",
+        "partId",
+        "partNumber",
+        "description",
+        "quantity",
+        "jobCardNumber",
+        "paidPrice",
+        "warrantyPrice",
+        "amcPrice",
+        "fmsPrice",
+        "createdByUid",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Independent store tenants controlled by Platform Owner."
+    },
+    "/storeRegistrations/{regId}": {
+      "schema": { "$ref": "#/entities/StoreRegistration" },
+      "description": "Customer store registration requests keyed by applicant Firebase Auth UID."
+    },
+    "/platformAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/PlatformAuditLog" },
+      "description": "Immutable platform-level security and governance audit trail."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles strictly scoped to one organizationId with 4-role RBAC."
+    },
+    "/parts/{partId}": {
+      "schema": { "$ref": "#/entities/Part" },
+      "description": "Tenant-isolated spare parts catalog."
+    },
+    "/racks/{rackId}": {
+      "schema": { "$ref": "#/entities/Rack" },
+      "description": "Tenant-isolated physical warehouse racks."
+    },
+    "/stockBalances/{balanceId}": {
+      "schema": { "$ref": "#/entities/StockBalance" },
+      "description": "Tenant-isolated per-part, per-rack stock balances."
+    },
+    "/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/Movement" },
+      "description": "Tenant-isolated append-only stock movement ledger."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Tenant-isolated append-only store audit logs."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSettings" },
+      "description": "Tenant-isolated warehouse settings document (general for owner store, {orgId} for customer stores)."
+    },
+    "/vehicleRegisters/{entryId}": {
+      "schema": { "$ref": "#/entities/VehicleRegisterEntry" },
+      "description": "Tenant-isolated vehicle & Job Card spare parts issue register."
+    }
+  }
+}

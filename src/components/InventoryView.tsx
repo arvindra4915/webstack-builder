@@ -1,0 +1,1002 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import {
+  Camera,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { TranslationKey } from '../i18n/translations.ts';
+import { computeStockStatus, makeIdempotencyKey } from '../lib/inventoryService.ts';
+import {
+  BarcodeScannerModal,
+  type ScannedBarcodePayload,
+} from './BarcodeScannerModal.tsx';
+import type {
+  Part,
+  Rack,
+  StockBalance,
+  StockStatus,
+} from '../types/rackstock.ts';
+
+interface InventoryViewProps {
+  t: (key: TranslationKey) => string;
+  parts: Part[];
+  racks: Rack[];
+  balances: StockBalance[];
+  searchQuery: string;
+  onSearchQueryChange: (q: string) => void;
+  canOperate: boolean;
+  isAdmin: boolean;
+  saving: boolean;
+  onOpenScanner: () => void;
+  onSavePart: (input: {
+    id?: string;
+    partNumber: string;
+    description: string;
+    barcode: string;
+    category: string;
+    unit: string;
+    partMinStock: number;
+    rackId?: string;
+    openingQuantity?: number;
+    rackMinStock?: number;
+    idempotencyKey?: string;
+  }) => Promise<void>;
+  onDeletePart: (part: Part) => void;
+  onDeleteBalance: (balance: StockBalance) => void;
+  onUpdateRackMin: (balance: StockBalance, minStock: number) => Promise<void>;
+  onJumpOperation: (
+    op: 'IN' | 'OUT' | 'TRANSFER',
+    partId: string,
+    rackId?: string
+  ) => void;
+}
+
+export function InventoryView({
+  t,
+  parts,
+  racks,
+  balances,
+  searchQuery,
+  onSearchQueryChange,
+  canOperate,
+  isAdmin,
+  saving,
+  onOpenScanner,
+  onSavePart,
+  onDeletePart,
+  onDeleteBalance,
+  onUpdateRackMin,
+  onJumpOperation,
+}: InventoryViewProps) {
+  const [viewMode, setViewMode] = useState<'locator' | 'ledger'>('locator');
+  const [rackFilter, setRackFilter] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<'all' | StockStatus>('all');
+
+  // Part Modal (supports Add New Part + Opening Rack/Qty, Add Existing Part to Another Rack, or Edit Part)
+  const [partModalOpen, setPartModalOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<'add' | 'edit' | 'add_to_rack'>('add');
+  const [editingPart, setEditingPart] = useState<Part | null>(null);
+  const [partNumber, setPartNumber] = useState('');
+  const [description, setDescription] = useState('');
+  const [barcode, setBarcode] = useState('');
+  const [category, setCategory] = useState('');
+  const [unit, setUnit] = useState('PCS');
+  const [partMinStock, setPartMinStock] = useState('0');
+  const [selectedRackId, setSelectedRackId] = useState('');
+  const [openingQuantity, setOpeningQuantity] = useState('0');
+  const [rackMinStock, setRackMinStock] = useState('0');
+  const [submitKey, setSubmitKey] = useState(() => makeIdempotencyKey('open'));
+  const [formError, setFormError] = useState<string | null>(null);
+  const [partFormScannerOpen, setPartFormScannerOpen] = useState(false);
+  const [searchScannerOpen, setSearchScannerOpen] = useState(false);
+  const skipExistingAutoFillRef = useRef(false);
+
+  // Rack Minimum Stock Modal
+  const [editingBalMin, setEditingBalMin] = useState<StockBalance | null>(null);
+  const [rackMinInput, setRackMinInput] = useState('0');
+
+  const activeRacks = useMemo(() => racks.filter((r) => r.active), [racks]);
+  const partMap = useMemo(() => new Map(parts.map((p) => [p.id, p])), [parts]);
+
+  // Detect if typed Part Number in "Add Part" already exists so user can add it to another Rack seamlessly
+  const matchedExistingPart = useMemo(() => {
+    if (modalMode !== 'add') return null;
+    const cleaned = partNumber.trim().toUpperCase();
+    if (!cleaned) return null;
+    return parts.find((p) => p.partNumber.trim().toUpperCase() === cleaned) ?? null;
+  }, [modalMode, partNumber, parts]);
+
+  useEffect(() => {
+    // Never auto-fill unrelated fields (barcode, category, unit) after a barcode scan
+    if (!matchedExistingPart || skipExistingAutoFillRef.current) return;
+    if (!description.trim()) setDescription(matchedExistingPart.description);
+    if (!barcode.trim() && matchedExistingPart.barcode) setBarcode(matchedExistingPart.barcode);
+    if (!category.trim() && matchedExistingPart.category) {
+      setCategory(matchedExistingPart.category);
+    }
+    if (unit === 'PCS' && matchedExistingPart.unit) setUnit(matchedExistingPart.unit);
+  }, [matchedExistingPart, description, barcode, category, unit]);
+
+  const handlePartFormScanSuccess = (scanned: ScannedBarcodePayload) => {
+    // Strict Android RackStock behavior: fill ONLY Part Number & Description.
+    // If a plain 1D/2D barcode without description is scanned, fill Part Number
+    // without overwriting any existing Description text.
+    // Do NOT touch barcode, category, unit, minStock, rack, quantity, or auto-save.
+    skipExistingAutoFillRef.current = true;
+    setPartNumber(scanned.partNumber);
+    if (scanned.description) {
+      setDescription(scanned.description);
+    }
+    setFormError(null);
+  };
+
+  const openAddPartModal = () => {
+    skipExistingAutoFillRef.current = false;
+    setPartFormScannerOpen(false);
+    setModalMode('add');
+    setEditingPart(null);
+    setPartNumber('');
+    setDescription('');
+    setBarcode('');
+    setCategory('');
+    setUnit('PCS');
+    setPartMinStock('0');
+    setSelectedRackId(activeRacks[0]?.id ?? '');
+    setOpeningQuantity('0');
+    setRackMinStock('0');
+    setSubmitKey(makeIdempotencyKey('open'));
+    setFormError(null);
+    setPartModalOpen(true);
+  };
+
+  const openEditPartModal = (part: Part) => {
+    skipExistingAutoFillRef.current = false;
+    setPartFormScannerOpen(false);
+    setModalMode('edit');
+    setEditingPart(part);
+    setPartNumber(part.partNumber);
+    setDescription(part.description);
+    setBarcode(part.barcode);
+    setCategory(part.category);
+    setUnit(part.unit);
+    setPartMinStock(String(part.partMinStock));
+    setSelectedRackId('');
+    setOpeningQuantity('0');
+    setRackMinStock('0');
+    setSubmitKey(makeIdempotencyKey('open'));
+    setFormError(null);
+    setPartModalOpen(true);
+  };
+
+  const openAddToRackModal = (part: Part) => {
+    const stockedRackIds = new Set(
+      balances.filter((b) => b.partId === part.id).map((b) => b.rackId)
+    );
+    const unstockedRack = activeRacks.find((r) => !stockedRackIds.has(r.id));
+
+    setModalMode('add_to_rack');
+    setEditingPart(part);
+    setPartNumber(part.partNumber);
+    setDescription(part.description);
+    setBarcode(part.barcode);
+    setCategory(part.category);
+    setUnit(part.unit);
+    setPartMinStock(String(part.partMinStock));
+    setSelectedRackId(unstockedRack?.id ?? activeRacks[0]?.id ?? '');
+    setOpeningQuantity('1');
+    setRackMinStock('0');
+    setSubmitKey(makeIdempotencyKey('open'));
+    setFormError(null);
+    setPartModalOpen(true);
+  };
+
+  const statusText = (s: StockStatus) => {
+    if (s === 'out_of_stock') return t('statusOutOfStock');
+    if (s === 'low_stock') return t('statusLowStock');
+    return t('statusInStock');
+  };
+
+  const statusColor = (s: StockStatus) => {
+    if (s === 'out_of_stock') return 'text-red-700 dark:text-red-400';
+    if (s === 'low_stock') return 'text-amber-700 dark:text-amber-400';
+    return 'text-emerald-700 dark:text-emerald-400';
+  };
+
+  // Filtered Part Locator groups (multi-rack breakdown per Part Number)
+  const locatorGroups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return parts
+      .map((part) => {
+        const partBalances = balances.filter((b) => {
+          if (b.partId !== part.id) return false;
+          if (rackFilter && b.rackId !== rackFilter) return false;
+          return true;
+        });
+        const totalQty = partBalances.reduce((sum, b) => sum + b.currentBalance, 0);
+        const overallStatus = computeStockStatus(totalQty, part.partMinStock);
+        return { part, partBalances, totalQty, overallStatus };
+      })
+      .filter(({ part, partBalances, overallStatus }) => {
+        if (rackFilter && partBalances.length === 0) return false;
+        if (statusFilter !== 'all' && overallStatus !== statusFilter) return false;
+        if (q) {
+          const hit =
+            part.partNumber.toLowerCase().includes(q) ||
+            part.description.toLowerCase().includes(q) ||
+            part.barcode.toLowerCase().includes(q) ||
+            part.category.toLowerCase().includes(q) ||
+            partBalances.some((b) => b.rackCode.toLowerCase().includes(q));
+          if (!hit) return false;
+        }
+        return true;
+      });
+  }, [parts, balances, rackFilter, statusFilter, searchQuery]);
+
+  // Filtered flat Rack Stock balances
+  const filteredBalances = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return balances.filter((b) => {
+      if (rackFilter && b.rackId !== rackFilter) return false;
+      const part = partMap.get(b.partId);
+      const effectiveMin =
+        b.rackMinStock > 0 ? b.rackMinStock : part?.partMinStock ?? 0;
+      const st = computeStockStatus(b.currentBalance, effectiveMin);
+      if (statusFilter !== 'all' && st !== statusFilter) return false;
+      if (q) {
+        const hit =
+          b.partNumber.toLowerCase().includes(q) ||
+          b.partDescription.toLowerCase().includes(q) ||
+          b.barcode.toLowerCase().includes(q) ||
+          b.rackCode.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [balances, partMap, rackFilter, statusFilter, searchQuery]);
+
+  const handleSubmitPart = async (e: FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    if (!partNumber.trim() || !description.trim()) {
+      setFormError(t('errMissingFields'));
+      return;
+    }
+
+    const qtyNum = Number(openingQuantity);
+    if (modalMode !== 'edit' && selectedRackId && (Number.isNaN(qtyNum) || qtyNum < 0)) {
+      setFormError(t('errInvalidQuantity'));
+      return;
+    }
+
+    if (modalMode === 'add_to_rack' && !selectedRackId) {
+      setFormError(t('errMissingFields'));
+      return;
+    }
+
+    try {
+      await onSavePart({
+        id: editingPart?.id ?? matchedExistingPart?.id,
+        partNumber,
+        description,
+        barcode,
+        category,
+        unit,
+        partMinStock: Number(partMinStock) || 0,
+        rackId: modalMode !== 'edit' && selectedRackId ? selectedRackId : undefined,
+        openingQuantity:
+          modalMode !== 'edit' && selectedRackId ? Math.max(0, qtyNum || 0) : undefined,
+        rackMinStock:
+          modalMode !== 'edit' && selectedRackId
+            ? Math.max(0, Number(rackMinStock) || 0)
+            : undefined,
+        idempotencyKey: submitKey,
+      });
+      setPartModalOpen(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t('errorGeneric'));
+    }
+  };
+
+  const handleSubmitRackMin = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingBalMin) return;
+    await onUpdateRackMin(editingBalMin, Number(rackMinInput) || 0);
+    setEditingBalMin(null);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="rs-reveal flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            {t('inventoryTitle')}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            {t('inventorySubtitle')}
+          </p>
+        </div>
+
+        {canOperate && (
+          <button
+            type="button"
+            onClick={openAddPartModal}
+            className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 self-start sm:self-auto"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            <span>{t('addPart')}</span>
+          </button>
+        )}
+      </div>
+
+      {/* Controls Bar */}
+      <div className="rs-reveal rs-stagger-1 space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center gap-3">
+          <div className="relative flex-1 max-w-lg">
+            <Search
+              className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => onSearchQueryChange(e.target.value)}
+              placeholder={t('quickLocatorPlaceholder')}
+              className="rs-input w-full min-h-[42px] pl-10 pr-9 py-2 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchQueryChange('')}
+                aria-label={t('reset')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSearchScannerOpen(true);
+                void onOpenScanner;
+              }}
+              className="rs-btn-secondary min-h-[42px] px-3.5 py-2 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 whitespace-nowrap"
+            >
+              <Camera className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+              <span>{t('scanBarcode')}</span>
+            </button>
+
+            <select
+              aria-label={t('filterByRack')}
+              value={rackFilter}
+              onChange={(e) => setRackFilter(e.target.value)}
+              className="rs-input min-h-[42px] px-3 py-2 rounded-xl text-sm text-slate-700 dark:text-slate-200"
+            >
+              <option value="">{t('filterByRack')}</option>
+              {racks.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.code}
+                  {r.name && r.name !== r.code ? ` — ${r.name}` : ''}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label={t('filterByStatus')}
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'all' | StockStatus)}
+              className="rs-input min-h-[42px] px-3 py-2 rounded-xl text-sm text-slate-700 dark:text-slate-200"
+            >
+              <option value="all">{t('filterByStatus')}</option>
+              <option value="in_stock">{t('statusInStock')}</option>
+              <option value="low_stock">{t('statusLowStock')}</option>
+              <option value="out_of_stock">{t('statusOutOfStock')}</option>
+            </select>
+          </div>
+        </div>
+
+        {/* View Mode Segmented Switch */}
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div
+            role="tablist"
+            className="inline-flex p-1 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'locator'}
+              onClick={() => setViewMode('locator')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-200 ${
+                viewMode === 'locator'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              {t('viewModeLocator')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'ledger'}
+              onClick={() => setViewMode('ledger')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-200 ${
+                viewMode === 'ledger'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              {t('viewModeLedger')}
+            </button>
+          </div>
+
+          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            {viewMode === 'locator' ? locatorGroups.length : filteredBalances.length}
+          </span>
+        </div>
+      </div>
+
+      {/* Mode 1: Smart Part Locator (Multi-rack breakdown per Part Number) */}
+      {viewMode === 'locator' ? (
+        locatorGroups.length === 0 ? (
+          <div className="rs-reveal rs-stagger-2 rs-surface rounded-2xl p-10 text-center space-y-3">
+            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+              {t('noData')}
+            </p>
+            {(searchQuery || rackFilter || statusFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSearchQueryChange('');
+                  setRackFilter('');
+                  setStatusFilter('all');
+                }}
+                className="rs-btn-secondary px-4 py-2 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200"
+              >
+                {t('clearFilters')}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="rs-reveal rs-stagger-2 rs-surface rounded-2xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/80 dark:bg-slate-800/40 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <th className="py-3.5 pl-4 pr-3 whitespace-nowrap">{t('partNumber')}</th>
+                    <th className="py-3.5 px-3">{t('partDescription')}</th>
+                    <th className="py-3.5 px-3">{t('rackLocationsStock')}</th>
+                    <th className="py-3.5 px-3 text-right whitespace-nowrap">{t('totalQty')}</th>
+                    <th className="py-3.5 px-3 whitespace-nowrap">{t('stockStatus')}</th>
+                    {canOperate && (
+                      <th className="py-3.5 pl-3 pr-4 text-right whitespace-nowrap">{t('actions')}</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {locatorGroups.map(({ part, partBalances, totalQty, overallStatus }) => (
+                    <tr
+                      key={part.id}
+                      className="rs-table-row"
+                    >
+                      <td className="py-3.5 pl-4 pr-3 whitespace-nowrap align-top">
+                        <div className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {part.partNumber}
+                        </div>
+                        {part.category && (
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            {part.category}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="py-3.5 px-3 align-top max-w-xs">
+                        <div className="font-medium text-slate-900 dark:text-slate-100 text-xs">
+                          {part.description}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2">
+                          {part.barcode && <span className="font-mono">BC: {part.barcode}</span>}
+                          <span className="tabular-nums">Min: {part.partMinStock} {part.unit}</span>
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-3 align-top">
+                        {partBalances.length === 0 ? (
+                          <span className="text-xs text-slate-400">{t('noRacksStocked')}</span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {partBalances.map((b) => {
+                              const effMin = b.rackMinStock > 0 ? b.rackMinStock : part.partMinStock;
+                              const rackSt = computeStockStatus(b.currentBalance, effMin);
+                              return (
+                                <div
+                                  key={b.id}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/70 dark:border-slate-700/70 font-mono text-[11px]"
+                                >
+                                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                    {b.rackCode}:
+                                  </span>
+                                  <span className={`font-bold tabular-nums ${statusColor(rackSt)}`}>
+                                    {b.currentBalance} {part.unit}
+                                  </span>
+                                  {canOperate && (
+                                    <div className="flex items-center gap-0.5 ml-1 pl-1 border-l border-slate-300 dark:border-slate-700">
+                                      <button
+                                        type="button"
+                                        onClick={() => onJumpOperation('IN', b.partId, b.rackId)}
+                                        title={t('quickIn')}
+                                        className="px-1 text-blue-600 hover:text-blue-800 dark:text-blue-400 font-bold transition-transform active:scale-90"
+                                      >
+                                        +
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onJumpOperation('OUT', b.partId, b.rackId)}
+                                        title={t('quickOut')}
+                                        className="px-1 text-amber-600 hover:text-amber-800 dark:text-amber-400 font-bold transition-transform active:scale-90"
+                                      >
+                                        -
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="py-3.5 px-3 text-right font-mono text-xs font-semibold tabular-nums align-top whitespace-nowrap">
+                        {totalQty} {part.unit}
+                      </td>
+
+                      <td className="py-3.5 px-3 text-xs font-semibold whitespace-nowrap align-top">
+                        <span className={statusColor(overallStatus)}>{statusText(overallStatus)}</span>
+                      </td>
+
+                      {canOperate && (
+                        <td className="py-3.5 pl-3 pr-4 text-right whitespace-nowrap align-top">
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openAddToRackModal(part)}
+                              title={t('addToRack')}
+                              className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors active:scale-95"
+                            >
+                              +Rack
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditPartModal(part)}
+                              aria-label={t('editPart')}
+                              title={t('editPart')}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => onDeletePart(part)}
+                                aria-label={t('delete')}
+                                title={t('delete')}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-red-700 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/40 transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      ) : (
+        /* Mode 2: 8-Column Flat Rack Stock Table */
+        <div className="rs-reveal rs-stagger-2 rs-surface rounded-2xl overflow-hidden">
+          {filteredBalances.length === 0 ? (
+            <p className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
+              {t('noData')}
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/80 dark:bg-slate-800/40 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <th className="py-3.5 pl-5 pr-3 whitespace-nowrap">{t('partNumber')}</th>
+                    <th className="py-3.5 px-3">{t('partDescription')}</th>
+                    <th className="py-3.5 px-3 whitespace-nowrap">{t('rackNumber')}</th>
+                    <th className="py-3.5 px-3 text-right whitespace-nowrap">{t('totalIn')}</th>
+                    <th className="py-3.5 px-3 text-right whitespace-nowrap">{t('totalOut')}</th>
+                    <th className="py-3.5 px-3 text-right whitespace-nowrap">
+                      {t('currentBalance')}
+                    </th>
+                    <th className="py-3.5 px-3 text-right whitespace-nowrap">
+                      {t('minimumStock')}
+                    </th>
+                    <th className="py-3.5 pl-3 pr-5 whitespace-nowrap">{t('stockStatus')}</th>
+                    {canOperate && (
+                      <th className="py-3.5 pl-2 pr-5 text-right whitespace-nowrap">{t('actions')}</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {filteredBalances.map((b) => {
+                    const part = partMap.get(b.partId);
+                    const effMin =
+                      b.rackMinStock > 0 ? b.rackMinStock : part?.partMinStock ?? 0;
+                    const st = computeStockStatus(b.currentBalance, effMin);
+                    return (
+                      <tr
+                        key={b.id}
+                        className="rs-table-row"
+                      >
+                        <td className="py-3 pl-5 pr-3 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                          {b.partNumber}
+                        </td>
+                        <td className="py-3 px-3 text-slate-700 dark:text-slate-300 max-w-xs truncate">
+                          {b.partDescription}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-xs font-semibold whitespace-nowrap">
+                          {b.rackCode}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums">
+                          {b.totalIn}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums">
+                          {b.totalOut}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs font-semibold tabular-nums">
+                          {b.currentBalance}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums">
+                          {effMin}
+                        </td>
+                        <td className="py-3 pl-3 pr-5 text-xs font-semibold whitespace-nowrap">
+                          <span className={statusColor(st)}>{statusText(st)}</span>
+                        </td>
+                        {canOperate && (
+                          <td className="py-3 pl-2 pr-5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => onDeleteBalance(b)}
+                              aria-label={`${t('deleteStockEntry')} ${b.partNumber} ${b.rackCode}`}
+                              title={t('deleteStockEntry')}
+                              className="min-h-[32px] min-w-[32px] rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/40 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Add / Edit Part Modal (with Rack Selection & Opening Quantity) */}
+      {partModalOpen && (
+        <div
+          className="rs-modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPartModalOpen(false);
+          }}
+        >
+          <div className="rs-modal-zoom rs-surface w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl max-h-[90vh] flex flex-col shadow-2xl">
+            <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
+              <h2 className="text-base font-display font-semibold">
+                {modalMode === 'edit'
+                  ? t('editPart')
+                  : modalMode === 'add_to_rack'
+                    ? `${t('addToRack')} · ${editingPart?.partNumber}`
+                    : t('addPart')}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPartModalOpen(false)}
+                aria-label={t('close')}
+                className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form
+              id="part-form"
+              onSubmit={handleSubmitPart}
+              className="overflow-y-auto p-5 space-y-4"
+            >
+              {formError && (
+                <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                  {formError}
+                </div>
+              )}
+
+              {matchedExistingPart && (
+                <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-xs text-blue-800 dark:text-blue-200">
+                  {t('existingPartHint')}
+                </div>
+              )}
+
+              {modalMode !== 'add_to_rack' && (
+                <>
+                  <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        {t('scanBarcode')}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {t('barcodeScannerHint')}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPartFormScannerOpen(true)}
+                      className="rs-btn-primary min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <Camera className="w-4 h-4" aria-hidden="true" />
+                      <span>{t('scanBarcode')}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('partNumber')}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={80}
+                        value={partNumber}
+                        onChange={(e) => {
+                          skipExistingAutoFillRef.current = false;
+                          setPartNumber(e.target.value);
+                        }}
+                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('barcode')}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={barcode}
+                        onChange={(e) => setBarcode(e.target.value)}
+                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      {t('partDescription')}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={300}
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('category')}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={category}
+                        onChange={(e) => setCategory(e.target.value)}
+                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('unit')}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={30}
+                        value={unit}
+                        onChange={(e) => setUnit(e.target.value)}
+                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('partMinStock')}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={partMinStock}
+                        onChange={(e) => setPartMinStock(e.target.value)}
+                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Rack Number & Opening Quantity (shown for Add Part and Add to Rack) */}
+              {modalMode !== 'edit' && (
+                <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 space-y-3">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    {t('openingStockSection')}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('rackNumber')}
+                      </label>
+                      <select
+                        required={modalMode === 'add_to_rack'}
+                        value={selectedRackId}
+                        onChange={(e) => setSelectedRackId(e.target.value)}
+                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono"
+                      >
+                        {modalMode === 'add' && (
+                          <option value="">{t('noRackSelectedOption')}</option>
+                        )}
+                        {activeRacks.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.code}
+                            {r.name && r.name !== r.code ? ` — ${r.name}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('openingQuantity')}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        disabled={!selectedRackId}
+                        value={openingQuantity}
+                        onChange={(e) => setOpeningQuantity(e.target.value)}
+                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums disabled:opacity-50"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('rackMinStock')}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        disabled={!selectedRackId}
+                        value={rackMinStock}
+                        onChange={(e) => setRackMinStock(e.target.value)}
+                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums disabled:opacity-50"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </form>
+
+            <div className="px-5 py-4 border-t border-slate-200/80 dark:border-slate-800/80 pb-safe flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPartModalOpen(false)}
+                className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium"
+              >
+                {t('cancel')}
+              </button>
+              <button
+                type="submit"
+                form="part-form"
+                disabled={saving}
+                className="rs-btn-primary min-h-[42px] px-5 py-2 rounded-xl text-sm font-semibold disabled:opacity-50"
+              >
+                {saving ? t('saving') : t('save')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Rack Minimum Stock Modal */}
+      {editingBalMin && (
+        <div
+          className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingBalMin(null);
+          }}
+        >
+          <div className="rs-modal-zoom rs-surface w-full max-w-sm rounded-2xl p-5 space-y-4 shadow-2xl">
+            <h2 className="text-base font-display font-semibold">{t('editRackMin')}</h2>
+            <p className="text-xs font-mono text-slate-600 dark:text-slate-400">
+              {editingBalMin.partNumber} · {t('rack')} {editingBalMin.rackCode}
+            </p>
+            <form onSubmit={handleSubmitRackMin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium mb-1.5">
+                  {t('rackMinStock')}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={rackMinInput}
+                  onChange={(e) => setRackMinInput(e.target.value)}
+                  className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingBalMin(null)}
+                  className="rs-btn-secondary min-h-[40px] px-4 py-2 rounded-xl text-sm font-medium"
+                >
+                  {t('cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rs-btn-primary min-h-[40px] px-4 py-2 rounded-xl text-sm font-semibold disabled:opacity-50"
+                >
+                  {saving ? t('saving') : t('save')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Part Form Barcode Scanner Modal (fills ONLY Part Number & Description from Tata '#' or any 1D/2D barcode) */}
+      <BarcodeScannerModal
+        isOpen={partModalOpen && partFormScannerOpen}
+        t={t}
+        requireDescription={false}
+        onClose={() => setPartFormScannerOpen(false)}
+        onScanSuccess={handlePartFormScanSuccess}
+      />
+
+      {/* Inventory Search Barcode Scanner Modal (stays on Inventory screen) */}
+      <BarcodeScannerModal
+        isOpen={searchScannerOpen}
+        t={t}
+        requireDescription={false}
+        onClose={() => setSearchScannerOpen(false)}
+        onScanSuccess={(scanned) => {
+          onSearchQueryChange(scanned.partNumber);
+        }}
+      />
+    </div>
+  );
+}

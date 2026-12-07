@@ -1,0 +1,666 @@
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  BarChart3,
+  Bell,
+  Boxes,
+  DatabaseBackup,
+  FileSpreadsheet,
+  History,
+  Layers,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Package,
+  RefreshCw,
+  Settings,
+  ShieldCheck,
+  Truck,
+  Users,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import type { TranslationKey } from '../i18n/translations.ts';
+import {
+  isAdminRole,
+  isPlatformOwnerRole,
+  isStoreOperatorRole,
+} from '../lib/inventoryService.ts';
+import type { NavSection, UserProfile, UserRole } from '../types/rackstock.ts';
+import { RS_EASE } from './MotionPrimitives.tsx';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
+import { NotificationCenter } from './NotificationCenter.tsx';
+
+interface AppShellProps {
+  t: (key: TranslationKey) => string;
+  activeSection: NavSection;
+  onSelectSection: (section: NavSection) => void;
+  user: UserProfile;
+  organizationName: string;
+  isOnline: boolean;
+  pendingCount: number;
+  pendingApprovalsCount?: number;
+  pendingStoresCount?: number;
+  lowStockCount?: number;
+  syncing: boolean;
+  onSyncNow: () => void;
+  onOpenScanner: () => void;
+  onSignOut: () => void;
+  children: ReactNode;
+}
+
+interface NavItemDef {
+  id: NavSection;
+  labelKey: TranslationKey;
+  icon: typeof LayoutDashboard;
+  group: 'platform' | 'core' | 'tools' | 'admin';
+  access?: 'platform_owner' | 'store_admin';
+}
+
+const ALL_NAV_ITEMS: NavItemDef[] = [
+  {
+    id: 'platform',
+    labelKey: 'navPlatform',
+    icon: ShieldCheck,
+    group: 'platform',
+    access: 'platform_owner',
+  },
+  { id: 'dashboard', labelKey: 'navDashboard', icon: LayoutDashboard, group: 'core' },
+  { id: 'inventory', labelKey: 'navInventory', icon: Package, group: 'core' },
+  { id: 'racks', labelKey: 'navRacks', icon: Boxes, group: 'core' },
+  { id: 'operations', labelKey: 'navOperations', icon: ArrowLeftRight, group: 'core' },
+  { id: 'vehicleRegister', labelKey: 'navVehicleRegister', icon: Truck, group: 'core' },
+  { id: 'movements', labelKey: 'navMovements', icon: History, group: 'tools' },
+  { id: 'reports', labelKey: 'navReports', icon: BarChart3, group: 'tools' },
+  { id: 'excel', labelKey: 'navExcel', icon: FileSpreadsheet, group: 'tools' },
+  { id: 'users', labelKey: 'navUsers', icon: Users, group: 'admin', access: 'store_admin' },
+  {
+    id: 'backup',
+    labelKey: 'navBackup',
+    icon: DatabaseBackup,
+    group: 'admin',
+    access: 'store_admin',
+  },
+  { id: 'settings', labelKey: 'navSettings', icon: Settings, group: 'admin' },
+];
+
+function roleLabel(role: UserRole, t: (key: TranslationKey) => string): string {
+  if (role === 'PLATFORM_OWNER') return t('rolePlatformOwner');
+  if (role === 'STORE_ADMIN') return t('roleStoreAdmin');
+  if (role === 'STORE_MANAGER') return t('roleStoreManager');
+  return t('roleStoreStaff');
+}
+
+export function AppShell({
+  t,
+  activeSection,
+  onSelectSection,
+  user,
+  organizationName,
+  isOnline,
+  pendingCount,
+  pendingApprovalsCount = 0,
+  pendingStoresCount = 0,
+  lowStockCount = 0,
+  syncing,
+  onSyncNow,
+  onOpenScanner: _onOpenScanner,
+  onSignOut,
+  children,
+}: AppShellProps) {
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+
+  const visibleNav = ALL_NAV_ITEMS.filter((item) => {
+    if (!item.access) return true;
+    if (item.access === 'platform_owner') return isPlatformOwnerRole(user.role);
+    if (item.access === 'store_admin') return isAdminRole(user.role);
+    return true;
+  });
+
+  const activeNavDef =
+    ALL_NAV_ITEMS.find((n) => n.id === activeSection) ?? ALL_NAV_ITEMS[1];
+
+  const groups: Array<{
+    id: 'platform' | 'core' | 'tools' | 'admin';
+    titleKey: TranslationKey;
+  }> = [
+    { id: 'platform', titleKey: 'navGroupPlatform' },
+    { id: 'core', titleKey: 'navGroupCore' },
+    { id: 'tools', titleKey: 'navGroupTools' },
+    { id: 'admin', titleKey: 'navGroupAdmin' },
+  ];
+
+  const selectMobileDestination = (section: NavSection) => {
+    onSelectSection(section);
+    setMobileMoreOpen(false);
+  };
+
+  const userInitials = (user.displayName || 'U')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('');
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row rs-canvas-bg text-slate-900 dark:text-slate-100">
+      {/* Desktop Sidebar */}
+      {desktopSidebarOpen && (
+        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border-r border-slate-200/80 dark:border-slate-800/80 print:hidden">
+          {/* Brand Wordmark */}
+          <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-200/75 dark:border-slate-800/80">
+            <div className="w-8 h-8 rounded-xl rs-btn-primary text-white flex items-center justify-center shrink-0">
+              <Layers className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectSection('dashboard')}
+              className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate text-left hover:opacity-85 transition-opacity"
+            >
+              {t('appName')}
+            </button>
+          </div>
+
+          {/* Navigation Groups */}
+          <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+            {groups.map((grp) => {
+              const items = visibleNav.filter((n) => n.group === grp.id);
+              if (items.length === 0) return null;
+              return (
+                <div key={grp.id}>
+                  <p className="px-3 mb-1.5 text-[11px] font-semibold tracking-wide text-slate-400 dark:text-slate-500">
+                    {t(grp.titleKey)}
+                  </p>
+                  <nav className="space-y-0.5">
+                    {items.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeSection === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => onSelectSection(item.id)}
+                          className={`relative w-full min-h-[38px] px-3 py-2 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
+                            active
+                              ? 'text-blue-800 dark:text-blue-200'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/75 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800/60'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="rs-desktop-nav-active"
+                              transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                              className="absolute inset-0 rounded-xl bg-blue-600/[0.09] dark:bg-blue-500/[0.16] border border-blue-600/15 dark:border-blue-400/20"
+                            />
+                          )}
+                          <Icon
+                            className={`relative z-10 w-4 h-4 shrink-0 transition-transform duration-150 ${
+                              active ? 'text-blue-700 dark:text-blue-400 scale-105' : ''
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="relative z-10 truncate flex-1 text-left">
+                            {t(item.labelKey)}
+                          </span>
+                          {item.id === 'platform' && pendingStoresCount > 0 && (
+                            <span className="relative z-10 px-1.5 py-0.5 rounded-md bg-amber-600 text-white text-[11px] font-mono tabular-nums font-bold shrink-0">
+                              {pendingStoresCount}
+                            </span>
+                          )}
+                          {item.id === 'users' && pendingApprovalsCount > 0 && (
+                            <span className="relative z-10 px-1.5 py-0.5 rounded-md bg-amber-600 text-white text-[11px] font-mono tabular-nums font-bold shrink-0">
+                              {pendingApprovalsCount}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </nav>
+                </div>
+              );
+            })}
+
+            {/* Offline & Sync Status Card (real live connectivity) */}
+            <div className="px-1 space-y-2">
+              <div className="px-3 py-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/60 text-xs space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    {isOnline ? (
+                      <>
+                        <Wifi className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span className="text-emerald-700 dark:text-emerald-400">
+                          {t('onlineLabel')}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <WifiOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                        <span className="text-amber-700 dark:text-amber-400">
+                          {t('offlineLabel')}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  {pendingCount > 0 && (
+                    <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400 font-medium">
+                      {t('pendingSyncCount')}: {pendingCount}
+                    </span>
+                  )}
+                </div>
+
+                {pendingCount > 0 && isOnline && (
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={onSyncNow}
+                    className="rs-btn-primary w-full min-h-[32px] px-2.5 py-1 rounded-lg text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                    <span>{syncing ? t('syncing') : t('syncNow')}</span>
+                  </button>
+                )}
+              </div>
+
+              <PWAInstallButton t={t} compact />
+            </div>
+          </div>
+
+          {/* User Footer */}
+          <div className="p-3.5 border-t border-slate-200/75 dark:border-slate-800/80 flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                aria-hidden="true"
+                className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-xs font-display font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0"
+              >
+                {userInitials}
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                  {user.displayName}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {roleLabel(user.role, t)}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onSignOut}
+              aria-label={t('signOut')}
+              title={t('signOut')}
+              className="rs-btn-secondary min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 dark:text-slate-400 dark:hover:text-red-400 dark:hover:bg-red-950/40 shrink-0"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {/* Main Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Compact Mobile Sticky Header (48px) */}
+        <header className="lg:hidden sticky top-0 z-30 h-12 px-4 flex items-center justify-between gap-3 bg-white/88 dark:bg-slate-900/88 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 print:hidden">
+          <div className="flex items-center gap-2 min-w-0">
+            {activeSection !== 'dashboard' && (
+              <button
+                type="button"
+                onClick={() => onSelectSection('dashboard')}
+                className="rs-btn-secondary w-8 h-8 rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                title={t('navDashboard')}
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
+            <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+              {t(activeNavDef.labelKey)}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isPlatformOwnerRole(user.role) && pendingStoresCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onSelectSection('platform')}
+                className="rs-btn-secondary min-h-[32px] px-2.5 py-1 rounded-lg bg-amber-100/90 dark:bg-amber-950/70 border border-amber-300/80 dark:border-amber-800 text-amber-900 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5"
+                title={t('pendingStoresAlert')}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="font-mono tabular-nums">{pendingStoresCount}</span>
+              </button>
+            )}
+            {pendingApprovalsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onSelectSection('users')}
+                className="rs-btn-secondary min-h-[32px] px-2.5 py-1 rounded-lg bg-amber-100/90 dark:bg-amber-950/70 border border-amber-300/80 dark:border-amber-800 text-amber-900 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Bell className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="font-mono tabular-nums">{pendingApprovalsCount}</span>
+              </button>
+            )}
+            <NotificationCenter
+              t={t}
+              user={user}
+              pendingStoresCount={pendingStoresCount}
+              pendingApprovalsCount={pendingApprovalsCount}
+              lowStockCount={lowStockCount ?? 0}
+              onNavigate={onSelectSection}
+            />
+            {!isOnline && (
+              <span
+                className="text-xs font-medium text-amber-700 dark:text-amber-400 inline-flex items-center gap-1 mr-1"
+                title={t('offlineLabel')}
+              >
+                <WifiOff className="w-3.5 h-3.5" />
+                <span>{t('offlineLabel')}</span>
+              </span>
+            )}
+          </div>
+        </header>
+
+        {/* Desktop Contextual Top Bar */}
+        <header className="hidden lg:flex h-16 px-6 items-center justify-between gap-6 bg-white/82 dark:bg-slate-900/82 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 sticky top-0 z-20 print:hidden">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setDesktopSidebarOpen((prev) => !prev)}
+              aria-label="Toggle Menu Sidebar"
+              className="rs-btn-secondary w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 shrink-0"
+              title="Toggle Menu Sidebar"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm min-w-0">
+              <button
+                type="button"
+                onClick={() => onSelectSection('dashboard')}
+                className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 whitespace-nowrap shrink-0 transition-colors"
+              >
+                {organizationName || t('appName')}
+              </button>
+              {user.organizationId && (
+                <span className="text-xs font-mono text-slate-400 dark:text-slate-500 shrink-0">
+                  · {user.organizationId}
+                </span>
+              )}
+              <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                /
+              </span>
+              <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                {t(activeNavDef.labelKey)}
+              </span>
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {isPlatformOwnerRole(user.role) && pendingStoresCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onSelectSection('platform')}
+                className="rs-btn-secondary min-h-[38px] px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/70 dark:hover:bg-amber-900/70 border border-amber-300/80 dark:border-amber-800 text-amber-950 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <ShieldCheck className="w-4 h-4 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+                <span>
+                  {pendingStoresCount} {t('pendingStoresAlert')}
+                </span>
+              </button>
+            )}
+
+            {pendingApprovalsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onSelectSection('users')}
+                className="rs-btn-secondary min-h-[38px] px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/70 dark:hover:bg-amber-900/70 border border-amber-300/80 dark:border-amber-800 text-amber-950 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <Bell className="w-4 h-4 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+                <span>
+                  {pendingApprovalsCount} {t('pendingApprovalsAlert')}
+                </span>
+              </button>
+            )}
+
+            {isStoreOperatorRole(user.role) && (
+              <button
+                type="button"
+                onClick={() => onSelectSection('operations')}
+                className="rs-btn-primary min-h-[38px] px-4 py-2 rounded-xl text-white text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <ArrowLeftRight className="w-4 h-4" aria-hidden="true" />
+                <span>{t('navOperations')}</span>
+              </button>
+            )}
+
+            <NotificationCenter
+              t={t}
+              user={user}
+              pendingStoresCount={pendingStoresCount}
+              pendingApprovalsCount={pendingApprovalsCount}
+              lowStockCount={lowStockCount ?? 0}
+              onNavigate={onSelectSection}
+            />
+          </div>
+        </header>
+
+        {/* Live Offline Banner */}
+        {!isOnline && (
+          <div className="bg-amber-50/90 dark:bg-amber-950/40 border-b border-amber-200/80 dark:border-amber-900 px-4 sm:px-6 lg:px-8 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 print:hidden">
+            <span>{t('offlineBanner')}</span>
+            {pendingCount > 0 && (
+              <span className="font-mono tabular-nums font-medium whitespace-nowrap shrink-0">
+                {t('pendingSyncCount')}: {pendingCount}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Store Staff Read-Only Notice */}
+        {user.role === 'STORE_STAFF' && (
+          <div className="bg-slate-100/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800 px-4 sm:px-6 lg:px-8 py-2 text-xs text-slate-600 dark:text-slate-400 print:hidden">
+            {t('readOnlyBanner')}
+          </div>
+        )}
+
+        {/* Content Viewport */}
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 pb-24 lg:pb-10 print:p-0 print:max-w-none">
+          {children}
+        </main>
+      </div>
+
+      {/* Mobile Fixed Bottom Navigation (56px, 4 destinations) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/92 dark:bg-slate-900/92 backdrop-blur-xl border-t border-slate-200/80 dark:border-slate-800/80 pb-safe print:hidden"
+      >
+        <div className="grid grid-cols-5 h-14">
+          {(
+            [
+              { id: 'dashboard', labelKey: 'navDashboard', icon: LayoutDashboard },
+              { id: 'inventory', labelKey: 'navInventory', icon: Package },
+              { id: 'operations', labelKey: 'navOperations', icon: ArrowLeftRight },
+              { id: 'vehicleRegister', labelKey: 'navVehicleRegister', icon: Truck },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeSection === tab.id && !mobileMoreOpen;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => selectMobileDestination(tab.id)}
+                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors active:scale-95 ${
+                  active
+                    ? 'text-blue-700 dark:text-blue-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="rs-mobile-tab-bar"
+                    transition={{ type: 'spring', stiffness: 500, damping: 38 }}
+                    className="absolute top-0 left-3 right-3 h-0.5 rounded-full bg-blue-600 dark:bg-blue-400"
+                  />
+                )}
+                <Icon className="w-5 h-5" aria-hidden="true" />
+                <span className="text-[10px] font-medium truncate max-w-full px-0.5">
+                  {t(tab.labelKey)}
+                </span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen((prev) => !prev)}
+            className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors active:scale-95 ${
+              mobileMoreOpen ||
+              !['dashboard', 'inventory', 'operations', 'vehicleRegister'].includes(activeSection)
+                ? 'text-blue-700 dark:text-blue-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {(mobileMoreOpen ||
+              !['dashboard', 'inventory', 'operations', 'vehicleRegister'].includes(
+                activeSection
+              )) && (
+              <motion.span
+                layoutId="rs-mobile-tab-bar"
+                transition={{ type: 'spring', stiffness: 500, damping: 38 }}
+                className="absolute top-0 left-3 right-3 h-0.5 rounded-full bg-blue-600 dark:bg-blue-400"
+              />
+            )}
+            <Menu className="w-5 h-5" aria-hidden="true" />
+            <span className="text-[10px] font-medium">{t('navMore')}</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Mobile More Bottom Sheet */}
+      <AnimatePresence>
+        {mobileMoreOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2, ease: RS_EASE }}
+            className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/55 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setMobileMoreOpen(false);
+            }}
+          >
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ duration: 0.28, ease: RS_EASE }}
+              className="w-full bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200/80 dark:border-slate-800 shadow-2xl max-h-[82vh] flex flex-col"
+            >
+              <div className="pt-3 pb-1 flex justify-center">
+                <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
+              </div>
+
+              <div className="px-5 py-3 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    aria-hidden="true"
+                    className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-xs font-display font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0"
+                  >
+                    {userInitials}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {user.displayName}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      {roleLabel(user.role, t)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMoreOpen(false)}
+                  aria-label={t('close')}
+                  className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="overflow-y-auto p-4 space-y-1.5 pb-safe">
+                {visibleNav
+                  .filter(
+                    (n) =>
+                      !['dashboard', 'inventory', 'operations', 'vehicleRegister'].includes(n.id)
+                  )
+                  .map((item) => {
+                    const Icon = item.icon;
+                    const active = activeSection === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => selectMobileDestination(item.id)}
+                        className={`w-full min-h-[46px] px-4 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors active:scale-[0.99] ${
+                          active
+                            ? 'bg-blue-600/10 text-blue-800 dark:bg-blue-500/15 dark:text-blue-300 border border-blue-600/15 dark:border-blue-400/20'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                        <span className="flex-1 text-left">{t(item.labelKey)}</span>
+                        {item.id === 'platform' && pendingStoresCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-600 text-white text-xs font-mono tabular-nums font-bold">
+                            {pendingStoresCount}
+                          </span>
+                        )}
+                        {item.id === 'users' && pendingApprovalsCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-600 text-white text-xs font-mono tabular-nums font-bold">
+                            {pendingApprovalsCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+
+                <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
+                  {pendingCount > 0 && isOnline && (
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => {
+                        onSyncNow();
+                        setMobileMoreOpen(false);
+                      }}
+                      className="rs-btn-primary w-full min-h-[44px] px-4 py-2.5 rounded-xl text-white text-sm font-medium inline-flex items-center justify-center gap-2"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+                      <span>
+                        {t('syncNow')} ({pendingCount})
+                      </span>
+                    </button>
+                  )}
+
+                  <PWAInstallButton t={t} compact />
+
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="rs-btn-secondary w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center justify-center gap-2"
+                  >
+                    <LogOut className="w-4 h-4" aria-hidden="true" />
+                    <span>{t('signOut')}</span>
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
