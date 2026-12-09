@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   AlertTriangle,
@@ -36,6 +36,7 @@ import {
   computeSmartStockMonitoring,
 } from '../lib/stockLedger.ts';
 import type {
+  EstimateJobCardDraft,
   Movement,
   Part,
   StockBalance,
@@ -90,6 +91,9 @@ interface VehicleRegisterViewProps {
     idempotencyKey: string
   ) => Promise<void>;
   onDeleteEntry: (id: string, vehicleNumber: string) => Promise<void>;
+  estimateDraft?: EstimateJobCardDraft | null;
+  onClearEstimateDraft?: () => void;
+  onEstimateJobCardSaved?: (estimateId: string, jobCardNumber: string) => Promise<void>;
 }
 
 type ReportTab =
@@ -134,6 +138,9 @@ export function VehicleRegisterView({
   onSaveEntries,
   onUpdateEntry,
   onDeleteEntry,
+  estimateDraft,
+  onClearEstimateDraft,
+  onEstimateJobCardSaved,
 }: VehicleRegisterViewProps) {
   const [entryFormOpen, setEntryFormOpen] = useState(false);
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -143,6 +150,43 @@ export function VehicleRegisterView({
   const [scanningRowIdx, setScanningRowIdx] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
+  const [linkedEstimate, setLinkedEstimate] = useState<{
+    id: string;
+    number: string;
+    customerName: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!estimateDraft) return;
+    setActiveTab('ledger');
+    setEntryFormOpen(true);
+    setDate(estimateDraft.estimateDate || new Date().toISOString().slice(0, 10));
+    setVehicleNumber(estimateDraft.vehicleNumber);
+    setJobCardNumber('');
+    setItemRows(
+      estimateDraft.items.length > 0
+        ? estimateDraft.items.map((item, idx) => ({
+            id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+            partNumberInput: item.partNumber,
+            partId: item.partId,
+            description: item.description,
+            quantity: String(item.quantity),
+            issueType: 'FLOOR',
+            category: 'paid',
+            unitPrice: String(item.unitPrice),
+            rackId: item.rackId,
+          }))
+        : [createEmptyItemRow()]
+    );
+    setLinkedEstimate({
+      id: estimateDraft.estimateId,
+      number: estimateDraft.estimateNumber,
+      customerName: estimateDraft.customerName,
+    });
+    setFormError(null);
+    setSuccessNotice(null);
+    onClearEstimateDraft?.();
+  }, [estimateDraft, onClearEstimateDraft]);
 
   // Edit Job Card entry modal state (adjusts inventory atomically by difference)
   const [editEntry, setEditEntry] = useState<VehicleRegisterEntry | null>(null);
@@ -547,8 +591,15 @@ export function VehicleRegisterView({
 
     try {
       await onSaveEntries(payload);
+      const convertedRef = linkedEstimate;
+      if (convertedRef && onEstimateJobCardSaved) {
+        await onEstimateJobCardSaved(convertedRef.id, jNum);
+        setLinkedEstimate(null);
+      }
       setSuccessNotice(
-        `Successfully issued ${payload.length} part(s) for vehicle ${vNum} (JC: ${jNum}). Stock deducted atomically.`
+        convertedRef
+          ? `Successfully issued ${payload.length} part(s) for vehicle ${vNum} (JC: ${jNum}) from Estimate ${convertedRef.number}. Stock deducted atomically.`
+          : `Successfully issued ${payload.length} part(s) for vehicle ${vNum} (JC: ${jNum}). Stock deducted atomically.`
       );
       setVehicleNumber('');
       setJobCardNumber('');
@@ -925,6 +976,24 @@ export function VehicleRegisterView({
           </div>
 
           <form onSubmit={handleSaveEntries} className="p-5 space-y-5">
+            {linkedEstimate && (
+              <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>
+                    Pre-filled from Estimate <strong className="font-mono">{linkedEstimate.number}</strong> ({linkedEstimate.customerName}). Enter a Job Card Number and review quantities/racks — stock will deduct <strong>only when you save</strong>.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLinkedEstimate(null)}
+                  className="text-xs font-medium text-blue-700 dark:text-blue-300 hover:underline shrink-0"
+                >
+                  Unlink Estimate
+                </button>
+              </div>
+            )}
+
             {formError && (
               <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-900 dark:text-red-200 flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
@@ -1956,38 +2025,38 @@ export function VehicleRegisterView({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="p-5 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/20">
                 <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">Paid Total</p>
-                <p className="mt-2 text-2xl font-mono font-bold text-emerald-800 dark:text-emerald-300">
+                <p className="mt-2 text-2xl font-mono font-bold tabular-nums text-emerald-800 dark:text-emerald-300">
                   ₹{financialTotals.paidAmt.toLocaleString()}
                 </p>
               </div>
               <div className="p-5 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/20">
                 <p className="text-xs font-medium text-blue-700 dark:text-blue-400">Warranty Total</p>
-                <p className="mt-2 text-2xl font-mono font-bold text-blue-800 dark:text-blue-300">
+                <p className="mt-2 text-2xl font-mono font-bold tabular-nums text-blue-800 dark:text-blue-300">
                   ₹{financialTotals.warrantyAmt.toLocaleString()}
                 </p>
               </div>
-              <div className="p-5 rounded-xl border border-purple-200 dark:border-purple-900 bg-purple-50/50 dark:bg-purple-950/20">
-                <p className="text-xs font-medium text-purple-700 dark:text-purple-400">AMC Total</p>
-                <p className="mt-2 text-2xl font-mono font-bold text-purple-800 dark:text-purple-300">
+              <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40">
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-400">AMC Total</p>
+                <p className="mt-2 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
                   ₹{financialTotals.amcAmt.toLocaleString()}
                 </p>
               </div>
               <div className="p-5 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20">
                 <p className="text-xs font-medium text-amber-700 dark:text-amber-400">FMS Total</p>
-                <p className="mt-2 text-2xl font-mono font-bold text-amber-800 dark:text-amber-300">
+                <p className="mt-2 text-2xl font-mono font-bold tabular-nums text-amber-800 dark:text-amber-300">
                   ₹{financialTotals.fmsAmt.toLocaleString()}
                 </p>
               </div>
             </div>
 
-            <div className="p-6 rounded-2xl bg-blue-700 text-white flex flex-col sm:flex-row items-center justify-between gap-4 shadow-md">
+            <div className="p-6 rounded-xl bg-blue-700 text-white flex flex-col sm:flex-row items-center justify-between gap-4 border border-blue-800">
               <div>
                 <p className="text-xs uppercase tracking-wider font-semibold opacity-90">Overall Grand Total</p>
-                <p className="text-3xl font-display font-bold font-mono mt-1">
+                <p className="text-3xl font-mono font-bold tabular-nums mt-1">
                   ₹{financialTotals.grandTotal.toLocaleString()}
                 </p>
               </div>
-              <div className="text-right font-mono text-xs opacity-90">
+              <div className="text-right font-mono tabular-nums text-xs opacity-90">
                 Total Parts Issued: {financialTotals.totalQty} Units across {entries.length} entries
               </div>
             </div>
@@ -2155,14 +2224,14 @@ export function VehicleRegisterView({
 
         return (
           <div
-            className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm print:hidden"
+            className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 print:hidden"
             role="dialog"
             aria-modal="true"
             onClick={(ev) => {
               if (ev.target === ev.currentTarget && !saving) setEditEntry(null);
             }}
           >
-            <div className="rs-modal-zoom rs-surface w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden">
+            <div className="rs-modal-zoom rs-surface w-full max-w-lg rounded-xl overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -2341,7 +2410,7 @@ export function VehicleRegisterView({
       {/* Daily Report Print Preview & Printable Download Modal */}
       {dailyPrintPreviewOpen && (
         <div
-          className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-sm print:hidden"
+          className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/50 print:hidden"
           role="dialog"
           aria-modal="true"
           aria-labelledby="daily-print-preview-title"
@@ -2349,7 +2418,7 @@ export function VehicleRegisterView({
             if (ev.target === ev.currentTarget) setDailyPrintPreviewOpen(false);
           }}
         >
-          <div className="rs-modal-zoom rs-surface w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+          <div className="rs-modal-zoom rs-surface w-full max-w-4xl rounded-xl overflow-hidden max-h-[92vh] flex flex-col">
             <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex items-center gap-2 min-w-0">
                 <Printer className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />

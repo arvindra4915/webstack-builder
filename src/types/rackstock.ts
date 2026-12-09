@@ -28,6 +28,7 @@ export type NavSection =
   | 'racks'
   | 'operations'
   | 'vehicleRegister'
+  | 'estimate'
   | 'movements'
   | 'reports'
   | 'excel'
@@ -182,6 +183,7 @@ export interface Part {
   category: string;
   unit: string;
   partMinStock: number;
+  sellingRate?: number;
   createdBy: string;
   createdAt: string | null;
   updatedAt: string | null;
@@ -267,6 +269,16 @@ export interface WorkspaceSettings {
   lowStockAlertPercent: number;
   updatedBy: string;
   createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface CompanyProfile {
+  companyName: string;
+  logoDataUrl: string;
+  address: string;
+  phone: string;
+  gstin: string;
+  termsAndConditions: string;
   updatedAt: string | null;
 }
 
@@ -389,3 +401,197 @@ export interface OwnerMigrationReport {
   };
   completedAt: string;
 }
+
+export type EstimateStatus =
+  | 'DRAFT'
+  | 'FINALIZED'
+  | 'ACCEPTED'
+  | 'REJECTED'
+  | 'CONVERTED';
+
+export type EstimateGstType = 'INTRA_STATE' | 'INTER_STATE';
+
+export type EstimateGstMode = 'COMPONENT' | 'LEGACY_GLOBAL';
+
+export interface EstimateItem {
+  id: string;
+  partId: string;
+  partNumber: string;
+  description: string;
+  quantity: number;
+  rate: number;
+  amount: number;
+  gstEnabled?: boolean;
+  gstRate?: number;
+  taxableAmount?: number;
+  cgstAmount?: number;
+  sgstAmount?: number;
+  igstAmount?: number;
+  gstAmount?: number;
+  lineTotal?: number;
+  isManualPart: boolean;
+  referenceStockAtCreation: number;
+}
+
+export interface EstimateGstComponentBreakdown {
+  key: string;
+  category: 'PART' | 'COMPUTER' | 'LABOUR' | 'OTHER';
+  label: string;
+  baseAmount: number;
+  discountShare: number;
+  netBaseAmount: number;
+  gstEnabled: boolean;
+  gstRate: number;
+  taxableAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  gstAmount: number;
+  totalWithGst: number;
+}
+
+export interface EstimateGstRateSlab {
+  gstRate: number;
+  taxableAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  gstAmount: number;
+}
+
+export interface EstimateTotals {
+  partsSubtotal: number;
+  additionalChargesTotal: number;
+  grossSubtotal: number;
+  discountAmount: number;
+  netSubtotal: number;
+  nonTaxableAmount: number;
+  taxableAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  gstAmount: number;
+  grandTotal: number;
+  anyGstEnabled: boolean;
+  effectiveUniformGstRate: number;
+  computerTaxableAmount: number;
+  computerGstAmount: number;
+  labourTaxableAmount: number;
+  labourGstAmount: number;
+  otherTaxableAmount: number;
+  otherGstAmount: number;
+  itemCalculations: Array<{
+    baseAmount: number;
+    discountShare: number;
+    netBaseAmount: number;
+    gstEnabled: boolean;
+    gstRate: number;
+    taxableAmount: number;
+    cgstAmount: number;
+    sgstAmount: number;
+    igstAmount: number;
+    gstAmount: number;
+    lineTotal: number;
+  }>;
+  componentBreakdown: EstimateGstComponentBreakdown[];
+  rateBreakdown: EstimateGstRateSlab[];
+}
+
+export interface Estimate {
+  id: string;
+  workspaceId: string;
+  organizationId: string;
+  estimateNumber: string;
+  revisionNumber: number;
+  sourceEstimateNumber: string;
+  estimateDate: string;
+  vehicleNumber: string;
+  customerName: string;
+  customerMobile: string;
+  status: EstimateStatus;
+  items: EstimateItem[];
+  computerCharges: number;
+  computerGstEnabled?: boolean;
+  computerGstRate?: number;
+  computerTaxableAmount?: number;
+  computerGstAmount?: number;
+  labourCharges: number;
+  labourGstEnabled?: boolean;
+  labourGstRate?: number;
+  labourTaxableAmount?: number;
+  labourGstAmount?: number;
+  otherCharges: number;
+  otherChargesLabel: string;
+  otherGstEnabled?: boolean;
+  otherGstRate?: number;
+  otherTaxableAmount?: number;
+  otherGstAmount?: number;
+  discountAmount: number;
+  gstMode?: EstimateGstMode;
+  gstEnabled: boolean;
+  gstType: EstimateGstType;
+  gstRate: number;
+  gstin: string;
+  partsSubtotal: number;
+  additionalChargesTotal: number;
+  nonTaxableAmount?: number;
+  taxableAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  gstAmount: number;
+  grandTotal: number;
+  notes: string;
+  termsAndConditions: string;
+  convertedJobCardNumber: string;
+  convertedAt: string;
+  createdByUid: string;
+  createdBy: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface EstimateInputPayload {
+  estimateDate: string;
+  vehicleNumber: string;
+  customerName: string;
+  customerMobile: string;
+  status?: 'DRAFT' | 'FINALIZED';
+  items: EstimateItem[];
+  computerCharges: number;
+  computerGstEnabled?: boolean;
+  computerGstRate?: number;
+  labourCharges: number;
+  labourGstEnabled?: boolean;
+  labourGstRate?: number;
+  otherCharges: number;
+  otherChargesLabel: string;
+  otherGstEnabled?: boolean;
+  otherGstRate?: number;
+  discountAmount: number;
+  gstMode?: EstimateGstMode;
+  gstEnabled?: boolean;
+  gstType: EstimateGstType;
+  gstRate?: number;
+  gstin: string;
+  notes: string;
+  termsAndConditions: string;
+}
+
+export interface EstimateJobCardDraft {
+  estimateId: string;
+  estimateNumber: string;
+  estimateDate: string;
+  vehicleNumber: string;
+  customerName: string;
+  items: Array<{
+    estimateItemId: string;
+    partId: string;
+    partNumber: string;
+    description: string;
+    quantity: number;
+    unitPrice: number;
+    rackId: string;
+  }>;
+}
+

@@ -23,6 +23,7 @@ interface ExcelViewProps {
   canOperate: boolean;
   saving: boolean;
   onApplyReconciliation: (items: ExcelReconciliationItem[]) => Promise<void>;
+  onExcelExported?: () => void;
 }
 
 export function ExcelView({
@@ -33,6 +34,7 @@ export function ExcelView({
   canOperate,
   saving,
   onApplyReconciliation,
+  onExcelExported,
 }: ExcelViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [preview, setPreview] = useState<ExcelReconciliationItem[] | null>(null);
@@ -146,7 +148,10 @@ export function ExcelView({
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={() => exportInventoryToExcel(balances, parts)}
+              onClick={() => {
+                exportInventoryToExcel(balances, parts);
+                onExcelExported?.();
+              }}
               className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap"
             >
               <Download className="w-4 h-4" aria-hidden="true" />

@@ -1,0 +1,1297 @@
+import { jsPDF } from 'jspdf';
+import type {
+  CompanyProfile,
+  Estimate,
+  Organization,
+  WorkspaceSettings,
+} from '../types/rackstock.ts';
+import {
+  resolveEffectiveCompanyProfile,
+  sanitizeCompanyAddress,
+  sanitizeCompanyLogoDataUrl,
+  sanitizeCompanyName,
+} from './companyProfile.ts';
+import {
+  formatInrCurrency,
+  formatPdfInr,
+  getEstimateDisplaySummary,
+  roundCurrency,
+} from './estimateCalculations.ts';
+
+export interface EstimateBranding {
+  companyName: string;
+  logoDataUrl: string;
+  address: string;
+  mobile: string;
+  gstin: string;
+  termsAndConditions: string;
+}
+
+export interface EstimatePdfSummaryRow {
+  label: string;
+  value: string;
+  bold?: boolean;
+  grand?: boolean;
+  muted?: boolean;
+  dividerBefore?: boolean;
+}
+
+export interface EstimatePdfItemRow {
+  index: number;
+  partNumber: string;
+  description: string;
+  isManualPart: boolean;
+  quantity: number;
+  rate: number;
+  amount: number;
+  gstEnabled: boolean;
+  gstRate: number;
+  gstRateLabel: string;
+  gstAmount: number;
+  gstLabel: string;
+  lineTotal: number;
+}
+
+export interface EstimatePdfBreakdown {
+  isComponentMode: boolean;
+  items: EstimatePdfItemRow[];
+  summaryRows: EstimatePdfSummaryRow[];
+  componentBreakdown: ReturnType<typeof getEstimateDisplaySummary>['componentBreakdown'];
+  rateBreakdown: ReturnType<typeof getEstimateDisplaySummary>['rateBreakdown'];
+  nonTaxableAmount: number;
+  taxableAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  gstAmount: number;
+  grandTotal: number;
+}
+
+/**
+ * Resolves customer-facing workshop branding for Estimates.
+ * Strictly strips internal platform/seed labels ("RackStock Store", "Primary Owner Warehouse",
+ * internal warehouse codes like "WH-01") and never invents unconfigured details.
+ */
+export function resolveEstimateBranding(
+  settings: WorkspaceSettings | null,
+  organization: Organization | null,
+  companyProfile?: CompanyProfile | null
+): EstimateBranding {
+  const effective = resolveEffectiveCompanyProfile(companyProfile ?? null, settings, organization);
+  return {
+    companyName: sanitizeCompanyName(effective.companyName),
+    logoDataUrl: sanitizeCompanyLogoDataUrl(effective.logoDataUrl),
+    address: sanitizeCompanyAddress(effective.address),
+    mobile: effective.phone,
+    gstin: effective.gstin,
+    termsAndConditions: effective.termsAndConditions,
+  };
+}
+
+function escapeHtml(raw: string): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatRateLabel(rate: number): string {
+  return Number.isInteger(rate) ? `${rate}%` : `${Number(rate.toFixed(2))}%`;
+}
+
+function formatDisplayDate(raw: string): string {
+  const trimmed = String(raw ?? '').trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (match) {
+    return `${match[3]}/${match[2]}/${match[1]}`;
+  }
+  return trimmed;
+}
+
+function formatPdfCompactAmount(amount: number): string {
+  const safe = Number.isFinite(amount) ? roundCurrency(amount) : 0;
+  return safe.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function parseLogoDimensions(dataUrl: string): { format: 'PNG' | 'JPEG'; width: number; height: number } | null {
+  const cleaned = sanitizeCompanyLogoDataUrl(dataUrl);
+  if (!cleaned) return null;
+  const isPng = cleaned.startsWith('data:image/png;base64,');
+  const format: 'PNG' | 'JPEG' = isPng ? 'PNG' : 'JPEG';
+
+  // Read native pixel dimensions from PNG header when possible so PDF keeps exact aspect ratio
+  if (isPng && typeof atob === 'function') {
+    try {
+      const b64 = cleaned.slice('data:image/png;base64,'.length, 'data:image/png;base64,'.length + 64);
+      const bin = atob(b64);
+      if (bin.length >= 24) {
+        const w =
+          ((bin.charCodeAt(16) & 0xff) << 24) |
+          ((bin.charCodeAt(17) & 0xff) << 16) |
+          ((bin.charCodeAt(18) & 0xff) << 8) |
+          (bin.charCodeAt(19) & 0xff);
+        const h =
+          ((bin.charCodeAt(20) & 0xff) << 24) |
+          ((bin.charCodeAt(21) & 0xff) << 16) |
+          ((bin.charCodeAt(22) & 0xff) << 8) |
+          (bin.charCodeAt(23) & 0xff);
+        if (w > 0 && h > 0 && w < 10000 && h < 10000) {
+          return { format, width: w, height: h };
+        }
+      }
+    } catch {
+      // Fall back to balanced default box ratio
+    }
+  }
+  return { format, width: 320, height: 140 };
+}
+
+/**
+ * Pure structured breakdown builder used by PDF generation, Print HTML, and automated tests.
+ * Preserves existing independent GST calculations and legacy saved Estimates verbatim.
+ */
+export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakdown {
+  const summary = getEstimateDisplaySummary(estimate);
+  const otherLabel = estimate.otherChargesLabel?.trim() || 'Other Charges';
+
+  const items: EstimatePdfItemRow[] = estimate.items.map((item, idx) => {
+    if (!summary.isComponentMode) {
+      return {
+        index: idx + 1,
+        partNumber: item.partNumber,
+        description: item.description,
+        isManualPart: item.isManualPart,
+        quantity: item.quantity,
+        rate: item.rate,
+        amount: item.amount,
+        gstEnabled: false,
+        gstRate: 0,
+        gstRateLabel: '—',
+        gstAmount: 0,
+        gstLabel: '—',
+        lineTotal: item.amount,
+      };
+    }
+
+    const compEntry = summary.componentBreakdown.find(
+      (c) => c.category === 'PART' && c.key === item.id
+    );
+    const gstEnabled = Boolean(item.gstEnabled);
+    const gstRate = gstEnabled ? Number(item.gstRate) || 0 : 0;
+    const gstAmt =
+      typeof item.gstAmount === 'number' ? item.gstAmount : compEntry?.gstAmount ?? 0;
+    const lineTotal =
+      typeof item.lineTotal === 'number'
+        ? item.lineTotal
+        : compEntry?.totalWithGst ?? roundCurrency(item.amount + gstAmt);
+
+    const hasTax = gstEnabled && gstRate > 0;
+    return {
+      index: idx + 1,
+      partNumber: item.partNumber,
+      description: item.description,
+      isManualPart: item.isManualPart,
+      quantity: item.quantity,
+      rate: item.rate,
+      amount: item.amount,
+      gstEnabled: hasTax,
+      gstRate,
+      gstRateLabel: hasTax ? formatRateLabel(gstRate) : '0%',
+      gstAmount: gstAmt,
+      gstLabel: hasTax ? `${formatRateLabel(gstRate)} (${formatPdfCompactAmount(gstAmt)})` : '0%',
+      lineTotal,
+    };
+  });
+
+  const summaryRows: EstimatePdfSummaryRow[] = [
+    { label: 'Parts Total', value: formatPdfInr(estimate.partsSubtotal), bold: true },
+  ];
+
+  const chargeTag = (enabled?: boolean, rate?: number): string => {
+    if (!summary.isComponentMode) return '';
+    if (enabled && (rate ?? 0) > 0) return ` (GST ${formatRateLabel(rate ?? 0)})`;
+    return '';
+  };
+
+  if (estimate.computerCharges > 0) {
+    summaryRows.push({
+      label: `Computer Charges${chargeTag(estimate.computerGstEnabled, estimate.computerGstRate)}`,
+      value: formatPdfInr(estimate.computerCharges),
+    });
+  }
+  if (estimate.labourCharges > 0) {
+    summaryRows.push({
+      label: `Labour Charges${chargeTag(estimate.labourGstEnabled, estimate.labourGstRate)}`,
+      value: formatPdfInr(estimate.labourCharges),
+    });
+  }
+  if (estimate.otherCharges > 0) {
+    summaryRows.push({
+      label: `${otherLabel}${chargeTag(estimate.otherGstEnabled, estimate.otherGstRate)}`,
+      value: formatPdfInr(estimate.otherCharges),
+    });
+  }
+  if (estimate.discountAmount > 0) {
+    summaryRows.push({
+      label: 'Discount',
+      value: `- ${formatPdfInr(estimate.discountAmount)}`,
+    });
+    summaryRows.push({
+      label: 'Net Subtotal',
+      value: formatPdfInr(summary.netSubtotal),
+      bold: true,
+      dividerBefore: true,
+    });
+  }
+
+  if (summary.isComponentMode) {
+    const hasAnyTax = summary.gstAmount > 0 || summary.rateBreakdown.length > 0;
+    if (hasAnyTax) {
+      if (summary.nonTaxableAmount > 0) {
+        summaryRows.push({
+          label: 'Non-Taxable Amount',
+          value: formatPdfInr(summary.nonTaxableAmount),
+          muted: true,
+          dividerBefore: estimate.discountAmount === 0,
+        });
+      }
+      summaryRows.push({
+        label: 'Taxable Amount',
+        value: formatPdfInr(summary.taxableAmount),
+        bold: true,
+        dividerBefore: summary.nonTaxableAmount === 0 && estimate.discountAmount === 0,
+      });
+
+      for (const slab of summary.rateBreakdown) {
+        if (estimate.gstType === 'INTER_STATE') {
+          summaryRows.push({
+            label: `IGST @ ${formatRateLabel(slab.gstRate)}`,
+            value: formatPdfInr(slab.igstAmount),
+          });
+        } else {
+          const half = Number((slab.gstRate / 2).toFixed(2));
+          summaryRows.push({
+            label: `CGST @ ${formatRateLabel(half)}`,
+            value: formatPdfInr(slab.cgstAmount),
+          });
+          summaryRows.push({
+            label: `SGST @ ${formatRateLabel(half)}`,
+            value: formatPdfInr(slab.sgstAmount),
+          });
+        }
+      }
+
+      summaryRows.push({
+        label: 'Total GST',
+        value: formatPdfInr(summary.gstAmount),
+        bold: true,
+      });
+    }
+  } else if (estimate.gstEnabled && summary.gstAmount > 0) {
+    // Legacy saved Estimate — preserve exact stored tax values untouched
+    summaryRows.push({
+      label: 'Taxable Amount',
+      value: formatPdfInr(summary.taxableAmount),
+      bold: true,
+      dividerBefore: estimate.discountAmount === 0,
+    });
+    if (estimate.gstType === 'INTER_STATE') {
+      summaryRows.push({
+        label: `IGST @ ${formatRateLabel(estimate.gstRate)}`,
+        value: formatPdfInr(summary.igstAmount),
+      });
+    } else {
+      const half = Number((estimate.gstRate / 2).toFixed(2));
+      summaryRows.push({
+        label: `CGST @ ${formatRateLabel(half)}`,
+        value: formatPdfInr(summary.cgstAmount),
+      });
+      summaryRows.push({
+        label: `SGST @ ${formatRateLabel(half)}`,
+        value: formatPdfInr(summary.sgstAmount),
+      });
+    }
+    summaryRows.push({
+      label: 'Total GST',
+      value: formatPdfInr(summary.gstAmount),
+      bold: true,
+    });
+  }
+
+  summaryRows.push({
+    label: 'GRAND TOTAL',
+    value: formatPdfInr(summary.grandTotal),
+    bold: true,
+    grand: true,
+  });
+
+  return {
+    isComponentMode: summary.isComponentMode,
+    items,
+    summaryRows,
+    componentBreakdown: summary.componentBreakdown,
+    rateBreakdown: summary.rateBreakdown,
+    nonTaxableAmount: summary.nonTaxableAmount,
+    taxableAmount: summary.taxableAmount,
+    cgstAmount: summary.cgstAmount,
+    sgstAmount: summary.sgstAmount,
+    igstAmount: summary.igstAmount,
+    gstAmount: summary.gstAmount,
+    grandTotal: summary.grandTotal,
+  };
+}
+
+/**
+ * Generates a unified, clean A4 portrait HTML Estimate document matching the jsPDF output 1:1.
+ * Contains no internal platform names, warehouse codes, or Amount in Words.
+ */
+export function buildEstimatePrintableHtml(
+  estimate: Estimate,
+  branding: EstimateBranding
+): string {
+  const breakdown = buildEstimatePdfBreakdown(estimate);
+  const companyName = sanitizeCompanyName(branding.companyName);
+  const address = sanitizeCompanyAddress(branding.address);
+  const mobile = String(branding.mobile ?? '').trim();
+  const logoDataUrl = sanitizeCompanyLogoDataUrl(branding.logoDataUrl);
+  const effectiveGstin = (estimate.gstin || branding.gstin || '').trim().toUpperCase();
+  const effectiveTerms = (estimate.termsAndConditions || branding.termsAndConditions || '').trim();
+  const formattedDate = formatDisplayDate(estimate.estimateDate);
+
+  const contactParts = [
+    mobile ? `Contact: ${escapeHtml(mobile)}` : '',
+    effectiveGstin ? `GSTIN: ${escapeHtml(effectiveGstin)}` : '',
+  ].filter(Boolean);
+
+  const itemRowsHtml = breakdown.items
+    .map((item) => {
+      const gstCellHtml = breakdown.isComponentMode
+        ? item.gstEnabled
+          ? `<div class="mono bold">${escapeHtml(item.gstRateLabel)}</div><div class="sub-amt mono">${formatInrCurrency(item.gstAmount)}</div>`
+          : `<span class="muted mono">0%</span>`
+        : `<span class="muted mono">—</span>`;
+
+      return `
+      <tr>
+        <td class="center mono">${item.index}</td>
+        <td class="mono bold">${escapeHtml(item.partNumber)}</td>
+        <td>${escapeHtml(item.description)}</td>
+        <td class="num mono">${item.quantity}</td>
+        <td class="num mono">${formatInrCurrency(item.rate)}</td>
+        <td class="num">${gstCellHtml}</td>
+        <td class="num mono bold">${formatInrCurrency(item.lineTotal)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const summaryRowsHtml = breakdown.summaryRows
+    .map((row) => {
+      const valHtml = escapeHtml(row.value.replace(/^Rs\.\s*/, '₹'));
+      if (row.grand) {
+        return `<tr class="grand"><td>${escapeHtml(row.label)}</td><td class="num mono">${valHtml}</td></tr>`;
+      }
+      const cls = [
+        row.dividerBefore ? 'divider-top' : '',
+        row.muted ? 'muted-row' : '',
+        row.bold ? 'bold-row' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return `<tr class="${cls}"><td>${escapeHtml(row.label)}</td><td class="num mono">${valHtml}</td></tr>`;
+    })
+    .join('');
+
+  const termsLines = effectiveTerms
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const termsHtml = termsLines.map((line) => `<li>${escapeHtml(line)}</li>`).join('');
+
+  const pageTitle = companyName
+    ? `Estimate ${escapeHtml(estimate.estimateNumber)} — ${escapeHtml(companyName)}`
+    : `Estimate ${escapeHtml(estimate.estimateNumber)}`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${pageTitle}</title>
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 18px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #0f172a;
+      background: #ffffff;
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+    .sheet {
+      max-width: 794px;
+      margin: 0 auto;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 18px;
+      padding-bottom: 12px;
+      border-bottom: 2px solid #0f172a;
+    }
+    .brand-wrap {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      flex: 1;
+      min-width: 0;
+    }
+    .brand-logo {
+      max-width: 110px;
+      max-height: 58px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      display: block;
+      flex-shrink: 0;
+    }
+    .brand-text h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 800;
+      color: #0f172a;
+      letter-spacing: -0.01em;
+      line-height: 1.2;
+    }
+    .brand-line {
+      margin-top: 3px;
+      font-size: 10.5px;
+      color: #334155;
+      white-space: pre-line;
+    }
+    .doc-meta {
+      text-align: right;
+      flex-shrink: 0;
+      min-width: 175px;
+    }
+    .doc-title {
+      font-size: 17px;
+      font-weight: 800;
+      color: #0f172a;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      line-height: 1.15;
+    }
+    .meta-table {
+      margin-top: 6px;
+      margin-left: auto;
+      border-collapse: collapse;
+    }
+    .meta-table td {
+      border: none;
+      padding: 1.5px 0 1.5px 10px;
+      font-size: 10.5px;
+    }
+    .meta-table td:first-child {
+      color: #64748b;
+      text-align: right;
+      padding-left: 0;
+    }
+    .meta-table td:last-child {
+      color: #0f172a;
+      font-weight: 700;
+      text-align: right;
+    }
+    .info-bar {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border: 1px solid #cbd5e1;
+      margin-top: 12px;
+      background: #f8fafc;
+    }
+    .info-cell {
+      padding: 9px 12px;
+    }
+    .info-cell + .info-cell {
+      border-left: 1px solid #cbd5e1;
+    }
+    .info-label {
+      font-size: 9px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #64748b;
+    }
+    .info-val {
+      margin-top: 3px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .info-sub {
+      margin-top: 2px;
+      font-size: 10.5px;
+      color: #334155;
+    }
+    table.parts-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+    }
+    table.parts-table th,
+    table.parts-table td {
+      border: 1px solid #cbd5e1;
+      padding: 6px 7px;
+      vertical-align: top;
+    }
+    table.parts-table th {
+      background: #0f172a;
+      color: #ffffff;
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      text-align: left;
+    }
+    table.parts-table tbody tr:nth-child(even) {
+      background: #f8fafc;
+    }
+    .center { text-align: center; }
+    .num { text-align: right; white-space: nowrap; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .bold { font-weight: 700; }
+    .muted { color: #64748b; }
+    .sub-amt { font-size: 9.5px; color: #475569; margin-top: 1px; }
+    .summary-section {
+      margin-top: 12px;
+    }
+    .totals-box {
+      width: 100%;
+      border: 1px solid #cbd5e1;
+    }
+    .totals-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0;
+    }
+    .totals-table td {
+      border: none;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 6.5px 10px;
+      font-size: 11px;
+      color: #334155;
+    }
+    .totals-table td.num {
+      width: 184px;
+      border-left: 1px solid #cbd5e1;
+    }
+    .totals-table tr:nth-child(even):not(.grand) {
+      background: #f8fafc;
+    }
+    .totals-table tr.divider-top td {
+      border-top: 1px solid #94a3b8;
+    }
+    .totals-table tr.bold-row td {
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .totals-table tr.muted-row td {
+      color: #64748b;
+      font-size: 10.5px;
+    }
+    .totals-table tr.grand td {
+      border-top: 2px solid #0f172a;
+      border-bottom: none;
+      background: #f1f5f9;
+      color: #0f172a;
+      font-size: 13px;
+      font-weight: 800;
+      padding: 8.5px 10px;
+    }
+    .notes-box {
+      margin-top: 12px;
+      padding: 9px 11px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      font-size: 10.5px;
+      color: #334155;
+    }
+    .notes-title {
+      font-size: 9px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: #64748b;
+      margin-bottom: 3px;
+    }
+    .terms {
+      margin-top: 16px;
+      padding-top: 10px;
+      border-top: 1px solid #cbd5e1;
+    }
+    .terms h3 {
+      margin: 0 0 5px;
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #475569;
+    }
+    .terms ol {
+      margin: 0;
+      padding-left: 16px;
+      font-size: 10.5px;
+      color: #334155;
+    }
+    .terms li { margin-bottom: 2.5px; }
+    .signatures {
+      margin-top: 34px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 48px;
+      page-break-inside: avoid;
+    }
+    .sig-box {
+      padding-top: 28px;
+      border-top: 1px solid #475569;
+      text-align: center;
+    }
+    .sig-box strong {
+      display: block;
+      font-size: 11px;
+      color: #0f172a;
+    }
+    .sig-box span {
+      display: block;
+      margin-top: 2px;
+      font-size: 10px;
+      color: #64748b;
+    }
+    .doc-footer {
+      margin-top: 18px;
+      padding-top: 7px;
+      border-top: 1px solid #cbd5e1;
+      display: flex;
+      justify-content: space-between;
+      font-size: 9.5px;
+      color: #64748b;
+    }
+    @media print {
+      body { padding: 0; }
+      thead { display: table-header-group; }
+      tr { page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header">
+      <div class="brand-wrap">
+        ${logoDataUrl ? `<img class="brand-logo" src="${logoDataUrl}" alt="${escapeHtml(companyName || 'Workshop Logo')}" />` : ''}
+        <div class="brand-text">
+          ${companyName ? `<h1>${escapeHtml(companyName)}</h1>` : ''}
+          ${address ? `<div class="brand-line">${escapeHtml(address)}</div>` : ''}
+          ${contactParts.length > 0 ? `<div class="brand-line">${contactParts.join(' &nbsp;|&nbsp; ')}</div>` : ''}
+        </div>
+      </div>
+      <div class="doc-meta">
+        <div class="doc-title">ESTIMATE</div>
+        <table class="meta-table">
+          <tr><td>Estimate No:</td><td class="mono">${escapeHtml(estimate.estimateNumber)}</td></tr>
+          <tr><td>Date:</td><td class="mono">${escapeHtml(formattedDate)}</td></tr>
+          ${estimate.revisionNumber > 1 ? `<tr><td>Revision:</td><td class="mono">Rev ${estimate.revisionNumber}</td></tr>` : ''}
+        </table>
+      </div>
+    </div>
+
+    <div class="info-bar">
+      <div class="info-cell">
+        <div class="info-label">Customer Details</div>
+        <div class="info-val">${escapeHtml(estimate.customerName)}</div>
+        ${estimate.customerMobile ? `<div class="info-sub mono">Contact: ${escapeHtml(estimate.customerMobile)}</div>` : ''}
+      </div>
+      <div class="info-cell">
+        <div class="info-label">Vehicle Registration Number</div>
+        <div class="info-val mono">${escapeHtml(estimate.vehicleNumber)}</div>
+      </div>
+    </div>
+
+    <table class="parts-table">
+      <thead>
+        <tr>
+          <th class="center" style="width:38px">S. No.</th>
+          <th style="width:128px">Part Number</th>
+          <th>Description</th>
+          <th class="num" style="width:48px">Qty</th>
+          <th class="num" style="width:88px">Rate</th>
+          <th class="num" style="width:86px">GST</th>
+          <th class="num" style="width:98px">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${itemRowsHtml}
+      </tbody>
+    </table>
+
+    <div class="summary-section">
+      <div class="totals-box">
+        <table class="totals-table">
+          ${summaryRowsHtml}
+        </table>
+      </div>
+      ${
+        estimate.notes
+          ? `<div class="notes-box"><div class="notes-title">Remarks / Notes</div><div>${escapeHtml(estimate.notes)}</div></div>`
+          : ''
+      }
+    </div>
+
+    ${
+      termsHtml
+        ? `<div class="terms">
+      <h3>Terms &amp; Conditions</h3>
+      <ol>${termsHtml}</ol>
+    </div>`
+        : ''
+    }
+
+    <div class="signatures">
+      <div class="sig-box">
+        <strong>Customer Signature</strong>
+      </div>
+      <div class="sig-box">
+        <strong>Authorized Signature</strong>
+        ${companyName ? `<span>For ${escapeHtml(companyName)}</span>` : ''}
+      </div>
+    </div>
+
+    <div class="doc-footer">
+      <span>Estimate No: <strong class="mono">${escapeHtml(estimate.estimateNumber)}</strong></span>
+      <span>Vehicle: <strong class="mono">${escapeHtml(estimate.vehicleNumber)}</strong></span>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * Creates a clean, unified, professionally aligned A4 portrait jsPDF document
+ * designed for Tata Commercial Vehicle workshops (A4 print, mobile viewing, WhatsApp sharing).
+ */
+export function createEstimatePdfDocument(
+  estimate: Estimate,
+  branding: EstimateBranding
+): jsPDF {
+  const breakdown = buildEstimatePdfBreakdown(estimate);
+  const companyName = sanitizeCompanyName(branding.companyName);
+  const address = sanitizeCompanyAddress(branding.address);
+  const mobile = String(branding.mobile ?? '').trim();
+  const logoDataUrl = sanitizeCompanyLogoDataUrl(branding.logoDataUrl);
+  const effectiveGstin = (estimate.gstin || branding.gstin || '').trim().toUpperCase();
+  const effectiveTerms = (estimate.termsAndConditions || branding.termsAndConditions || '').trim();
+  const formattedDate = formatDisplayDate(estimate.estimateDate);
+
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = pdf.internal.pageSize.getWidth(); // 210mm
+  const pageHeight = pdf.internal.pageSize.getHeight(); // 297mm
+  const margin = 12;
+  const contentWidth = pageWidth - margin * 2; // 186mm
+  const rightEdge = pageWidth - margin; // 198mm
+  const footerReserve = 16;
+  let y = margin;
+
+  // Color palette: disciplined executive charcoal & neutral slate
+  const INK: [number, number, number] = [15, 23, 42];
+  const BODY: [number, number, number] = [51, 65, 85];
+  const MUTED: [number, number, number] = [100, 116, 139];
+  const BORDER: [number, number, number] = [203, 213, 225];
+  const HAIRLINE: [number, number, number] = [226, 232, 240];
+  const TINT: [number, number, number] = [248, 250, 252];
+  const SUBTLE_FILL: [number, number, number] = [241, 245, 249];
+
+  const drawContinuationHeader = () => {
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(9);
+    pdf.setTextColor(...INK);
+    const leftTitle = companyName ? `${companyName}  —  ESTIMATE` : 'ESTIMATE';
+    pdf.text(leftTitle, margin, margin + 3.5);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(...BODY);
+    pdf.text(`No: ${estimate.estimateNumber}   |   Date: ${formattedDate}`, rightEdge, margin + 3.5, {
+      align: 'right',
+    });
+    pdf.setDrawColor(...INK);
+    pdf.setLineWidth(0.4);
+    pdf.line(margin, margin + 6, rightEdge, margin + 6);
+    y = margin + 10;
+  };
+
+  const startNewPage = () => {
+    pdf.addPage();
+    drawContinuationHeader();
+  };
+
+  const ensureSpace = (neededMm: number) => {
+    if (y + neededMm > pageHeight - footerReserve) {
+      startNewPage();
+    }
+  };
+
+  // ==================== A. COMPANY HEADER ====================
+  const rightBlockWidth = 56;
+  const leftBlockMaxWidth = contentWidth - rightBlockWidth - 4; // 126mm
+  let textStartX = margin;
+  let logoBottomY = y;
+
+  const logoMeta = parseLogoDimensions(logoDataUrl);
+  if (logoMeta && logoDataUrl) {
+    const maxLogoW = 30;
+    const maxLogoH = 18;
+    const scale = Math.min(maxLogoW / logoMeta.width, maxLogoH / logoMeta.height);
+    const drawW = Math.max(8, logoMeta.width * scale);
+    const drawH = Math.max(6, logoMeta.height * scale);
+    try {
+      pdf.addImage(logoDataUrl, logoMeta.format, margin, y, drawW, drawH);
+      textStartX = margin + drawW + 4;
+      logoBottomY = y + drawH;
+    } catch {
+      // Skip logo cleanly if decoding fails in a non-DOM environment
+      textStartX = margin;
+    }
+  }
+
+  const brandTextWidth = Math.max(40, margin + leftBlockMaxWidth - textStartX);
+  let leftY = y;
+
+  if (companyName) {
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(14.5);
+    pdf.setTextColor(...INK);
+    const nameLines = pdf.splitTextToSize(companyName, brandTextWidth);
+    pdf.text(nameLines, textStartX, leftY + 4.5);
+    leftY += nameLines.length * 5.2 + 1;
+  }
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(...BODY);
+
+  if (address) {
+    const addrLines = pdf.splitTextToSize(address.replace(/\r?\n/g, ', '), brandTextWidth);
+    pdf.text(addrLines, textStartX, leftY + 2.5);
+    leftY += addrLines.length * 3.8 + 1;
+  }
+
+  const contactBits = [
+    mobile ? `Contact: ${mobile}` : '',
+    effectiveGstin ? `GSTIN: ${effectiveGstin}` : '',
+  ].filter(Boolean);
+
+  if (contactBits.length > 0) {
+    const contactLines = pdf.splitTextToSize(contactBits.join('   |   '), brandTextWidth);
+    pdf.text(contactLines, textStartX, leftY + 2.5);
+    leftY += contactLines.length * 3.8 + 1;
+  }
+
+  // Right side of header: ESTIMATE heading + Number + Date
+  let rightY = y;
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(15);
+  pdf.setTextColor(...INK);
+  pdf.text('ESTIMATE', rightEdge, rightY + 4.5, { align: 'right' });
+  rightY += 8.5;
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8.8);
+  pdf.setTextColor(...INK);
+  pdf.text(`No: ${estimate.estimateNumber}`, rightEdge, rightY, { align: 'right' });
+  rightY += 4.2;
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(...BODY);
+  pdf.text(`Date: ${formattedDate}`, rightEdge, rightY, { align: 'right' });
+  rightY += 4;
+
+  if (estimate.revisionNumber > 1) {
+    pdf.text(`Revision: Rev ${estimate.revisionNumber}`, rightEdge, rightY, { align: 'right' });
+    rightY += 4;
+  }
+
+  y = Math.max(leftY, logoBottomY, rightY) + 2.5;
+  pdf.setDrawColor(...INK);
+  pdf.setLineWidth(0.6);
+  pdf.line(margin, y, rightEdge, y);
+  y += 4;
+
+  // ==================== B. CUSTOMER & VEHICLE INFORMATION ====================
+  const midX = margin + contentWidth / 2;
+  const custNameLines = pdf.splitTextToSize(estimate.customerName, contentWidth / 2 - 8);
+  const infoHeight = Math.max(16, 9 + custNameLines.length * 4.2 + (estimate.customerMobile ? 4.2 : 1));
+
+  pdf.setFillColor(...TINT);
+  pdf.setDrawColor(...BORDER);
+  pdf.setLineWidth(0.3);
+  pdf.rect(margin, y, contentWidth, infoHeight, 'FD');
+  pdf.line(midX, y, midX, y + infoHeight);
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(7.2);
+  pdf.setTextColor(...MUTED);
+  pdf.text('CUSTOMER DETAILS', margin + 3.5, y + 4.8);
+  pdf.text('VEHICLE REGISTRATION NUMBER', midX + 3.5, y + 4.8);
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(9.8);
+  pdf.setTextColor(...INK);
+  pdf.text(custNameLines, margin + 3.5, y + 9.8);
+  pdf.text(estimate.vehicleNumber, midX + 3.5, y + 9.8);
+
+  if (estimate.customerMobile) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(...BODY);
+    pdf.text(`Contact: ${estimate.customerMobile}`, margin + 3.5, y + 9.8 + custNameLines.length * 4.2);
+  }
+
+  y += infoHeight + 4.5;
+
+  // ==================== C. 7-COLUMN PARTS TABLE ====================
+  // Exact non-overlapping column boundaries across 186mm (x = 12 .. 198):
+  // S.No: 10 | PartNo: 32 | Desc: 58 | Qty: 12 | Rate: 24 | GST: 24 | Amount: 26 => Total = 186mm
+  const col = {
+    snoL: margin, // 12
+    partL: margin + 10, // 22
+    descL: margin + 42, // 54
+    qtyL: margin + 100, // 112
+    rateL: margin + 112, // 124
+    gstL: margin + 136, // 148
+    amtL: margin + 160, // 172
+    endR: rightEdge, // 198
+  };
+
+  const vLines = [col.partL, col.descL, col.qtyL, col.rateL, col.gstL, col.amtL];
+
+  const drawPartsHeader = () => {
+    const h = 7.5;
+    pdf.setFillColor(...INK);
+    pdf.setDrawColor(...INK);
+    pdf.setLineWidth(0.3);
+    pdf.rect(margin, y, contentWidth, h, 'FD');
+
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(255, 255, 255);
+
+    pdf.text('S.No', (col.snoL + col.partL) / 2, y + 5, { align: 'center' });
+    pdf.text('PART NUMBER', col.partL + 1.8, y + 5);
+    pdf.text('DESCRIPTION', col.descL + 1.8, y + 5);
+    pdf.text('QTY', col.rateL - 1.8, y + 5, { align: 'right' });
+    pdf.text('RATE', col.gstL - 1.8, y + 5, { align: 'right' });
+    pdf.text('GST', col.amtL - 1.8, y + 5, { align: 'right' });
+    pdf.text('AMOUNT', col.endR - 1.8, y + 5, { align: 'right' });
+
+    y += h;
+  };
+
+  drawPartsHeader();
+
+  breakdown.items.forEach((item, idx) => {
+    const partLines = pdf.splitTextToSize(item.partNumber, col.descL - col.partL - 3.6);
+    const descLines = pdf.splitTextToSize(item.description, col.qtyL - col.descL - 3.6);
+    const gstLineCount = breakdown.isComponentMode && item.gstEnabled ? 2 : 1;
+    const maxLines = Math.max(partLines.length, descLines.length, gstLineCount, 1);
+    const rowH = Math.max(7.4, maxLines * 3.8 + 3);
+
+    if (y + rowH > pageHeight - footerReserve - 4) {
+      startNewPage();
+      drawPartsHeader();
+    }
+
+    // Subtle alternating shading
+    if (idx % 2 === 1) {
+      pdf.setFillColor(...TINT);
+      pdf.rect(margin, y, contentWidth, rowH, 'F');
+    }
+
+    // Cell borders
+    pdf.setDrawColor(...BORDER);
+    pdf.setLineWidth(0.22);
+    pdf.rect(margin, y, contentWidth, rowH, 'S');
+    for (const vx of vLines) {
+      pdf.line(vx, y, vx, y + rowH);
+    }
+
+    const baseTextY = y + 4.6;
+
+    // S. No.
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8);
+    pdf.setTextColor(...BODY);
+    pdf.text(String(item.index), (col.snoL + col.partL) / 2, baseTextY, { align: 'center' });
+
+    // Part Number
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.8);
+    pdf.setTextColor(...INK);
+    pdf.text(partLines, col.partL + 1.8, baseTextY);
+
+    // Description
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8);
+    pdf.setTextColor(...INK);
+    pdf.text(descLines, col.descL + 1.8, baseTextY);
+
+    // Quantity
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8);
+    pdf.setTextColor(...INK);
+    pdf.text(String(item.quantity), col.rateL - 1.8, baseTextY, { align: 'right' });
+
+    // Rate
+    pdf.text(formatPdfCompactAmount(item.rate), col.gstL - 1.8, baseTextY, { align: 'right' });
+
+    // GST (Rate + Tax amount stacked cleanly inside dedicated 24mm column — zero overlap)
+    if (breakdown.isComponentMode) {
+      if (item.gstEnabled) {
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(7.6);
+        pdf.setTextColor(...INK);
+        pdf.text(item.gstRateLabel, col.amtL - 1.8, baseTextY, { align: 'right' });
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(7.1);
+        pdf.setTextColor(...MUTED);
+        pdf.text(formatPdfCompactAmount(item.gstAmount), col.amtL - 1.8, baseTextY + 3.6, {
+          align: 'right',
+        });
+      } else {
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(7.8);
+        pdf.setTextColor(...MUTED);
+        pdf.text('0%', col.amtL - 1.8, baseTextY, { align: 'right' });
+      }
+    } else {
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(7.8);
+      pdf.setTextColor(...MUTED);
+      pdf.text('-', col.amtL - 1.8, baseTextY, { align: 'right' });
+    }
+
+    // Amount (Line Total)
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(8);
+    pdf.setTextColor(...INK);
+    pdf.text(formatPdfCompactAmount(item.lineTotal), col.endR - 1.8, baseTextY, { align: 'right' });
+
+    y += rowH;
+  });
+
+  y += 5;
+
+  // ==================== D. FULL-WIDTH CHARGES & TAX SUMMARY ====================
+  // Matches the exact width (186mm) and right column alignment (col.gstL = 50mm value col)
+  // of the Parts Details table above so the document feels cohesive with zero wasted left void.
+  const summaryX = margin;
+  const summaryWidth = contentWidth;
+  const summaryValDividerX = col.gstL; // Aligns cleanly with the GST | AMOUNT boundary above
+
+  const summaryRowHeight = 7.0;
+  const grandRowHeight = 9.2;
+  const nonGrandCount = breakdown.summaryRows.filter((r) => !r.grand).length;
+  const totalSummaryHeight = nonGrandCount * summaryRowHeight + grandRowHeight;
+
+  ensureSpace(totalSummaryHeight + 4);
+  const summaryStartY = y;
+
+  let sCursor = summaryStartY;
+  let regularRowIdx = 0;
+
+  for (const row of breakdown.summaryRows) {
+    if (row.grand) {
+      pdf.setFillColor(...SUBTLE_FILL);
+      pdf.setDrawColor(...INK);
+      pdf.setLineWidth(0.5);
+      pdf.rect(summaryX, sCursor, summaryWidth, grandRowHeight, 'FD');
+
+      pdf.setDrawColor(...BORDER);
+      pdf.setLineWidth(0.25);
+      pdf.line(summaryValDividerX, sCursor + 0.3, summaryValDividerX, sCursor + grandRowHeight - 0.3);
+
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(10);
+      pdf.setTextColor(...INK);
+      pdf.text(row.label, summaryX + 3.2, sCursor + 6.1);
+      pdf.text(row.value, rightEdge - 3.2, sCursor + 6.1, { align: 'right' });
+      sCursor += grandRowHeight;
+    } else {
+      if (regularRowIdx % 2 === 1) {
+        pdf.setFillColor(...TINT);
+        pdf.rect(summaryX, sCursor, summaryWidth, summaryRowHeight, 'F');
+      }
+
+      if (row.dividerBefore) {
+        pdf.setDrawColor(...MUTED);
+        pdf.setLineWidth(0.3);
+        pdf.line(summaryX, sCursor, rightEdge, sCursor);
+      }
+
+      pdf.setFont('helvetica', row.bold ? 'bold' : 'normal');
+      pdf.setFontSize(row.muted ? 8 : 8.5);
+      if (row.muted) {
+        pdf.setTextColor(...MUTED);
+      } else if (row.bold) {
+        pdf.setTextColor(...INK);
+      } else {
+        pdf.setTextColor(...BODY);
+      }
+
+      pdf.text(row.label, summaryX + 3.2, sCursor + 4.8);
+      pdf.text(row.value, rightEdge - 3.2, sCursor + 4.8, { align: 'right' });
+
+      // Row horizontal hairline & vertical column divider
+      pdf.setDrawColor(...HAIRLINE);
+      pdf.setLineWidth(0.2);
+      pdf.line(summaryX, sCursor + summaryRowHeight, rightEdge, sCursor + summaryRowHeight);
+      pdf.setDrawColor(...BORDER);
+      pdf.setLineWidth(0.22);
+      pdf.line(summaryValDividerX, sCursor, summaryValDividerX, sCursor + summaryRowHeight);
+
+      sCursor += summaryRowHeight;
+      regularRowIdx += 1;
+    }
+  }
+
+  // Outer border around non-grand summary rows (grand row already has bold INK border)
+  if (nonGrandCount > 0) {
+    pdf.setDrawColor(...BORDER);
+    pdf.setLineWidth(0.28);
+    pdf.rect(summaryX, summaryStartY, summaryWidth, nonGrandCount * summaryRowHeight, 'S');
+  }
+
+  y = sCursor + 5;
+
+  // Optional full-width Remarks / Notes box below summary (only when notes exist; NO Amount in Words)
+  if (estimate.notes) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8);
+    const noteLines = pdf.splitTextToSize(estimate.notes, contentWidth - 7);
+    if (noteLines.length > 0) {
+      const notesBoxHeight = Math.max(13, 7.5 + noteLines.length * 3.8);
+      ensureSpace(notesBoxHeight + 4);
+
+      pdf.setFillColor(...TINT);
+      pdf.setDrawColor(...BORDER);
+      pdf.setLineWidth(0.25);
+      pdf.rect(margin, y, contentWidth, notesBoxHeight, 'FD');
+
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(7.2);
+      pdf.setTextColor(...MUTED);
+      pdf.text('REMARKS / NOTES', margin + 3.2, y + 4.5);
+
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(8);
+      pdf.setTextColor(...BODY);
+      pdf.text(noteLines, margin + 3.2, y + 8.8);
+
+      y += notesBoxHeight + 5;
+    }
+  }
+
+  // ==================== E. TERMS & CONDITIONS ====================
+  const termLines = effectiveTerms
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (termLines.length > 0) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8);
+    const wrappedTerms = termLines.flatMap((line, i) =>
+      pdf.splitTextToSize(`${i + 1}. ${line}`, contentWidth)
+    );
+    const termsHeight = 8 + wrappedTerms.length * 3.8;
+    ensureSpace(termsHeight + 2);
+
+    pdf.setDrawColor(...BORDER);
+    pdf.setLineWidth(0.3);
+    pdf.line(margin, y, rightEdge, y);
+    y += 4.5;
+
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.6);
+    pdf.setTextColor(...MUTED);
+    pdf.text('TERMS & CONDITIONS', margin, y);
+    y += 4.2;
+
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8);
+    pdf.setTextColor(...BODY);
+    pdf.text(wrappedTerms, margin, y);
+    y += wrappedTerms.length * 3.8 + 4;
+  }
+
+  // ==================== F. SIGNATURE SECTION ====================
+  const sigBlockHeight = 24;
+  ensureSpace(sigBlockHeight);
+  // Keep signatures balanced near bottom on single-page estimates without leaving awkward overlap
+  const sigTopY = Math.max(y + 8, pageHeight - footerReserve - sigBlockHeight - 2);
+  const sigW = (contentWidth - 28) / 2;
+
+  pdf.setDrawColor(...BODY);
+  pdf.setLineWidth(0.35);
+  pdf.line(margin, sigTopY + 12, margin + sigW, sigTopY + 12);
+  pdf.line(rightEdge - sigW, sigTopY + 12, rightEdge, sigTopY + 12);
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(...INK);
+  pdf.text('Customer Signature', margin + sigW / 2, sigTopY + 16.5, { align: 'center' });
+  pdf.text('Authorized Signature', rightEdge - sigW / 2, sigTopY + 16.5, { align: 'center' });
+
+  if (companyName) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(...MUTED);
+    pdf.text(`For ${companyName}`, rightEdge - sigW / 2, sigTopY + 20.5, { align: 'center' });
+  }
+
+  // ==================== CONSISTENT MULTI-PAGE FOOTERS ====================
+  const totalPages = pdf.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    pdf.setPage(p);
+    pdf.setDrawColor(...BORDER);
+    pdf.setLineWidth(0.25);
+    pdf.line(margin, pageHeight - 12.5, rightEdge, pageHeight - 12.5);
+
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(...MUTED);
+    pdf.text(
+      `Estimate: ${estimate.estimateNumber}   |   Vehicle: ${estimate.vehicleNumber}`,
+      margin,
+      pageHeight - 8.5
+    );
+    pdf.text(`Page ${p} of ${totalPages}`, rightEdge, pageHeight - 8.5, { align: 'right' });
+  }
+
+  return pdf;
+}
+
+/**
+ * Generates and downloads a crisp, vector-text A4 PDF (`Estimate_<No>.pdf`)
+ * directly in the browser using jsPDF — works on mobile, tablet, desktop, and inside iframes.
+ */
+export function downloadEstimatePdf(estimate: Estimate, branding: EstimateBranding): void {
+  const pdf = createEstimatePdfDocument(estimate, branding);
+  const safeFile = estimate.estimateNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
+  pdf.save(`Estimate_${safeFile}.pdf`);
+}

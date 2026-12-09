@@ -876,6 +876,155 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Estimate": {
+      "title": "Estimate",
+      "description": "Tenant-isolated customer Estimate / Quotation snapshot with optional additional charges and optional GST. Never modifies inventory stock.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizationId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "estimateNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 50
+        },
+        "revisionNumber": {
+          "type": "number"
+        },
+        "sourceEstimateNumber": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "estimateDate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "vehicleNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "customerMobile": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "status": {
+          "type": "string",
+          "enum": ["DRAFT", "FINALIZED", "ACCEPTED", "REJECTED", "CONVERTED"]
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded snapshot list of quoted spare parts (1 to 100 items)."
+        },
+        "computerCharges": { "type": "number" },
+        "computerGstEnabled": { "type": "boolean" },
+        "computerGstRate": { "type": "number" },
+        "computerTaxableAmount": { "type": "number" },
+        "computerGstAmount": { "type": "number" },
+        "labourCharges": { "type": "number" },
+        "labourGstEnabled": { "type": "boolean" },
+        "labourGstRate": { "type": "number" },
+        "labourTaxableAmount": { "type": "number" },
+        "labourGstAmount": { "type": "number" },
+        "otherCharges": { "type": "number" },
+        "otherChargesLabel": { "type": "string", "maxLength": 80 },
+        "otherGstEnabled": { "type": "boolean" },
+        "otherGstRate": { "type": "number" },
+        "otherTaxableAmount": { "type": "number" },
+        "otherGstAmount": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "gstMode": { "type": "string", "enum": ["COMPONENT", "LEGACY_GLOBAL"] },
+        "gstEnabled": { "type": "boolean" },
+        "gstType": { "type": "string", "enum": ["INTRA_STATE", "INTER_STATE"] },
+        "gstRate": { "type": "number" },
+        "gstin": { "type": "string", "maxLength": 30 },
+        "partsSubtotal": { "type": "number" },
+        "additionalChargesTotal": { "type": "number" },
+        "nonTaxableAmount": { "type": "number" },
+        "taxableAmount": { "type": "number" },
+        "cgstAmount": { "type": "number" },
+        "sgstAmount": { "type": "number" },
+        "igstAmount": { "type": "number" },
+        "gstAmount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "termsAndConditions": { "type": "string", "maxLength": 1000 },
+        "convertedJobCardNumber": { "type": "string", "maxLength": 50 },
+        "convertedAt": { "type": "string", "maxLength": 40 },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "organizationId",
+        "estimateNumber",
+        "revisionNumber",
+        "sourceEstimateNumber",
+        "estimateDate",
+        "vehicleNumber",
+        "customerName",
+        "customerMobile",
+        "status",
+        "items",
+        "computerCharges",
+        "labourCharges",
+        "otherCharges",
+        "otherChargesLabel",
+        "discountAmount",
+        "gstEnabled",
+        "gstType",
+        "gstRate",
+        "gstin",
+        "partsSubtotal",
+        "additionalChargesTotal",
+        "taxableAmount",
+        "cgstAmount",
+        "sgstAmount",
+        "igstAmount",
+        "gstAmount",
+        "grandTotal",
+        "notes",
+        "termsAndConditions",
+        "convertedJobCardNumber",
+        "convertedAt",
+        "createdByUid",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -922,6 +1071,10 @@
     "/vehicleRegisters/{entryId}": {
       "schema": { "$ref": "#/entities/VehicleRegisterEntry" },
       "description": "Tenant-isolated vehicle & Job Card spare parts issue register."
+    },
+    "/estimates/{estimateId}": {
+      "schema": { "$ref": "#/entities/Estimate" },
+      "description": "Tenant-isolated customer Estimate / Quotation snapshots."
     }
   }
 }

@@ -22,8 +22,10 @@ import {
 } from '../types/rackstock.ts';
 import type {
   BackupSnapshot,
+  CompanyProfile,
   ExcelReconciliationItem,
   Language,
+  Organization,
   Part,
   Rack,
   StockBalance,
@@ -36,6 +38,18 @@ import type {
   WorkspaceSettings,
   VehicleRegisterEntry,
 } from '../types/rackstock.ts';
+import {
+  sanitizeCompanyAddress,
+  sanitizeCompanyLogoDataUrl,
+  sanitizeCompanyName,
+  writeStoreCompanyProfile,
+} from './companyProfile.ts';
+import {
+  sanitizePartNumber,
+  sanitizeRackCode,
+  sanitizeTextInput,
+  sanitizeVehicleNumber,
+} from './inputSanitizer.ts';
 import {
   OperationType,
   auth,
@@ -387,11 +401,14 @@ export async function savePart(
   }
 ): Promise<string> {
   const orgId = resolveActorOrgId(actor);
-  const partNumber = input.partNumber.trim().slice(0, 80);
-  const description = input.description.trim().slice(0, 300);
-  const barcode = input.barcode.trim().slice(0, 120);
-  const category = input.category.trim().slice(0, 80);
-  const unit = (input.unit.trim() || 'PCS').slice(0, 30);
+  const partNumber = sanitizePartNumber(input.partNumber);
+  const description = sanitizeTextInput(input.description, { maxLength: 300 });
+  const barcode = sanitizeTextInput(input.barcode, { maxLength: 120 });
+  const category = sanitizeTextInput(input.category, { maxLength: 80 });
+  const unit = sanitizeTextInput(input.unit, { maxLength: 30 }) || 'PCS';
+  if (!partNumber) {
+    throw new BusinessRuleError('INVALID_INPUT', 'Part Number is required.');
+  }
   const partMinStock = Math.max(0, Number(input.partMinStock) || 0);
   const openingQty = Math.max(0, Number(input.openingQuantity) || 0);
   const rackMin =
@@ -938,10 +955,10 @@ export async function saveRack(
   }
 ): Promise<string> {
   const orgId = resolveActorOrgId(actor);
-  const code = input.code.trim().toUpperCase().slice(0, 40);
-  const name = (input.name.trim() || code).slice(0, 100);
-  const zone = input.zone.trim().slice(0, 80);
-  const notes = input.notes.trim().slice(0, 300);
+  const code = sanitizeRackCode(input.code);
+  const name = sanitizeTextInput(input.name, { maxLength: 100 }) || code;
+  const zone = sanitizeTextInput(input.zone, { maxLength: 80 });
+  const notes = sanitizeTextInput(input.notes, { maxLength: 300, multiline: true });
 
   if (!code) {
     throw new BusinessRuleError('INVALID_INPUT', 'Rack Number is required.');
@@ -1105,8 +1122,8 @@ export async function executeAtomicStockOperation(
   payload: StockOperationPayload
 ): Promise<{ skippedDuplicate: boolean }> {
   const orgId = resolveActorOrgId(actor);
-  const referenceNo = payload.referenceNo.trim().slice(0, 80);
-  const remarks = payload.remarks.trim().slice(0, 300);
+  const referenceNo = sanitizeTextInput(payload.referenceNo, { maxLength: 80 });
+  const remarks = sanitizeTextInput(payload.remarks, { maxLength: 300 });
 
   if (!payload.partId || !payload.rackId) {
     throw new BusinessRuleError('INVALID_INPUT', 'Part and Rack Number are required.');
@@ -2006,8 +2023,8 @@ export async function saveWorkspaceSettings(
   const orgId = resolveActorOrgId(actor);
   const settingDocId = getSettingsDocId(orgId);
   const path = `settings/${settingDocId}`;
-  const organizationName = (input.organizationName.trim() || 'RackStock Store').slice(0, 120);
-  const warehouseCode = (input.warehouseCode.trim().toUpperCase() || 'WH-01').slice(0, 40);
+  const organizationName = sanitizeTextInput(input.organizationName, { maxLength: 120 }) || 'RackStock Store';
+  const warehouseCode = sanitizeRackCode(input.warehouseCode) || 'WH-01';
   const defaultMinStock = Math.max(0, Math.min(1000000, Number(input.defaultMinStock) || 0));
   const lowStockAlertPercent = Math.max(
     0,
@@ -2049,6 +2066,86 @@ export async function saveWorkspaceSettings(
   } catch (error) {
     handleFirestoreError(error, existing ? OperationType.UPDATE : OperationType.CREATE, path);
   }
+}
+
+/**
+ * Persists the Store's independent Company / Workshop Profile for Estimate PDFs.
+ * - Strictly isolated per `organizationId` (no cross-store branding leakage).
+ * - Syncs workshop name, address, and contact number to existing allowed Firestore
+ *   `/organizations/{orgId}` and `/settings/{settingDocId}` fields without altering
+ *   any Firestore Security Rules.
+ */
+export async function saveCompanyProfile(
+  actor: UserProfile,
+  organization: Organization | null,
+  settings: WorkspaceSettings | null,
+  input: Omit<CompanyProfile, 'updatedAt'>
+): Promise<CompanyProfile> {
+  if (!isAdminRole(actor.role)) {
+    throw new BusinessRuleError(
+      'INVALID_INPUT',
+      'Only Store Admins can update the Company / Workshop Profile.'
+    );
+  }
+
+  const orgId = resolveActorOrgId(actor);
+  const cleanName = sanitizeCompanyName(input.companyName);
+  const cleanAddress = sanitizeCompanyAddress(input.address);
+  const cleanPhone = String(input.phone ?? '').trim().slice(0, 30);
+  const cleanGstin = String(input.gstin ?? '').trim().toUpperCase().slice(0, 30);
+  const cleanLogo = sanitizeCompanyLogoDataUrl(input.logoDataUrl);
+  const cleanTerms = String(input.termsAndConditions ?? '').trim().slice(0, 1000);
+
+  const saved = writeStoreCompanyProfile(orgId, {
+    companyName: cleanName,
+    logoDataUrl: cleanLogo,
+    address: cleanAddress,
+    phone: cleanPhone,
+    gstin: cleanGstin,
+    termsAndConditions: cleanTerms,
+  });
+
+  // Sync allowed store identity fields to existing Firestore organization doc if present
+  if (organization && organization.organizationId === orgId) {
+    const orgRef = doc(db, 'organizations', orgId);
+    const nextStoreName =
+      cleanName.length >= 2 ? cleanName : organization.storeName;
+    try {
+      await updateDoc(orgRef, {
+        storeName: nextStoreName.slice(0, 120),
+        mobile: cleanPhone,
+        address: cleanAddress,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `organizations/${orgId}`);
+    }
+  }
+
+  // Keep existing workspace settings organizationName aligned if configured
+  if (settings && cleanName.length >= 1 && settings.organizationName !== cleanName) {
+    const settingDocId = getSettingsDocId(orgId);
+    try {
+      await updateDoc(doc(db, 'settings', settingDocId), {
+        organizationId: orgId,
+        organizationName: cleanName.slice(0, 120),
+        updatedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `settings/${settingDocId}`);
+    }
+  }
+
+  await writeAuditLog(
+    actor,
+    'COMPANY_PROFILE_UPDATED',
+    'organization',
+    orgId,
+    `Updated Company / Workshop Profile${cleanName ? ` (${cleanName})` : ''}`
+  );
+
+  return saved;
 }
 
 export async function restoreFromBackupSnapshot(
@@ -2366,6 +2463,10 @@ export async function saveVehicleRegisterEntries(
       });
 
       const resolvedIssueType: 'FLOOR' | 'OTC' = item.issueType === 'OTC' ? 'OTC' : 'FLOOR';
+      const cleanVehicleNo = sanitizeVehicleNumber(item.vehicleNumber);
+      const cleanJobCardNo = sanitizeTextInput(item.jobCardNumber, { maxLength: 50, uppercase: true });
+      const cleanPartNo = sanitizePartNumber(item.partNumber);
+      const cleanDesc = sanitizeTextInput(item.description, { maxLength: 300 });
 
       // 2. Create Stock OUT movement
       tx.set(moveRef, {
@@ -2375,16 +2476,19 @@ export async function saveVehicleRegisterEntries(
         type: 'OUT',
         transferGroupId: '',
         partId: item.partId,
-        partNumber: item.partNumber,
-        partDescription: item.description,
+        partNumber: cleanPartNo,
+        partDescription: cleanDesc,
         rackId: targetBalance.rackId,
         rackCode: targetBalance.rackCode.slice(0, 40),
         counterpartRackCode: '',
         quantity: -qty,
         previousBalance: currentBal,
         newBalance: currentBal - qty,
-        referenceNo: item.vehicleNumber.trim().toUpperCase().slice(0, 80),
-        remarks: `Vehicle Issue [${resolvedIssueType}]: ${item.vehicleNumber} (JC: ${item.jobCardNumber})`.slice(0, 300),
+        referenceNo: cleanVehicleNo.slice(0, 80),
+        remarks: sanitizeTextInput(
+          `Vehicle Issue [${resolvedIssueType}]: ${cleanVehicleNo} (JC: ${cleanJobCardNo})`,
+          { maxLength: 300 }
+        ),
         performedByUid: actor.uid,
         performedByName: actor.displayName.slice(0, 120),
         createdAt: serverTimestamp(),
@@ -2394,13 +2498,13 @@ export async function saveVehicleRegisterEntries(
       tx.set(entryRef, {
         workspaceId: orgId,
         organizationId: orgId,
-        date: item.date.trim().slice(0, 20),
-        vehicleNumber: item.vehicleNumber.trim().toUpperCase().slice(0, 40),
+        date: sanitizeTextInput(item.date, { maxLength: 20 }),
+        vehicleNumber: cleanVehicleNo,
         partId: item.partId,
-        partNumber: item.partNumber.slice(0, 80),
-        description: item.description.slice(0, 300),
+        partNumber: cleanPartNo,
+        description: cleanDesc,
         quantity: qty,
-        jobCardNumber: item.jobCardNumber.trim().toUpperCase().slice(0, 50),
+        jobCardNumber: cleanJobCardNo,
         issueType: resolvedIssueType,
         paidPrice: Math.max(0, Number(item.paidPrice) || 0),
         warrantyPrice: Math.max(0, Number(item.warrantyPrice) || 0),
@@ -2462,8 +2566,8 @@ export async function updateVehicleRegisterEntry(
   }
 
   const moveId = sanitizeId(idempotencyKey || makeIdempotencyKey('jcedit'), 'jcedit').slice(0, 80);
-  const cleanedVehicle = updates.vehicleNumber.trim().toUpperCase().slice(0, 40);
-  const cleanedJobCard = updates.jobCardNumber.trim().toUpperCase().slice(0, 50);
+  const cleanedVehicle = sanitizeVehicleNumber(updates.vehicleNumber);
+  const cleanedJobCard = sanitizeTextInput(updates.jobCardNumber, { maxLength: 50, uppercase: true });
 
   try {
     await runTransaction(db, async (tx) => {

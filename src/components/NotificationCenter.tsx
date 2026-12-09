@@ -15,8 +15,6 @@ interface NotificationCenterProps {
 }
 
 export function NotificationCenter({
-  t,
-  user,
   pendingStoresCount,
   pendingApprovalsCount,
   lowStockCount,
@@ -72,11 +70,11 @@ export function NotificationCenter({
         onClick={() => setIsOpen(!isOpen)}
         aria-label="Notifications"
         aria-expanded={isOpen}
-        className="rs-btn-secondary relative min-h-[38px] min-w-[38px] rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-slate-900/90 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-300 shadow-xs"
+        className="rs-btn-secondary relative min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-300"
       >
         <Bell className="w-4 h-4" />
         {totalAlerts > 0 && (
-          <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-600 text-white text-[10px] font-mono font-bold flex items-center justify-center tabular-nums shadow-xs ring-2 ring-white dark:ring-slate-900">
+          <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-600 text-white text-[10px] font-mono font-bold flex items-center justify-center tabular-nums ring-2 ring-white dark:ring-slate-900">
             {totalAlerts}
           </span>
         )}
@@ -85,12 +83,12 @@ export function NotificationCenter({
       <AnimatePresence>
         {isOpen && (
           <motion.div
-            initial={{ opacity: 0, scale: 0.93, y: -8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: -6 }}
-            transition={{ duration: 0.2, ease: RS_EASE }}
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.15, ease: RS_EASE }}
             style={{ transformOrigin: 'top right' }}
-            className="absolute right-0 mt-2.5 w-80 sm:w-96 bg-white/98 dark:bg-slate-900/98 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-2xl z-50 overflow-hidden"
+            className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl z-50 overflow-hidden"
           >
             <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-800/40">
               <div className="flex items-center gap-2">

@@ -466,6 +466,91 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidEstimate(data) {
+      return data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'estimateNumber', 'revisionNumber', 'sourceEstimateNumber',
+          'estimateDate', 'vehicleNumber', 'customerName', 'customerMobile', 'status',
+          'items', 'computerCharges', 'labourCharges', 'otherCharges', 'otherChargesLabel',
+          'computerGstEnabled', 'computerGstRate', 'computerTaxableAmount', 'computerGstAmount',
+          'labourGstEnabled', 'labourGstRate', 'labourTaxableAmount', 'labourGstAmount',
+          'otherGstEnabled', 'otherGstRate', 'otherTaxableAmount', 'otherGstAmount',
+          'discountAmount', 'gstMode', 'gstEnabled', 'gstType', 'gstRate', 'gstin',
+          'partsSubtotal', 'additionalChargesTotal', 'nonTaxableAmount', 'taxableAmount',
+          'cgstAmount', 'sgstAmount', 'igstAmount', 'gstAmount', 'grandTotal',
+          'notes', 'termsAndConditions', 'convertedJobCardNumber', 'convertedAt',
+          'createdByUid', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.estimateNumber is string && data.estimateNumber.size() >= 4 && data.estimateNumber.size() <= 50 &&
+        data.vehicleNumber is string && data.vehicleNumber.size() >= 1 && data.vehicleNumber.size() <= 40 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+        data.status in ['DRAFT', 'FINALIZED', 'ACCEPTED', 'REJECTED', 'CONVERTED'] &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
+        data.items[0] is map && data.items[0].quantity is number && data.items[0].quantity > 0 &&
+        data.grandTotal is number && data.grandTotal >= 0 && data.grandTotal <= 1000000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function canCreateEstimate(estimateId) {
+      let data = request.resource.data;
+      let orgId = callerOrgId();
+      return isValidId(estimateId) &&
+        isOrgOperator(orgId) &&
+        isValidTenantBinding(data, orgId) &&
+        data.status in ['DRAFT', 'FINALIZED'] &&
+        data.convertedJobCardNumber == '' &&
+        data.convertedAt == '' &&
+        data.createdByUid == request.auth.uid &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time &&
+        isValidEstimate(data);
+    }
+
+    function canUpdateEstimate(estimateId) {
+      let data = request.resource.data;
+      let prev = resource.data;
+      let orgId = docOrgId(prev);
+      let changed = data.diff(prev).affectedKeys();
+      return isValidId(estimateId) &&
+        prev.status != 'CONVERTED' &&
+        isOrgOperator(orgId) &&
+        isValidTenantBinding(data, orgId) &&
+        data.estimateNumber == prev.estimateNumber &&
+        data.revisionNumber == prev.revisionNumber &&
+        data.sourceEstimateNumber == prev.sourceEstimateNumber &&
+        data.createdByUid == prev.createdByUid &&
+        data.createdBy == prev.createdBy &&
+        data.createdAt == prev.createdAt &&
+        data.updatedAt == request.time &&
+        isValidEstimate(data) &&
+        (
+          (
+            prev.status == 'DRAFT' &&
+            data.status in ['DRAFT', 'FINALIZED'] &&
+            data.convertedJobCardNumber == '' &&
+            data.convertedAt == ''
+          ) ||
+          (
+            prev.status in ['FINALIZED', 'ACCEPTED', 'REJECTED'] &&
+            changed.hasOnly([
+              'status', 'convertedJobCardNumber', 'convertedAt', 'updatedAt'
+            ]) &&
+            (
+              (
+                data.status in ['ACCEPTED', 'REJECTED'] &&
+                data.convertedJobCardNumber == '' &&
+                data.convertedAt == ''
+              ) ||
+              (
+                prev.status in ['FINALIZED', 'ACCEPTED'] &&
+                data.status == 'CONVERTED' &&
+                data.convertedJobCardNumber.size() >= 1
+              )
+            )
+          )
+        );
+    }
+
     // ==================== CONNECTION PROBE ====================
     match /test/connection {
       allow get: if isSignedIn();
@@ -887,6 +972,29 @@ service cloud.firestore {
       allow delete: if isSignedIn() &&
         isValidId(entryId) &&
         isOrgOperator(docOrgId(existing()));
+    }
+
+    // ==================== ESTIMATES / QUOTATIONS (TENANT-ISOLATED, SNAPSHOT-LOCKED) ====================
+    match /estimates/{estimateId} {
+      allow get: if isSignedIn() &&
+        isValidId(estimateId) &&
+        (
+          isActiveOrgMember(docOrgId(existing())) ||
+          hasAuthorizedSupportAccess(docOrgId(existing()))
+        );
+      allow list: if isSignedIn() &&
+        (
+          (existing().workspaceId == callerOrgId() && isActiveOrgMember(existing().workspaceId)) ||
+          hasAuthorizedSupportAccess(existing().workspaceId)
+        );
+      allow create: if canCreateEstimate(estimateId);
+      allow update: if canUpdateEstimate(estimateId);
+      allow delete: if isSignedIn() &&
+        isValidId(estimateId) &&
+        (
+          (existing().status == 'DRAFT' && isOrgOperator(docOrgId(existing()))) ||
+          isOrgAdmin(docOrgId(existing()))
+        );
     }
   }
 }

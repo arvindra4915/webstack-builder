@@ -1,10 +1,8 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight, Camera, Search, TrendingUp } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
 import type { TranslationKey } from '../i18n/translations.ts';
 import { computeStockStatus } from '../lib/inventoryService.ts';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
-import { RS_EASE, StaggerGroup, StaggerItem } from './MotionPrimitives.tsx';
 import type {
   Movement,
   NavSection,
@@ -198,353 +196,331 @@ export function DashboardView({
   };
 
   return (
-    <StaggerGroup className="space-y-6">
-      <StaggerItem>
+    <div className="space-y-6">
+      <div>
         <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
           {t('dashboardTitle')}
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
           {t('dashboardSubtitle')}
         </p>
-      </StaggerItem>
+      </div>
 
       {/* Single-elevation 4-column KPI Strip */}
-      <StaggerItem>
-        <section className="rs-surface rounded-2xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200/80 dark:divide-slate-800/80">
-          <div className="p-5 transition-colors duration-200 hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {t('kpiTotalParts')}
-            </p>
-            <p className="mt-2.5 text-2xl sm:text-3xl font-display font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              {parts.length}
-            </p>
-            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              {racks.length} {t('kpiRacks')}
-            </p>
-          </div>
+      <section className="rs-surface rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200 dark:divide-slate-800">
+        <div className="p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+          <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            {t('kpiTotalParts')}
+          </p>
+          <p className="mt-2 text-2xl sm:text-3xl font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+            {parts.length}
+          </p>
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            {racks.length} {t('kpiRacks')}
+          </p>
+        </div>
 
-          <div className="p-5 transition-colors duration-200 hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {t('kpiTotalUnits')}
-            </p>
-            <p className="mt-2.5 text-2xl sm:text-3xl font-display font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              {metrics.totalUnits.toLocaleString()}
-            </p>
-            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {balances.length} {t('racksCount')}
-            </p>
-          </div>
+        <div className="p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+          <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            {t('kpiTotalUnits')}
+          </p>
+          <p className="mt-2 text-2xl sm:text-3xl font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+            {metrics.totalUnits.toLocaleString()}
+          </p>
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            {balances.length} {t('racksCount')}
+          </p>
+        </div>
 
-          <div className="p-5 transition-colors duration-200 hover:bg-amber-50/40 dark:hover:bg-amber-950/20">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {t('kpiLowStock')}
-            </p>
-            <p className="mt-2.5 text-2xl sm:text-3xl font-display font-semibold tabular-nums text-amber-600 dark:text-amber-400">
-              {metrics.totalAlerts}
-            </p>
-            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-              {t('alertScopePart')} · {t('alertScopeRack')}
-            </p>
-          </div>
+        <div className="p-5 transition-colors duration-150 hover:bg-amber-50/50 dark:hover:bg-amber-950/20">
+          <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            {t('kpiLowStock')}
+          </p>
+          <p className="mt-2 text-2xl sm:text-3xl font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+            {metrics.totalAlerts}
+          </p>
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+            {t('alertScopePart')} · {t('alertScopeRack')}
+          </p>
+        </div>
 
-          <div className="p-5 transition-colors duration-200 hover:bg-red-50/40 dark:hover:bg-red-950/20">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {t('kpiOutOfStock')}
-            </p>
-            <p className="mt-2.5 text-2xl sm:text-3xl font-display font-semibold tabular-nums text-red-600 dark:text-red-400">
-              {metrics.outOfStockRacks}
-            </p>
-            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {metrics.lowStockRacks} {t('statusLowStock')}
-            </p>
-          </div>
-        </section>
-      </StaggerItem>
+        <div className="p-5 transition-colors duration-150 hover:bg-rose-50/50 dark:hover:bg-rose-950/20">
+          <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            {t('kpiOutOfStock')}
+          </p>
+          <p className="mt-2 text-2xl sm:text-3xl font-mono font-semibold tabular-nums text-rose-600 dark:text-rose-400">
+            {metrics.outOfStockRacks}
+          </p>
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            {metrics.lowStockRacks} {t('statusLowStock')}
+          </p>
+        </div>
+      </section>
 
       {/* Smart Part Locator Quick Search Bar */}
-      <StaggerItem>
-        <section className="rs-surface rounded-2xl p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between gap-3">
+      <section className="rs-surface rounded-xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+            {t('quickLocatorTitle')}
+          </h2>
+          <button
+            type="button"
+            onClick={() => onQuickSearchInventory(quickQuery)}
+            className="group min-h-[36px] text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
+          >
+            <span>{t('navInventory')}</span>
+            <ArrowRight
+              className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5"
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="relative flex-1">
+            <Search
+              className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={quickQuery}
+              onChange={(e) => setQuickQuery(e.target.value)}
+              placeholder={t('quickLocatorPlaceholder')}
+              className="rs-input w-full min-h-[44px] pl-10 pr-4 py-2 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setScannerOpen(true);
+              void onOpenScanner;
+            }}
+            className="rs-btn-secondary min-h-[44px] px-4 py-2 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <Camera className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+            <span>{t('scanBarcode')}</span>
+          </button>
+        </div>
+
+        {quickMatches.length > 0 && (
+          <ul className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-slate-200 dark:border-slate-800 pt-2">
+            {quickMatches.map(({ part, rackBals, total }) => (
+              <li
+                key={part.id}
+                className="rs-table-row py-3 px-2 -mx-2 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {part.partNumber}
+                    </span>
+                    <span className="text-sm text-slate-700 dark:text-slate-300 truncate">
+                      {part.description}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="font-mono tabular-nums font-medium text-slate-700 dark:text-slate-300">
+                      {t('totalAcrossRacks')}: {total} {part.unit}
+                    </span>
+                    {rackBals.length === 0 ? (
+                      <span>{t('noRacksStocked')}</span>
+                    ) : (
+                      rackBals.map((b) => (
+                        <span key={b.id} className="font-mono tabular-nums">
+                          {t('rack')} {b.rackCode}: {b.currentBalance}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                {canOperate && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onJumpOperation('IN', part.id, rackBals[0]?.rackId)}
+                      className="rs-btn-primary min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap"
+                    >
+                      {t('quickIn')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onJumpOperation('OUT', part.id, rackBals[0]?.rackId)}
+                      className="rs-btn-secondary min-h-[44px] px-4 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                    >
+                      {t('quickOut')}
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* Compact Smart Stock Monitoring Widget — single-elevation hairline strip */}
+      <section className="rs-surface rounded-xl overflow-hidden">
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
+              <TrendingUp className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+            </div>
             <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
-              {t('quickLocatorTitle')}
+              Smart Stock Monitoring & Reorder Suggestions
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('vehicleRegister')}
+            className="group min-h-[36px] text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
+          >
+            <span>View Smart Analytics</span>
+            <ArrowRight
+              className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5"
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 divide-x divide-slate-200 dark:divide-slate-800">
+          <div className="p-4 sm:p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Fast-Moving (30d)
+            </p>
+            <p className="mt-1.5 text-xl sm:text-2xl font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+              {smartSummary.fast}
+            </p>
+          </div>
+          <div className="p-4 sm:p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Slow-Moving (30d)
+            </p>
+            <p className="mt-1.5 text-xl sm:text-2xl font-mono font-semibold tabular-nums text-blue-700 dark:text-blue-400">
+              {smartSummary.slow}
+            </p>
+          </div>
+          <div className="p-4 sm:p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Reorder Suggested
+            </p>
+            <p className="mt-1.5 text-xl sm:text-2xl font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+              {smartSummary.reorderNeeded}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Two-column Split: Low Stock Alerts + Recent Movements */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Minimum Stock Alerts */}
+        <section className="lg:col-span-6 rs-surface rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+            <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+              {t('lowStockAlertsTitle')}
             </h2>
             <button
               type="button"
-              onClick={() => onQuickSearchInventory(quickQuery)}
-              className="group text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+              onClick={() => onNavigate('reports')}
+              className="group min-h-[36px] text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
             >
-              <span>{t('navInventory')}</span>
+              <span>{t('viewAll')}</span>
               <ArrowRight
-                className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
+                className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5"
                 aria-hidden="true"
               />
             </button>
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <div className="relative flex-1">
-              <Search
-                className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={quickQuery}
-                onChange={(e) => setQuickQuery(e.target.value)}
-                placeholder={t('quickLocatorPlaceholder')}
-                className="rs-input w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
-              />
-            </div>
+          {metrics.alerts.length === 0 ? (
+            <p className="p-6 text-sm text-slate-500 dark:text-slate-400">
+              {t('lowStockEmpty')}
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-200 dark:divide-slate-800">
+              {metrics.alerts.map((alert) => (
+                <li
+                  key={alert.id}
+                  className="rs-table-row px-5 py-3.5 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                      <span className="font-mono font-semibold">{alert.partNumber}</span> · {alert.description}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      {alert.where} · Balance: <strong className="font-mono tabular-nums text-slate-700 dark:text-slate-300">{alert.balance}</strong> (Min: <span className="font-mono tabular-nums">{alert.minStock}</span>)
+                    </p>
+                  </div>
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-md border text-xs font-semibold whitespace-nowrap shrink-0 ${
+                      alert.status === 'out_of_stock'
+                        ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                        : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                    }`}
+                  >
+                    {alert.status === 'out_of_stock' ? t('statusOutOfStock') : t('statusLowStock')}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Recent Stock Movements */}
+        <section className="lg:col-span-6 rs-surface rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+            <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+              {t('recentMovementsTitle')}
+            </h2>
             <button
               type="button"
-              onClick={() => {
-                setScannerOpen(true);
-                void onOpenScanner;
-              }}
-              className="rs-btn-secondary min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+              onClick={() => onNavigate('movements')}
+              className="group min-h-[36px] text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
             >
-              <Camera className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
-              <span>{t('scanBarcode')}</span>
-            </button>
-          </div>
-
-          <AnimatePresence initial={false}>
-            {quickMatches.length > 0 && (
-              <motion.ul
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.2, ease: RS_EASE }}
-                className="divide-y divide-slate-100 dark:divide-slate-800/80 border-t border-slate-100 dark:border-slate-800/80 pt-2"
-              >
-                {quickMatches.map(({ part, rackBals, total }) => (
-                  <li
-                    key={part.id}
-                    className="rs-table-row py-3 px-2 -mx-2 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
-                          {part.partNumber}
-                        </span>
-                        <span className="text-sm text-slate-700 dark:text-slate-300 truncate">
-                          {part.description}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                        <span className="font-mono tabular-nums font-medium text-slate-700 dark:text-slate-300">
-                          {t('totalAcrossRacks')}: {total} {part.unit}
-                        </span>
-                        {rackBals.length === 0 ? (
-                          <span>{t('noRacksStocked')}</span>
-                        ) : (
-                          rackBals.map((b) => (
-                            <span key={b.id} className="font-mono tabular-nums">
-                              {t('rack')} {b.rackCode}: {b.currentBalance}
-                            </span>
-                          ))
-                        )}
-                      </div>
-                    </div>
-
-                    {canOperate && (
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onJumpOperation('IN', part.id, rackBals[0]?.rackId)}
-                          className="rs-btn-primary min-h-[34px] px-3.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap"
-                        >
-                          {t('quickIn')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onJumpOperation('OUT', part.id, rackBals[0]?.rackId)}
-                          className="rs-btn-secondary min-h-[34px] px-3.5 py-1 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
-                        >
-                          {t('quickOut')}
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </motion.ul>
-            )}
-          </AnimatePresence>
-        </section>
-      </StaggerItem>
-
-      {/* Compact Smart Stock Monitoring Widget — single-elevation hairline strip */}
-      <StaggerItem>
-        <section className="rs-surface rounded-2xl overflow-hidden">
-          <div className="px-5 sm:px-6 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200/60 dark:border-blue-800/50 flex items-center justify-center shrink-0">
-                <TrendingUp className="w-4 h-4 text-blue-700 dark:text-blue-400" />
-              </div>
-              <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
-                Smart Stock Monitoring & Reorder Suggestions
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('vehicleRegister')}
-              className="group text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
-            >
-              <span>View Smart Analytics</span>
+              <span>{t('viewAll')}</span>
               <ArrowRight
-                className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
+                className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5"
                 aria-hidden="true"
               />
             </button>
           </div>
 
-          <div className="grid grid-cols-3 divide-x divide-slate-200/80 dark:divide-slate-800/80">
-            <div className="p-4 sm:p-5 transition-colors duration-200 hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Fast-Moving (30d)
-              </p>
-              <p className="mt-1.5 text-xl sm:text-2xl font-display font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                {smartSummary.fast}
-              </p>
-            </div>
-            <div className="p-4 sm:p-5 transition-colors duration-200 hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Slow-Moving (30d)
-              </p>
-              <p className="mt-1.5 text-xl sm:text-2xl font-display font-semibold font-mono tabular-nums text-blue-700 dark:text-blue-400">
-                {smartSummary.slow}
-              </p>
-            </div>
-            <div className="p-4 sm:p-5 transition-colors duration-200 hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Reorder Suggested
-              </p>
-              <p className="mt-1.5 text-xl sm:text-2xl font-display font-semibold font-mono tabular-nums text-amber-600 dark:text-amber-400">
-                {smartSummary.reorderNeeded}
-              </p>
-            </div>
-          </div>
-        </section>
-      </StaggerItem>
-
-      {/* Two-column Split: Low Stock Alerts + Recent Movements */}
-      <StaggerItem>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Minimum Stock Alerts */}
-          <section className="lg:col-span-6 rs-surface rounded-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3">
-              <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
-                {t('lowStockAlertsTitle')}
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigate('reports')}
-                className="group text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
-              >
-                <span>{t('viewAll')}</span>
-                <ArrowRight
-                  className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
-                  aria-hidden="true"
-                />
-              </button>
-            </div>
-
-            {metrics.alerts.length === 0 ? (
-              <p className="p-6 text-sm text-slate-500 dark:text-slate-400">
-                {t('lowStockEmpty')}
-              </p>
-            ) : (
-              <ul className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                {metrics.alerts.map((alert) => (
-                  <li
-                    key={alert.id}
-                    className="rs-table-row px-5 py-3.5 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                        <span className="font-mono font-semibold">{alert.partNumber}</span> · {alert.description}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        {alert.where} · Balance: <strong className="font-mono tabular-nums text-slate-700 dark:text-slate-300">{alert.balance}</strong> (Min: <span className="font-mono tabular-nums">{alert.minStock}</span>)
-                      </p>
-                    </div>
+          {movements.length === 0 ? (
+            <p className="p-6 text-sm text-slate-500 dark:text-slate-400">
+              {t('recentMovementsEmpty')}
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-200 dark:divide-slate-800">
+              {movements.slice(0, 5).map((m) => (
+                <li key={m.id} className="rs-table-row px-5 py-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                      <span className="font-mono font-semibold">{m.partNumber}</span> · {m.partDescription}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono">
+                      {m.rackCode ? `${t('rack')} ${m.rackCode}` : ''} {m.referenceNo ? `· Ref: ${m.referenceNo}` : ''}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
                     <span
-                      className={`inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${
-                        alert.status === 'out_of_stock'
-                          ? 'text-red-700 dark:text-red-400'
-                          : 'text-amber-700 dark:text-amber-400'
+                      className={`inline-flex items-center px-2 py-0.5 rounded-md border text-xs font-mono font-semibold tabular-nums ${
+                        m.quantity > 0
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                          : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
                       }`}
                     >
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          alert.status === 'out_of_stock' ? 'bg-red-600 dark:bg-red-400' : 'bg-amber-500 dark:bg-amber-400'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      {alert.status === 'out_of_stock' ? t('statusOutOfStock') : t('statusLowStock')}
+                      {m.quantity > 0 ? `+${m.quantity}` : m.quantity}
                     </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* Recent Stock Movements */}
-          <section className="lg:col-span-6 rs-surface rounded-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3">
-              <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
-                {t('recentMovementsTitle')}
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigate('movements')}
-                className="group text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
-              >
-                <span>{t('viewAll')}</span>
-                <ArrowRight
-                  className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
-                  aria-hidden="true"
-                />
-              </button>
-            </div>
-
-            {movements.length === 0 ? (
-              <p className="p-6 text-sm text-slate-500 dark:text-slate-400">
-                {t('recentMovementsEmpty')}
-              </p>
-            ) : (
-              <ul className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                {movements.slice(0, 5).map((m) => (
-                  <li key={m.id} className="rs-table-row px-5 py-3.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                        <span className="font-mono font-semibold">{m.partNumber}</span> · {m.partDescription}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        {m.rackCode ? `${t('rack')} ${m.rackCode}` : ''} {m.referenceNo ? `· Ref: ${m.referenceNo}` : ''}
-                      </p>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-mono font-semibold tabular-nums ${
-                          m.quantity > 0
-                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            : 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300'
-                        }`}
-                      >
-                        {m.quantity > 0 ? `+${m.quantity}` : m.quantity}
-                      </span>
-                      <p className="mt-1 text-[10px] text-slate-400 uppercase tracking-wider font-mono">
-                        {movementTypeLabel(m.type)}
-                      </p>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-      </StaggerItem>
+                    <p className="mt-1 text-[10px] text-slate-400 uppercase tracking-wider font-mono">
+                      {movementTypeLabel(m.type)}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
       <BarcodeScannerModal
         isOpen={scannerOpen}
         t={t}
@@ -554,6 +530,6 @@ export function DashboardView({
           setQuickQuery(scanned.partNumber);
         }}
       />
-    </StaggerGroup>
+    </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   Camera,
@@ -99,8 +99,29 @@ export function InventoryView({
   const [editingBalMin, setEditingBalMin] = useState<StockBalance | null>(null);
   const [rackMinInput, setRackMinInput] = useState('0');
 
+  // Progressive rendering window so large inventories paint on the very first frame (<15ms)
+  const INITIAL_VISIBLE_ROWS = 40;
+  const ROWS_PER_CHUNK = 40;
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_ROWS);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const activeRacks = useMemo(() => racks.filter((r) => r.active), [racks]);
   const partMap = useMemo(() => new Map(parts.map((p) => [p.id, p])), [parts]);
+
+  // O(M) index of balances by partId (eliminates O(N * M) nested filtering)
+  const balancesByPartId = useMemo(() => {
+    const map = new Map<string, StockBalance[]>();
+    for (const b of balances) {
+      const list = map.get(b.partId);
+      if (list) {
+        list.push(b);
+      } else {
+        map.set(b.partId, [b]);
+      }
+    }
+    return map;
+  }, [balances]);
 
   // Detect if typed Part Number in "Add Part" already exists so user can add it to another Rack seamlessly
   const matchedExistingPart = useMemo(() => {
@@ -201,44 +222,56 @@ export function InventoryView({
   };
 
   const statusColor = (s: StockStatus) => {
-    if (s === 'out_of_stock') return 'text-red-700 dark:text-red-400';
+    if (s === 'out_of_stock') return 'text-rose-700 dark:text-rose-400';
     if (s === 'low_stock') return 'text-amber-700 dark:text-amber-400';
     return 'text-emerald-700 dark:text-emerald-400';
   };
 
-  // Filtered Part Locator groups (multi-rack breakdown per Part Number)
+  // Filtered Part Locator groups (O(N + M) multi-rack breakdown per Part Number)
   const locatorGroups = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return parts
-      .map((part) => {
-        const partBalances = balances.filter((b) => {
-          if (b.partId !== part.id) return false;
-          if (rackFilter && b.rackId !== rackFilter) return false;
-          return true;
-        });
-        const totalQty = partBalances.reduce((sum, b) => sum + b.currentBalance, 0);
-        const overallStatus = computeStockStatus(totalQty, part.partMinStock);
-        return { part, partBalances, totalQty, overallStatus };
-      })
-      .filter(({ part, partBalances, overallStatus }) => {
-        if (rackFilter && partBalances.length === 0) return false;
-        if (statusFilter !== 'all' && overallStatus !== statusFilter) return false;
-        if (q) {
-          const hit =
-            part.partNumber.toLowerCase().includes(q) ||
-            part.description.toLowerCase().includes(q) ||
-            part.barcode.toLowerCase().includes(q) ||
-            part.category.toLowerCase().includes(q) ||
-            partBalances.some((b) => b.rackCode.toLowerCase().includes(q));
-          if (!hit) return false;
-        }
-        return true;
-      });
-  }, [parts, balances, rackFilter, statusFilter, searchQuery]);
+    const q = deferredSearchQuery.trim().toLowerCase();
+    const groups: Array<{
+      part: Part;
+      partBalances: StockBalance[];
+      totalQty: number;
+      overallStatus: StockStatus;
+    }> = [];
+
+    for (const part of parts) {
+      const allPartBals = balancesByPartId.get(part.id);
+      const partBalances = !allPartBals
+        ? []
+        : rackFilter
+          ? allPartBals.filter((b) => b.rackId === rackFilter)
+          : allPartBals;
+
+      if (rackFilter && partBalances.length === 0) continue;
+
+      let totalQty = 0;
+      for (const b of partBalances) {
+        totalQty += b.currentBalance;
+      }
+      const overallStatus = computeStockStatus(totalQty, part.partMinStock);
+      if (statusFilter !== 'all' && overallStatus !== statusFilter) continue;
+
+      if (q) {
+        const hit =
+          part.partNumber.toLowerCase().includes(q) ||
+          part.description.toLowerCase().includes(q) ||
+          part.barcode.toLowerCase().includes(q) ||
+          part.category.toLowerCase().includes(q) ||
+          partBalances.some((b) => b.rackCode.toLowerCase().includes(q));
+        if (!hit) continue;
+      }
+
+      groups.push({ part, partBalances, totalQty, overallStatus });
+    }
+    return groups;
+  }, [parts, balancesByPartId, rackFilter, statusFilter, deferredSearchQuery]);
 
   // Filtered flat Rack Stock balances
   const filteredBalances = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return balances.filter((b) => {
       if (rackFilter && b.rackId !== rackFilter) return false;
       const part = partMap.get(b.partId);
@@ -256,7 +289,43 @@ export function InventoryView({
       }
       return true;
     });
-  }, [balances, partMap, rackFilter, statusFilter, searchQuery]);
+  }, [balances, partMap, rackFilter, statusFilter, deferredSearchQuery]);
+
+  const totalResultCount =
+    viewMode === 'locator' ? locatorGroups.length : filteredBalances.length;
+
+  // Reset visible window when filters or view mode change so results stay snappy
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_ROWS);
+  }, [viewMode, rackFilter, statusFilter, deferredSearchQuery]);
+
+  // Automatically reveal next chunk as user scrolls near bottom of the list
+  useEffect(() => {
+    const node = loadMoreSentinelRef.current;
+    if (!node || visibleCount >= totalResultCount) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) => Math.min(totalResultCount, prev + ROWS_PER_CHUNK));
+        }
+      },
+      { rootMargin: '320px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [visibleCount, totalResultCount, viewMode]);
+
+  const visibleLocatorGroups = useMemo(
+    () => locatorGroups.slice(0, visibleCount),
+    [locatorGroups, visibleCount]
+  );
+
+  const visibleBalances = useMemo(
+    () => filteredBalances.slice(0, visibleCount),
+    [filteredBalances, visibleCount]
+  );
 
   const handleSubmitPart = async (e: FormEvent) => {
     e.preventDefault();
@@ -312,7 +381,7 @@ export function InventoryView({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="rs-reveal flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
             {t('inventoryTitle')}
@@ -326,7 +395,7 @@ export function InventoryView({
           <button
             type="button"
             onClick={openAddPartModal}
-            className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 self-start sm:self-auto"
+            className="rs-btn-primary min-h-[44px] px-4 py-2 rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 self-start sm:self-auto"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
             <span>{t('addPart')}</span>
@@ -335,7 +404,7 @@ export function InventoryView({
       </div>
 
       {/* Controls Bar */}
-      <div className="rs-reveal rs-stagger-1 space-y-3">
+      <div className="space-y-3">
         <div className="flex flex-col md:flex-row md:items-center gap-3">
           <div className="relative flex-1 max-w-lg">
             <Search
@@ -347,14 +416,14 @@ export function InventoryView({
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
               placeholder={t('quickLocatorPlaceholder')}
-              className="rs-input w-full min-h-[42px] pl-10 pr-9 py-2 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+              className="rs-input w-full min-h-[44px] pl-10 pr-10 py-2 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => onSearchQueryChange('')}
                 aria-label={t('reset')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors duration-150"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -368,7 +437,7 @@ export function InventoryView({
                 setSearchScannerOpen(true);
                 void onOpenScanner;
               }}
-              className="rs-btn-secondary min-h-[42px] px-3.5 py-2 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 whitespace-nowrap"
+              className="rs-btn-secondary min-h-[44px] px-3.5 py-2 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 whitespace-nowrap"
             >
               <Camera className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
               <span>{t('scanBarcode')}</span>
@@ -378,7 +447,7 @@ export function InventoryView({
               aria-label={t('filterByRack')}
               value={rackFilter}
               onChange={(e) => setRackFilter(e.target.value)}
-              className="rs-input min-h-[42px] px-3 py-2 rounded-xl text-sm text-slate-700 dark:text-slate-200"
+              className="rs-input min-h-[44px] px-3 py-2 rounded-lg text-sm text-slate-700 dark:text-slate-200"
             >
               <option value="">{t('filterByRack')}</option>
               {racks.map((r) => (
@@ -393,7 +462,7 @@ export function InventoryView({
               aria-label={t('filterByStatus')}
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'all' | StockStatus)}
-              className="rs-input min-h-[42px] px-3 py-2 rounded-xl text-sm text-slate-700 dark:text-slate-200"
+              className="rs-input min-h-[44px] px-3 py-2 rounded-lg text-sm text-slate-700 dark:text-slate-200"
             >
               <option value="all">{t('filterByStatus')}</option>
               <option value="in_stock">{t('statusInStock')}</option>
@@ -446,7 +515,7 @@ export function InventoryView({
       {/* Mode 1: Smart Part Locator (Multi-rack breakdown per Part Number) */}
       {viewMode === 'locator' ? (
         locatorGroups.length === 0 ? (
-          <div className="rs-reveal rs-stagger-2 rs-surface rounded-2xl p-10 text-center space-y-3">
+          <div className="rs-surface rounded-2xl p-10 text-center space-y-3">
             <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
               {t('noData')}
             </p>
@@ -465,7 +534,7 @@ export function InventoryView({
             )}
           </div>
         ) : (
-          <div className="rs-reveal rs-stagger-2 rs-surface rounded-2xl overflow-hidden">
+          <div className="rs-surface rounded-2xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
@@ -481,7 +550,7 @@ export function InventoryView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {locatorGroups.map(({ part, partBalances, totalQty, overallStatus }) => (
+                  {visibleLocatorGroups.map(({ part, partBalances, totalQty, overallStatus }) => (
                     <tr
                       key={part.id}
                       className="rs-table-row"
@@ -604,7 +673,7 @@ export function InventoryView({
         )
       ) : (
         /* Mode 2: 8-Column Flat Rack Stock Table */
-        <div className="rs-reveal rs-stagger-2 rs-surface rounded-2xl overflow-hidden">
+        <div className="rs-surface rounded-2xl overflow-hidden">
           {filteredBalances.length === 0 ? (
             <p className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
               {t('noData')}
@@ -632,7 +701,7 @@ export function InventoryView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {filteredBalances.map((b) => {
+                  {visibleBalances.map((b) => {
                     const part = partMap.get(b.partId);
                     const effMin =
                       b.rackMinStock > 0 ? b.rackMinStock : part?.partMinStock ?? 0;
@@ -689,18 +758,48 @@ export function InventoryView({
         </div>
       )}
 
+      {/* Progressive Auto-Load Footer for Large Inventories */}
+      {totalResultCount > visibleCount && (
+        <div
+          ref={loadMoreSentinelRef}
+          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs"
+        >
+          <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400">
+            Showing {visibleCount} of {totalResultCount}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                setVisibleCount((prev) => Math.min(totalResultCount, prev + ROWS_PER_CHUNK))
+              }
+              className="rs-btn-secondary min-h-[34px] px-3 py-1.5 rounded-lg font-semibold text-slate-700 dark:text-slate-200"
+            >
+              Load {Math.min(ROWS_PER_CHUNK, totalResultCount - visibleCount)} More
+            </button>
+            <button
+              type="button"
+              onClick={() => setVisibleCount(totalResultCount)}
+              className="rs-btn-secondary min-h-[34px] px-3 py-1.5 rounded-lg font-medium text-blue-700 dark:text-blue-400"
+            >
+              Show All ({totalResultCount})
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Add / Edit Part Modal (with Rack Selection & Opening Quantity) */}
       {partModalOpen && (
         <div
-          className="rs-modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/60 backdrop-blur-sm"
+          className="rs-modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/50"
           role="dialog"
           aria-modal="true"
           onClick={(e) => {
             if (e.target === e.currentTarget) setPartModalOpen(false);
           }}
         >
-          <div className="rs-modal-zoom rs-surface w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl max-h-[90vh] flex flex-col shadow-2xl">
-            <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
+          <div className="rs-modal-zoom rs-surface w-full sm:max-w-lg rounded-t-xl sm:rounded-xl max-h-[90vh] flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h2 className="text-base font-display font-semibold">
                 {modalMode === 'edit'
                   ? t('editPart')
@@ -712,7 +811,7 @@ export function InventoryView({
                 type="button"
                 onClick={() => setPartModalOpen(false)}
                 aria-label={t('close')}
-                className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="min-h-[44px] min-w-[44px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -907,11 +1006,11 @@ export function InventoryView({
               )}
             </form>
 
-            <div className="px-5 py-4 border-t border-slate-200/80 dark:border-slate-800/80 pb-safe flex justify-end gap-2.5">
+            <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 pb-safe flex justify-end gap-2.5">
               <button
                 type="button"
                 onClick={() => setPartModalOpen(false)}
-                className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium"
+                className="rs-btn-secondary min-h-[44px] px-4 py-2 rounded-lg text-sm font-medium"
               >
                 {t('cancel')}
               </button>
@@ -919,7 +1018,7 @@ export function InventoryView({
                 type="submit"
                 form="part-form"
                 disabled={saving}
-                className="rs-btn-primary min-h-[42px] px-5 py-2 rounded-xl text-sm font-semibold disabled:opacity-50"
+                className="rs-btn-primary min-h-[44px] px-5 py-2 rounded-lg text-sm font-semibold disabled:opacity-50"
               >
                 {saving ? t('saving') : t('save')}
               </button>
@@ -931,16 +1030,16 @@ export function InventoryView({
       {/* Rack Minimum Stock Modal */}
       {editingBalMin && (
         <div
-          className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+          className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50"
           role="dialog"
           aria-modal="true"
           onClick={(e) => {
             if (e.target === e.currentTarget) setEditingBalMin(null);
           }}
         >
-          <div className="rs-modal-zoom rs-surface w-full max-w-sm rounded-2xl p-5 space-y-4 shadow-2xl">
+          <div className="rs-modal-zoom rs-surface w-full max-w-sm rounded-xl p-5 space-y-4">
             <h2 className="text-base font-display font-semibold">{t('editRackMin')}</h2>
-            <p className="text-xs font-mono text-slate-600 dark:text-slate-400">
+            <p className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
               {editingBalMin.partNumber} · {t('rack')} {editingBalMin.rackCode}
             </p>
             <form onSubmit={handleSubmitRackMin} className="space-y-4">
@@ -954,21 +1053,21 @@ export function InventoryView({
                   step="any"
                   value={rackMinInput}
                   onChange={(e) => setRackMinInput(e.target.value)}
-                  className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums"
+                  className="rs-input w-full min-h-[44px] px-3 py-2 rounded-lg text-sm font-mono tabular-nums"
                 />
               </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setEditingBalMin(null)}
-                  className="rs-btn-secondary min-h-[40px] px-4 py-2 rounded-xl text-sm font-medium"
+                  className="rs-btn-secondary min-h-[44px] px-4 py-2 rounded-lg text-sm font-medium"
                 >
                   {t('cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rs-btn-primary min-h-[40px] px-4 py-2 rounded-xl text-sm font-semibold disabled:opacity-50"
+                  className="rs-btn-primary min-h-[44px] px-4 py-2 rounded-lg text-sm font-semibold disabled:opacity-50"
                 >
                   {saving ? t('saving') : t('save')}
                 </button>

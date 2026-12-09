@@ -164,7 +164,15 @@ test('firestore.rules enforces multi-tenant isolation, suspension gate, and cust
   );
 
   // Customer inventory collections never grant unconditional isPlatformOwner() read access
-  for (const col of ['parts', 'racks', 'stockBalances', 'movements', 'auditLogs', 'vehicleRegisters']) {
+  for (const col of [
+    'parts',
+    'racks',
+    'stockBalances',
+    'movements',
+    'auditLogs',
+    'vehicleRegisters',
+    'estimates',
+  ]) {
     const sectionMatch = rules.match(new RegExp(`match \\/${col}\\/\\{[^}]+\\}[\\s\\S]*?\\n    \\}`));
     assert.ok(sectionMatch, `Missing rules block for /${col}`);
     assert.doesNotMatch(

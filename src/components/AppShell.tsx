@@ -9,9 +9,11 @@ import {
   Boxes,
   DatabaseBackup,
   FileSpreadsheet,
+  FileText,
   History,
   Layers,
   LayoutDashboard,
+  Lock,
   LogOut,
   Menu,
   Package,
@@ -19,12 +21,15 @@ import {
   Settings,
   ShieldCheck,
   Truck,
+  Unlock,
   Users,
   Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
+import type { BackupTrackerState } from '../lib/backupTracker.ts';
+import { formatRelativeBackupTime } from '../lib/backupTracker.ts';
 import {
   isAdminRole,
   isPlatformOwnerRole,
@@ -50,6 +55,10 @@ interface AppShellProps {
   onSyncNow: () => void;
   onOpenScanner: () => void;
   onSignOut: () => void;
+  backupStatus?: BackupTrackerState;
+  isPinLocked?: boolean;
+  onLockSession?: () => void;
+  onOpenUnlockModal?: () => void;
   children: ReactNode;
 }
 
@@ -74,6 +83,7 @@ const ALL_NAV_ITEMS: NavItemDef[] = [
   { id: 'racks', labelKey: 'navRacks', icon: Boxes, group: 'core' },
   { id: 'operations', labelKey: 'navOperations', icon: ArrowLeftRight, group: 'core' },
   { id: 'vehicleRegister', labelKey: 'navVehicleRegister', icon: Truck, group: 'core' },
+  { id: 'estimate', labelKey: 'navEstimate', icon: FileText, group: 'core' },
   { id: 'movements', labelKey: 'navMovements', icon: History, group: 'tools' },
   { id: 'reports', labelKey: 'navReports', icon: BarChart3, group: 'tools' },
   { id: 'excel', labelKey: 'navExcel', icon: FileSpreadsheet, group: 'tools' },
@@ -110,10 +120,15 @@ export function AppShell({
   onSyncNow,
   onOpenScanner: _onOpenScanner,
   onSignOut,
+  backupStatus,
+  isPinLocked = false,
+  onLockSession,
+  onOpenUnlockModal,
   children,
 }: AppShellProps) {
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [backupBannerDismissed, setBackupBannerDismissed] = useState(false);
 
   const visibleNav = ALL_NAV_ITEMS.filter((item) => {
     if (!item.access) return true;
@@ -151,16 +166,16 @@ export function AppShell({
     <div className="min-h-screen flex flex-col lg:flex-row rs-canvas-bg text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
       {desktopSidebarOpen && (
-        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border-r border-slate-200/80 dark:border-slate-800/80 print:hidden">
+        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 print:hidden">
           {/* Brand Wordmark */}
-          <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-200/75 dark:border-slate-800/80">
-            <div className="w-8 h-8 rounded-xl rs-btn-primary text-white flex items-center justify-center shrink-0">
+          <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-200 dark:border-slate-800">
+            <div className="w-8 h-8 rounded-lg rs-btn-primary text-white flex items-center justify-center shrink-0">
               <Layers className="w-4 h-4" aria-hidden="true" />
             </div>
             <button
               type="button"
               onClick={() => onSelectSection('dashboard')}
-              className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate text-left hover:opacity-85 transition-opacity"
+              className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate text-left hover:text-blue-700 dark:hover:text-blue-400 transition-colors duration-150"
             >
               {t('appName')}
             </button>
@@ -185,35 +200,28 @@ export function AppShell({
                           key={item.id}
                           type="button"
                           onClick={() => onSelectSection(item.id)}
-                          className={`relative w-full min-h-[38px] px-3 py-2 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
+                          className={`w-full min-h-[40px] px-3 py-2 rounded-lg flex items-center gap-3 text-sm font-medium transition-colors duration-150 whitespace-nowrap border ${
                             active
-                              ? 'text-blue-800 dark:text-blue-200'
-                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/75 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800/60'
+                              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300'
+                              : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800/70'
                           }`}
                         >
-                          {active && (
-                            <motion.span
-                              layoutId="rs-desktop-nav-active"
-                              transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                              className="absolute inset-0 rounded-xl bg-blue-600/[0.09] dark:bg-blue-500/[0.16] border border-blue-600/15 dark:border-blue-400/20"
-                            />
-                          )}
                           <Icon
-                            className={`relative z-10 w-4 h-4 shrink-0 transition-transform duration-150 ${
-                              active ? 'text-blue-700 dark:text-blue-400 scale-105' : ''
+                            className={`w-4 h-4 shrink-0 ${
+                              active ? 'text-blue-700 dark:text-blue-400' : ''
                             }`}
                             aria-hidden="true"
                           />
-                          <span className="relative z-10 truncate flex-1 text-left">
+                          <span className="truncate flex-1 text-left">
                             {t(item.labelKey)}
                           </span>
                           {item.id === 'platform' && pendingStoresCount > 0 && (
-                            <span className="relative z-10 px-1.5 py-0.5 rounded-md bg-amber-600 text-white text-[11px] font-mono tabular-nums font-bold shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
                               {pendingStoresCount}
                             </span>
                           )}
                           {item.id === 'users' && pendingApprovalsCount > 0 && (
-                            <span className="relative z-10 px-1.5 py-0.5 rounded-md bg-amber-600 text-white text-[11px] font-mono tabular-nums font-bold shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
                               {pendingApprovalsCount}
                             </span>
                           )}
@@ -264,6 +272,32 @@ export function AppShell({
                     <span>{syncing ? t('syncing') : t('syncNow')}</span>
                   </button>
                 )}
+
+                {backupStatus && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectSection(isAdminRole(user.role) ? 'backup' : 'excel')
+                    }
+                    className="w-full pt-2 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                    title="View backup status"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          backupStatus.hasUnsavedChanges
+                            ? 'bg-amber-500'
+                            : backupStatus.lastBackupAt
+                              ? 'bg-emerald-500'
+                              : 'bg-slate-400'
+                        }`}
+                      />
+                      <span className="truncate">
+                        Last Backup: {formatRelativeBackupTime(backupStatus.lastBackupAt)}
+                      </span>
+                    </span>
+                  </button>
+                )}
               </div>
 
               <PWAInstallButton t={t} compact />
@@ -293,7 +327,7 @@ export function AppShell({
               onClick={onSignOut}
               aria-label={t('signOut')}
               title={t('signOut')}
-              className="rs-btn-secondary min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 dark:text-slate-400 dark:hover:text-red-400 dark:hover:bg-red-950/40 shrink-0"
+              className="rs-btn-secondary min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 dark:text-slate-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 shrink-0"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -304,13 +338,13 @@ export function AppShell({
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Compact Mobile Sticky Header (48px) */}
-        <header className="lg:hidden sticky top-0 z-30 h-12 px-4 flex items-center justify-between gap-3 bg-white/88 dark:bg-slate-900/88 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 print:hidden">
+        <header className="lg:hidden sticky top-0 z-30 h-12 px-4 flex items-center justify-between gap-3 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 print:hidden">
           <div className="flex items-center gap-2 min-w-0">
             {activeSection !== 'dashboard' && (
               <button
                 type="button"
                 onClick={() => onSelectSection('dashboard')}
-                className="rs-btn-secondary w-8 h-8 rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                className="rs-btn-secondary w-9 h-9 rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-300 shrink-0"
                 title={t('navDashboard')}
               >
                 <ArrowLeft className="w-4 h-4" />
@@ -363,13 +397,13 @@ export function AppShell({
         </header>
 
         {/* Desktop Contextual Top Bar */}
-        <header className="hidden lg:flex h-16 px-6 items-center justify-between gap-6 bg-white/82 dark:bg-slate-900/82 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 sticky top-0 z-20 print:hidden">
+        <header className="hidden lg:flex h-16 px-6 items-center justify-between gap-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20 print:hidden">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setDesktopSidebarOpen((prev) => !prev)}
               aria-label="Toggle Menu Sidebar"
-              className="rs-btn-secondary w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 shrink-0"
+              className="rs-btn-secondary w-10 h-10 rounded-lg flex items-center justify-center text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 shrink-0"
               title="Toggle Menu Sidebar"
             >
               <Menu className="w-5 h-5" />
@@ -423,7 +457,56 @@ export function AppShell({
               </button>
             )}
 
-            {isStoreOperatorRole(user.role) && (
+            {backupStatus && (
+              <button
+                type="button"
+                onClick={() => onSelectSection(isAdminRole(user.role) ? 'backup' : 'excel')}
+                className="rs-btn-secondary min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                title={
+                  backupStatus.lastBackupAt
+                    ? `Last backup: ${new Date(backupStatus.lastBackupAt).toLocaleString()}`
+                    : 'No JSON or Excel backup downloaded yet'
+                }
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    backupStatus.hasUnsavedChanges
+                      ? 'bg-amber-500'
+                      : backupStatus.lastBackupAt
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-400'
+                  }`}
+                />
+                <span>Backup: {formatRelativeBackupTime(backupStatus.lastBackupAt)}</span>
+              </button>
+            )}
+
+            {isPinLocked ? (
+              onOpenUnlockModal && (
+                <button
+                  type="button"
+                  onClick={onOpenUnlockModal}
+                  className="rs-btn-primary min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Unlock</span>
+                </button>
+              )
+            ) : (
+              onLockSession && (
+                <button
+                  type="button"
+                  onClick={onLockSession}
+                  aria-label="Lock session"
+                  title="Lock session (Read-Only)"
+                  className="rs-btn-secondary w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 shrink-0"
+                >
+                  <Lock className="w-4 h-4" />
+                </button>
+              )
+            )}
+
+            {isStoreOperatorRole(user.role) && !isPinLocked && (
               <button
                 type="button"
                 onClick={() => onSelectSection('operations')}
@@ -457,8 +540,65 @@ export function AppShell({
           </div>
         )}
 
+        {/* Session Locked (Read-Only) Banner */}
+        {isPinLocked && (
+          <div className="bg-blue-50/95 dark:bg-blue-950/60 border-b border-blue-200/80 dark:border-blue-900 px-4 sm:px-6 lg:px-8 py-2.5 text-xs text-blue-950 dark:text-blue-200 flex items-center justify-between gap-3 print:hidden">
+            <span className="inline-flex items-center gap-2 font-medium">
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span>Session locked (Read-Only Mode). Re-enter your PIN to edit stock or settings.</span>
+            </span>
+            {onOpenUnlockModal && (
+              <button
+                type="button"
+                onClick={onOpenUnlockModal}
+                className="px-3 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+              >
+                Unlock
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Non-intrusive Unsaved Changes Backup Reminder Banner */}
+        {backupStatus?.hasUnsavedChanges && !backupBannerDismissed && !isPinLocked && (
+          <div className="bg-amber-50/80 dark:bg-amber-950/30 border-b border-amber-200/70 dark:border-amber-900/60 px-4 sm:px-6 lg:px-8 py-2 text-xs text-amber-950 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
+            <div className="flex items-center gap-2 min-w-0">
+              <DatabaseBackup className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
+              <span>
+                Inventory updated since last backup ({formatRelativeBackupTime(backupStatus.lastBackupAt)}).
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {isAdminRole(user.role) && (
+                <button
+                  type="button"
+                  onClick={() => onSelectSection('backup')}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600/15 hover:bg-amber-600/25 text-amber-950 dark:text-amber-100 font-semibold transition-colors"
+                >
+                  JSON Backup
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onSelectSection('excel')}
+                className="px-2.5 py-1 rounded-lg border border-amber-300/80 dark:border-amber-800 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 font-medium transition-colors"
+              >
+                Excel Export
+              </button>
+              <button
+                type="button"
+                onClick={() => setBackupBannerDismissed(true)}
+                aria-label="Dismiss backup reminder"
+                className="p-1 rounded-md text-amber-700 dark:text-amber-400 hover:bg-amber-200/50 dark:hover:bg-amber-900/40"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Store Staff Read-Only Notice */}
-        {user.role === 'STORE_STAFF' && (
+        {user.role === 'STORE_STAFF' && !isPinLocked && (
           <div className="bg-slate-100/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800 px-4 sm:px-6 lg:px-8 py-2 text-xs text-slate-600 dark:text-slate-400 print:hidden">
             {t('readOnlyBanner')}
           </div>
@@ -473,7 +613,7 @@ export function AppShell({
       {/* Mobile Fixed Bottom Navigation (56px, 4 destinations) */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/92 dark:bg-slate-900/92 backdrop-blur-xl border-t border-slate-200/80 dark:border-slate-800/80 pb-safe print:hidden"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 pb-safe print:hidden"
       >
         <div className="grid grid-cols-5 h-14">
           {(
@@ -491,18 +631,14 @@ export function AppShell({
                 key={tab.id}
                 type="button"
                 onClick={() => selectMobileDestination(tab.id)}
-                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors active:scale-95 ${
+                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 ${
                   active
                     ? 'text-blue-700 dark:text-blue-400'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {active && (
-                  <motion.span
-                    layoutId="rs-mobile-tab-bar"
-                    transition={{ type: 'spring', stiffness: 500, damping: 38 }}
-                    className="absolute top-0 left-3 right-3 h-0.5 rounded-full bg-blue-600 dark:bg-blue-400"
-                  />
+                  <span className="absolute top-0 left-3 right-3 h-0.5 bg-blue-700 dark:bg-blue-400" />
                 )}
                 <Icon className="w-5 h-5" aria-hidden="true" />
                 <span className="text-[10px] font-medium truncate max-w-full px-0.5">
@@ -515,7 +651,7 @@ export function AppShell({
           <button
             type="button"
             onClick={() => setMobileMoreOpen((prev) => !prev)}
-            className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors active:scale-95 ${
+            className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 ${
               mobileMoreOpen ||
               !['dashboard', 'inventory', 'operations', 'vehicleRegister'].includes(activeSection)
                 ? 'text-blue-700 dark:text-blue-400'
@@ -526,11 +662,7 @@ export function AppShell({
               !['dashboard', 'inventory', 'operations', 'vehicleRegister'].includes(
                 activeSection
               )) && (
-              <motion.span
-                layoutId="rs-mobile-tab-bar"
-                transition={{ type: 'spring', stiffness: 500, damping: 38 }}
-                className="absolute top-0 left-3 right-3 h-0.5 rounded-full bg-blue-600 dark:bg-blue-400"
-              />
+              <span className="absolute top-0 left-3 right-3 h-0.5 bg-blue-700 dark:bg-blue-400" />
             )}
             <Menu className="w-5 h-5" aria-hidden="true" />
             <span className="text-[10px] font-medium">{t('navMore')}</span>
@@ -545,8 +677,8 @@ export function AppShell({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: RS_EASE }}
-            className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/55 backdrop-blur-xs"
+            transition={{ duration: 0.15, ease: RS_EASE }}
+            className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50"
             role="dialog"
             aria-modal="true"
             onClick={(e) => {
@@ -557,18 +689,18 @@ export function AppShell({
               initial={{ y: '100%' }}
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
-              transition={{ duration: 0.28, ease: RS_EASE }}
-              className="w-full bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200/80 dark:border-slate-800 shadow-2xl max-h-[82vh] flex flex-col"
+              transition={{ duration: 0.18, ease: RS_EASE }}
+              className="w-full bg-white dark:bg-slate-900 rounded-t-2xl border-t border-slate-200 dark:border-slate-800 max-h-[82vh] flex flex-col"
             >
               <div className="pt-3 pb-1 flex justify-center">
                 <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
               </div>
 
-              <div className="px-5 py-3 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
+              <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                 <div className="flex items-center gap-3 min-w-0">
                   <div
                     aria-hidden="true"
-                    className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-xs font-display font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0"
+                    className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-display font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0"
                   >
                     {userInitials}
                   </div>
@@ -585,7 +717,7 @@ export function AppShell({
                   type="button"
                   onClick={() => setMobileMoreOpen(false)}
                   aria-label={t('close')}
-                  className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  className="min-h-[44px] min-w-[44px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150"
                 >
                   <X className="w-5 h-5" />
                 </button>

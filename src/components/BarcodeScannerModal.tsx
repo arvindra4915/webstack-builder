@@ -672,7 +672,7 @@ export function BarcodeScannerModal({
 
   return (
     <div
-      className="rs-modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/75 backdrop-blur-sm"
+      className="rs-modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/60"
       role="dialog"
       aria-modal="true"
       aria-labelledby="barcode-scanner-title"
@@ -682,7 +682,7 @@ export function BarcodeScannerModal({
         }
       }}
     >
-      <div className="rs-modal-zoom rs-surface w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl max-h-[94vh] flex flex-col">
+      <div className="rs-modal-zoom rs-surface w-full sm:max-w-lg rounded-t-xl sm:rounded-xl overflow-hidden max-h-[94vh] flex flex-col">
         <div className="sm:hidden pt-3 pb-1 flex justify-center">
           <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
         </div>

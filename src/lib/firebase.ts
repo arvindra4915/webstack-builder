@@ -11,6 +11,7 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import {
+  disableNetwork,
   doc,
   enableNetwork,
   getDocFromServer,
@@ -29,9 +30,6 @@ function createFirestoreInstance(): Firestore {
   const transportSettings = isBrowser
     ? {
         experimentalForceLongPolling: true,
-        experimentalLongPollingOptions: {
-          timeoutSeconds: 20,
-        },
       }
     : {};
 
@@ -191,6 +189,7 @@ export function handleFirestoreError(
 
 async function testConnection(): Promise<void> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    await disableNetwork(db).catch(() => {});
     return;
   }
   const attemptProbe = async () => {
@@ -205,24 +204,24 @@ async function testConnection(): Promise<void> {
     if (!isOfflineError) {
       return;
     }
-    // Retry once after a short backoff to avoid false-positive errors on cold boot or brief proxy blips.
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      await disableNetwork(db).catch(() => {});
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    // Retry once after a short backoff to avoid false-positive errors on cold boot or brief proxy blips.
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      await disableNetwork(db).catch(() => {});
+      return;
+    }
     await enableNetwork(db).catch(() => {});
     try {
       await attemptProbe();
     } catch (retryError) {
-      if (
-        typeof navigator === 'undefined' ||
-        navigator.onLine
-      ) {
-        if (
-          retryError instanceof Error &&
-          retryError.message.includes('the client is offline')
-        ) {
-          console.error('Please check your Firebase configuration.');
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        const retryMsg = retryError instanceof Error ? retryError.message : String(retryError);
+        if (retryMsg.includes('the client is offline')) {
+          console.warn('Firestore is operating in offline mode while reconnecting to backend.');
         }
       }
     }
@@ -230,6 +229,12 @@ async function testConnection(): Promise<void> {
 }
 
 if (typeof window !== 'undefined') {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    void disableNetwork(db).catch(() => {});
+  }
+  window.addEventListener('offline', () => {
+    void disableNetwork(db).catch(() => {});
+  });
   window.addEventListener('online', () => {
     void enableNetwork(db).catch(() => {});
   });

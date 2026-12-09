@@ -8,6 +8,12 @@ import type {
   VehicleRegisterEntry,
 } from '../types/rackstock.ts';
 import { computeStockStatus, findBalanceForPartAndRack } from './inventoryService.ts';
+import {
+  parseStrictNonNegativeNumber,
+  sanitizePartNumber,
+  sanitizeRackCode,
+  sanitizeSpreadsheetInputCell,
+} from './inputSanitizer.ts';
 
 export const EXCEL_EXPORT_COLUMNS = [
   'Part Number',
@@ -19,6 +25,51 @@ export const EXCEL_EXPORT_COLUMNS = [
   'Minimum Stock',
   'Stock Status',
 ] as const;
+
+export const MAX_EXCEL_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_EXCEL_IMPORT_ROWS = 10_000;
+
+const PART_NUMBER_HEADERS = ['Part Number', 'PartNo', 'SKU', 'Part'];
+const RACK_CODE_HEADERS = ['Rack Number', 'Rack', 'Rack Code', 'RackNo'];
+const BALANCE_HEADERS = [
+  'Current Balance',
+  'Balance',
+  'Stock',
+  'Opening Quantity',
+  'Quantity',
+  'Qty',
+];
+
+function normalizeHeaderName(raw: string): string {
+  return String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
+}
+
+/**
+ * Strictly validates that an uploaded spreadsheet contains the required column headers
+ * before any rows are parsed or reconciled against live inventory.
+ */
+export function validateExcelHeaders(rawHeaders: string[]): {
+  valid: boolean;
+  missingColumns: string[];
+} {
+  const normalized = new Set(rawHeaders.map(normalizeHeaderName).filter(Boolean));
+  const hasPart = PART_NUMBER_HEADERS.some((h) => normalized.has(normalizeHeaderName(h)));
+  const hasRack = RACK_CODE_HEADERS.some((h) => normalized.has(normalizeHeaderName(h)));
+  const hasBalance = BALANCE_HEADERS.some((h) => normalized.has(normalizeHeaderName(h)));
+
+  const missingColumns: string[] = [];
+  if (!hasPart) missingColumns.push('Part Number');
+  if (!hasRack) missingColumns.push('Rack Number');
+  if (!hasBalance) missingColumns.push('Current Balance / Quantity');
+
+  return {
+    valid: missingColumns.length === 0,
+    missingColumns,
+  };
+}
 
 function sanitizeSpreadsheetCell(value: string): string {
   return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
@@ -115,12 +166,12 @@ function getColumnValue(
   candidates: string[]
 ): string {
   const normalizedEntries = Object.entries(raw).map(([k, v]) => [
-    k.trim().toLowerCase().replace(/[\s_-]+/g, ''),
+    normalizeHeaderName(k),
     v,
   ] as const);
 
   for (const candidate of candidates) {
-    const target = candidate.toLowerCase().replace(/[\s_-]+/g, '');
+    const target = normalizeHeaderName(candidate);
     const hit = normalizedEntries.find(([k]) => k === target);
     if (hit && hit[1] !== undefined && hit[1] !== null) {
       return String(hit[1]).trim();
@@ -130,6 +181,13 @@ function getColumnValue(
 }
 
 export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
+  if (file.size === 0) {
+    throw new Error('The uploaded spreadsheet is empty.');
+  }
+  if (file.size > MAX_EXCEL_FILE_BYTES) {
+    throw new Error('Spreadsheet file exceeds the 10 MB safety limit.');
+  }
+
   const fileName = (file.name || '').toLowerCase();
   const isValidExt =
     fileName.endsWith('.xlsx') ||
@@ -138,7 +196,6 @@ export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
     fileName.endsWith('.txt');
 
   if (!isValidExt && file.size > 0) {
-    // Check if MIME type is recognized as spreadsheet or text
     const mime = (file.type || '').toLowerCase();
     const isSpreadsheetMime =
       mime.includes('sheet') ||
@@ -154,7 +211,7 @@ export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
   let buffer: ArrayBuffer;
   try {
     buffer = await file.arrayBuffer();
-  } catch (err) {
+  } catch {
     throw new Error('Could not read file. Please try selecting the file again.');
   }
 
@@ -166,7 +223,7 @@ export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
       cellNF: false,
       cellText: false,
     });
-  } catch (err) {
+  } catch {
     throw new Error('Could not parse spreadsheet. Please ensure the file is a valid Excel or CSV document.');
   }
 
@@ -176,36 +233,70 @@ export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
   }
 
   const sheet = workbook.Sheets[firstSheet];
+
+  // Validate header row strictly before reading data rows
+  const headerMatrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    range: 0,
+    blankrows: false,
+  });
+  const firstRowHeaders = Array.isArray(headerMatrix[0])
+    ? headerMatrix[0].map((cell) => sanitizeSpreadsheetInputCell(cell, 80))
+    : [];
+
+  if (firstRowHeaders.filter(Boolean).length === 0) {
+    throw new Error('Spreadsheet is missing a valid header row.');
+  }
+
+  const headerCheck = validateExcelHeaders(firstRowHeaders);
+  if (!headerCheck.valid) {
+    throw new Error(
+      `Invalid spreadsheet columns. Missing required header(s): ${headerCheck.missingColumns.join(', ')}. Download the import template for the expected format.`
+    );
+  }
+
   const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
     defval: '',
   });
 
+  if (jsonRows.length === 0) {
+    throw new Error('The spreadsheet contains headers but no data rows.');
+  }
+  if (jsonRows.length > MAX_EXCEL_IMPORT_ROWS) {
+    throw new Error(`Spreadsheet exceeds maximum limit of ${MAX_EXCEL_IMPORT_ROWS.toLocaleString()} rows.`);
+  }
+
   return jsonRows.map((raw, idx) => {
-    const partNumber = getColumnValue(raw, ['Part Number', 'PartNo', 'SKU', 'Part']);
-    const partDescription = getColumnValue(raw, [
-      'Part Description',
-      'Description',
-      'Part Name',
-      'Name',
-    ]);
-    const rackCode = getColumnValue(raw, ['Rack Number', 'Rack', 'Rack Code', 'RackNo']).toUpperCase();
-    const balanceStr = getColumnValue(raw, [
-      'Current Balance',
-      'Balance',
-      'Stock',
-      'Opening Quantity',
-      'Quantity',
-      'Qty',
-    ]);
+    const partNumber = sanitizePartNumber(
+      sanitizeSpreadsheetInputCell(getColumnValue(raw, PART_NUMBER_HEADERS), 80)
+    );
+    const partDescription = sanitizeSpreadsheetInputCell(
+      getColumnValue(raw, ['Part Description', 'Description', 'Part Name', 'Name']),
+      240
+    );
+    const rackCode = sanitizeRackCode(
+      sanitizeSpreadsheetInputCell(getColumnValue(raw, RACK_CODE_HEADERS), 40)
+    );
+    const balanceStr = getColumnValue(raw, BALANCE_HEADERS);
     const minStr = getColumnValue(raw, [
       'Minimum Stock',
       'Min Stock',
       'Min',
       'Reorder Level',
     ]);
-    const barcode = getColumnValue(raw, ['Barcode', 'Bar Code', 'EAN', 'QR']);
-    const category = getColumnValue(raw, ['Category', 'Group']);
-    const unit = getColumnValue(raw, ['Unit', 'UOM']) || 'PCS';
+    const barcode = sanitizeSpreadsheetInputCell(
+      getColumnValue(raw, ['Barcode', 'Bar Code', 'EAN', 'QR']),
+      160
+    );
+    const category = sanitizeSpreadsheetInputCell(
+      getColumnValue(raw, ['Category', 'Group']),
+      80
+    );
+    const unit =
+      sanitizeSpreadsheetInputCell(getColumnValue(raw, ['Unit', 'UOM']), 24) || 'PCS';
+
+    const parsedBalance = parseStrictNonNegativeNumber(balanceStr, { allowEmptyAsZero: false });
+    const parsedMin = parseStrictNonNegativeNumber(minStr, { allowEmptyAsZero: true });
 
     return {
       rowIndex: idx + 2,
@@ -215,8 +306,8 @@ export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
       category,
       unit,
       rackCode,
-      targetBalance: Number(balanceStr),
-      minStock: minStr === '' ? 0 : Number(minStr),
+      targetBalance: parsedBalance === null ? Number.NaN : parsedBalance,
+      minStock: parsedMin === null ? Number.NaN : parsedMin,
     };
   });
 }

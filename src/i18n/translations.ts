@@ -11,6 +11,11 @@ export const TRANSLATIONS = {
     navRacks: 'Racks',
     navOperations: 'Stock Operations',
     navVehicleRegister: 'Vehicle Register',
+    navEstimate: 'Estimate',
+    estimateTitle: 'Estimate / Quotation',
+    estimateSubtitle:
+      'Create customer vehicle repair quotations with inventory part detection, optional GST, and A4 PDF export. Zero stock is deducted until transferred and saved in Job Card.',
+    newEstimate: 'New Estimate',
     navMovements: 'Movement History',
     navReports: 'Reports',
     navExcel: 'Excel Import / Export',
@@ -456,6 +461,11 @@ export const TRANSLATIONS = {
     navRacks: 'रैक प्रबंधन',
     navOperations: 'स्टॉक संचालन',
     navVehicleRegister: 'वाहन रजिस्टर',
+    navEstimate: 'एस्टिमेट / कोटेशन',
+    estimateTitle: 'एस्टिमेट / कोटेशन',
+    estimateSubtitle:
+      'इन्वेंटरी पार्ट ऑटो-डिटेक्शन, वैकल्पिक GST और A4 PDF के साथ ग्राहक कोटेशन बनाएं। जॉब कार्ड में सेव किए बिना कोई स्टॉक नहीं घटता।',
+    newEstimate: 'नया एस्टिमेट',
     navMovements: 'मूवमेंट इतिहास',
     navReports: 'रिपोर्ट्स',
     navExcel: 'एक्सेल आयात / निर्यात',

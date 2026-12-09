@@ -239,8 +239,8 @@ export function RacksView({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: RS_EASE }}
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/60 backdrop-blur-sm"
+            transition={{ duration: 0.15, ease: RS_EASE }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/50"
             role="dialog"
             aria-modal="true"
             onClick={(e) => {
@@ -248,11 +248,11 @@ export function RacksView({
             }}
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.94, y: 14 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              transition={{ duration: 0.24, ease: RS_EASE }}
-              className="rs-surface w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl"
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.15, ease: RS_EASE }}
+              className="rs-surface w-full sm:max-w-md rounded-t-xl sm:rounded-xl"
             >
               <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
                 <h2 className="text-base font-display font-semibold">

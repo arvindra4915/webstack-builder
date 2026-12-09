@@ -57,14 +57,14 @@ export function PWAInstallButton({ t, compact = false }: PWAInstallButtonProps) 
 
         {showIOSGuide && (
           <div
-            className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+            className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50"
             role="dialog"
             aria-modal="true"
             onClick={(e) => {
               if (e.target === e.currentTarget) setShowIOSGuide(false);
             }}
           >
-            <div className="rs-modal-zoom rs-surface w-full max-w-sm rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div className="rs-modal-zoom rs-surface w-full max-w-sm rounded-xl p-6 space-y-4">
               <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
                 {t('iosInstallTitle')}
               </h3>
@@ -75,7 +75,7 @@ export function PWAInstallButton({ t, compact = false }: PWAInstallButtonProps) 
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="rs-btn-secondary w-full min-h-[42px] rounded-xl text-sm font-semibold text-slate-900 dark:text-slate-100"
+                className="rs-btn-secondary w-full min-h-[44px] rounded-lg text-sm font-semibold text-slate-900 dark:text-slate-100"
               >
                 {t('close')}
               </button>

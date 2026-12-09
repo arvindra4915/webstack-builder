@@ -13,7 +13,6 @@ import {
   Key,
   Pencil,
   Plus,
-  RefreshCw,
   ShieldAlert,
   Trash2,
   X,
@@ -423,8 +422,8 @@ export function UsersView({
 
       {/* Create User Modal */}
       {modalOpen && (
-        <div className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
-          <div className="rs-modal-zoom rs-surface w-full max-w-md rounded-2xl p-6 shadow-2xl space-y-6">
+        <div className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50">
+          <div className="rs-modal-zoom rs-surface w-full max-w-md rounded-xl p-6 space-y-6">
             <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/80 pb-4">
               <h2 className="text-lg font-display font-bold text-slate-900 dark:text-slate-100">
                 Create Store Staff Account
@@ -527,18 +526,18 @@ export function UsersView({
                 </select>
               </div>
 
-              <div className="flex justify-end gap-3 pt-4 border-t border-slate-200/80 dark:border-slate-800/80">
+              <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="rs-btn-secondary min-h-[40px] px-4 py-2 rounded-xl text-sm font-medium"
+                  className="rs-btn-secondary min-h-[44px] px-4 py-2 rounded-lg text-sm font-medium"
                 >
                   {t('cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rs-btn-primary min-h-[40px] px-5 py-2 rounded-xl text-sm font-semibold disabled:opacity-60"
+                  className="rs-btn-primary min-h-[44px] px-5 py-2 rounded-lg text-sm font-semibold disabled:opacity-60"
                 >
                   {saving ? t('saving') : t('create')}
                 </button>
@@ -550,8 +549,8 @@ export function UsersView({
 
       {/* Edit User Modal */}
       {editTarget && (
-        <div className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
-          <div className="rs-modal-zoom rs-surface w-full max-w-md rounded-2xl p-6 shadow-2xl space-y-5">
+        <div className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50">
+          <div className="rs-modal-zoom rs-surface w-full max-w-md rounded-xl p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/80 pb-4">
               <div>
                 <h2 className="text-lg font-display font-bold text-slate-900 dark:text-slate-100">

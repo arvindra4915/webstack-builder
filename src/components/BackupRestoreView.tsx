@@ -1,6 +1,13 @@
 import { useRef, useState } from 'react';
-import { Download, ShieldAlert, Upload } from 'lucide-react';
+import { CheckCircle2, Download, ShieldAlert, ShieldCheck, Upload } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
+import type { BackupTrackerState } from '../lib/backupTracker.ts';
+import { formatRelativeBackupTime } from '../lib/backupTracker.ts';
+import {
+  signBackupSnapshot,
+  validateAndParseBackupJson,
+} from '../lib/backupValidation.ts';
+import type { ValidatedBackupResult } from '../lib/backupValidation.ts';
 import { isAdminRole } from '../lib/inventoryService.ts';
 import type {
   BackupSnapshot,
@@ -20,6 +27,7 @@ interface BackupRestoreViewProps {
   balances: StockBalance[];
   movements: Movement[];
   settings: WorkspaceSettings | null;
+  backupStatus?: BackupTrackerState;
   saving: boolean;
   onExportBackupLogged: () => Promise<void>;
   onRestoreBackup: (snapshot: BackupSnapshot) => Promise<void>;
@@ -33,13 +41,15 @@ export function BackupRestoreView({
   balances,
   movements,
   settings,
+  backupStatus,
   saving,
   onExportBackupLogged,
   onRestoreBackup,
 }: BackupRestoreViewProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const [parsedSnapshot, setParsedSnapshot] = useState<BackupSnapshot | null>(null);
+  const [validatedBackup, setValidatedBackup] = useState<ValidatedBackupResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   if (!isAdminRole(currentUser.role)) {
     return (
@@ -52,47 +62,57 @@ export function BackupRestoreView({
   }
 
   const handleDownloadBackup = async () => {
-    const orgId = currentUser.organizationId || 'store';
-    const snapshot: BackupSnapshot = {
-      app: 'RackStock',
-      version: '2.0',
-      organizationId: orgId,
-      exportedAt: new Date().toISOString(),
-      exportedBy: currentUser.displayName,
-      counts: {
-        parts: parts.length,
-        racks: racks.length,
-        stockBalances: balances.length,
-        movements: movements.length,
-      },
-      settings: settings
-        ? {
-            workspaceId: settings.workspaceId,
-            organizationId: orgId,
-            organizationName: settings.organizationName,
-            warehouseCode: settings.warehouseCode,
-            defaultMinStock: settings.defaultMinStock,
-            lowStockAlertPercent: settings.lowStockAlertPercent,
-          }
-        : null,
-      parts: parts.map(({ createdAt: _c, updatedAt: _u, createdBy: _cb, ...rest }) => rest),
-      racks: racks.map(({ createdAt: _c, updatedAt: _u, createdBy: _cb, ...rest }) => rest),
-      stockBalances: balances.map(
-        ({ createdAt: _c, updatedAt: _u, updatedBy: _ub, ...rest }) => rest
-      ),
-      movements: movements.map(({ createdAt: _c, ...rest }) => rest),
-    };
+    setExporting(true);
+    setError(null);
+    try {
+      const orgId = currentUser.organizationId || 'store';
+      const baseSnapshot: BackupSnapshot = {
+        app: 'RackStock',
+        version: '2.0',
+        organizationId: orgId,
+        exportedAt: new Date().toISOString(),
+        exportedBy: currentUser.displayName,
+        counts: {
+          parts: parts.length,
+          racks: racks.length,
+          stockBalances: balances.length,
+          movements: movements.length,
+        },
+        settings: settings
+          ? {
+              workspaceId: settings.workspaceId,
+              organizationId: orgId,
+              organizationName: settings.organizationName,
+              warehouseCode: settings.warehouseCode,
+              defaultMinStock: settings.defaultMinStock,
+              lowStockAlertPercent: settings.lowStockAlertPercent,
+            }
+          : null,
+        parts: parts.map(({ createdAt: _c, updatedAt: _u, createdBy: _cb, ...rest }) => rest),
+        racks: racks.map(({ createdAt: _c, updatedAt: _u, createdBy: _cb, ...rest }) => rest),
+        stockBalances: balances.map(
+          ({ createdAt: _c, updatedAt: _u, updatedBy: _ub, ...rest }) => rest
+        ),
+        movements: movements.map(({ createdAt: _c, ...rest }) => rest),
+      };
 
-    const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `rackstock-backup-${orgId}-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    await onExportBackupLogged();
+      const signedSnapshot = await signBackupSnapshot(baseSnapshot);
+
+      const blob = new Blob([JSON.stringify(signedSnapshot, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `rackstock-backup-${orgId}-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      await onExportBackupLogged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('errorGeneric'));
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleSelectFile = async (file: File | undefined) => {
@@ -100,47 +120,66 @@ export function BackupRestoreView({
     setError(null);
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as Partial<BackupSnapshot>;
-      if (
-        parsed.app !== 'RackStock' ||
-        !Array.isArray(parsed.parts) ||
-        !Array.isArray(parsed.racks) ||
-        !Array.isArray(parsed.stockBalances)
-      ) {
-        setError(t('invalidBackupError'));
-        setParsedSnapshot(null);
-        return;
-      }
-      setParsedSnapshot(parsed as BackupSnapshot);
-    } catch {
-      setError(t('invalidBackupError'));
-      setParsedSnapshot(null);
+      const result = await validateAndParseBackupJson(text);
+      setValidatedBackup(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('invalidBackupError'));
+      setValidatedBackup(null);
     } finally {
       if (fileRef.current) fileRef.current.value = '';
     }
   };
 
   const handleConfirmRestore = async () => {
-    if (!parsedSnapshot) return;
-    await onRestoreBackup(parsedSnapshot);
-    setParsedSnapshot(null);
+    if (!validatedBackup) return;
+    await onRestoreBackup(validatedBackup.snapshot);
+    setValidatedBackup(null);
   };
+
+  const parsedSnapshot = validatedBackup?.snapshot ?? null;
 
   return (
     <div className="space-y-6">
-      <div className="rs-reveal">
-        <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
-          {t('backupTitle')}
-        </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          {t('backupSubtitle')}
-        </p>
+      <div className="rs-reveal flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            {t('backupTitle')}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            {t('backupSubtitle')}
+          </p>
+        </div>
+        {backupStatus && (
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 text-xs self-start sm:self-auto">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                backupStatus.hasUnsavedChanges
+                  ? 'bg-amber-500'
+                  : backupStatus.lastBackupAt
+                    ? 'bg-emerald-500'
+                    : 'bg-slate-400'
+              }`}
+            />
+            <span className="text-slate-600 dark:text-slate-300">
+              Last Backup:{' '}
+              <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                {formatRelativeBackupTime(backupStatus.lastBackupAt)}
+              </strong>
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="rs-reveal rs-stagger-1 grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="rs-card-interactive rounded-2xl p-6 flex flex-col justify-between gap-5">
           <div className="space-y-2">
-            <h2 className="text-base font-display font-semibold">{t('backupExportTitle')}</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-display font-semibold">{t('backupExportTitle')}</h2>
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                SHA-256 Signed
+              </span>
+            </div>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
               {t('backupExportDesc')}
             </p>
@@ -152,11 +191,12 @@ export function BackupRestoreView({
           <div>
             <button
               type="button"
+              disabled={exporting}
               onClick={() => void handleDownloadBackup()}
-              className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap"
+              className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
             >
               <Download className="w-4 h-4" aria-hidden="true" />
-              <span>{t('downloadBackupBtn')}</span>
+              <span>{exporting ? 'Signing Backup...' : t('downloadBackupBtn')}</span>
             </button>
           </div>
         </section>
@@ -167,7 +207,11 @@ export function BackupRestoreView({
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
               {t('backupRestoreDesc')}
             </p>
-            {error && <p className="text-xs text-red-700 dark:text-red-400">{error}</p>}
+            {error && (
+              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200/80 dark:border-red-900/70 text-xs text-red-700 dark:text-red-300">
+                {error}
+              </div>
+            )}
           </div>
           <div>
             <input
@@ -189,13 +233,26 @@ export function BackupRestoreView({
         </section>
       </div>
 
-      {parsedSnapshot && (
+      {parsedSnapshot && validatedBackup && (
         <section className="rs-reveal rs-surface border-blue-200/80 dark:border-blue-800/80 rounded-2xl p-6 space-y-4">
-          <div>
-            <h2 className="text-base font-display font-semibold">{t('restorePreviewTitle')}</h2>
-            <p className="mt-1 text-xs font-mono text-slate-500">
-              {parsedSnapshot.exportedAt} · {parsedSnapshot.exportedBy}
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-display font-semibold">{t('restorePreviewTitle')}</h2>
+              <p className="mt-1 text-xs font-mono text-slate-500">
+                {parsedSnapshot.exportedAt} · {parsedSnapshot.exportedBy}
+              </p>
+            </div>
+            {validatedBackup.checksumVerified ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-semibold">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                SHA-256 Integrity Verified
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs font-medium">
+                <ShieldAlert className="w-3.5 h-3.5" />
+                Legacy Backup (Schema Validated)
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
@@ -230,7 +287,7 @@ export function BackupRestoreView({
             </button>
             <button
               type="button"
-              onClick={() => setParsedSnapshot(null)}
+              onClick={() => setValidatedBackup(null)}
               className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium"
             >
               {t('cancel')}
@@ -241,3 +298,4 @@ export function BackupRestoreView({
     </div>
   );
 }
+
