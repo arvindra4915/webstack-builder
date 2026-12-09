@@ -218,11 +218,17 @@ test('detectPartFromInventory keeps backward-compatibility while attaching super
   assert.equal(summary.bestRackCode, 'A2');
 });
 
-test('Excel linking columns are exported and trigger min_only metadata updates during reconciliation', () => {
-  assert.ok(EXCEL_EXPORT_COLUMNS.includes('Superseded By'));
-  assert.ok(EXCEL_EXPORT_COLUMNS.includes('Replaces Part No'));
-  assert.ok(EXCEL_EXPORT_COLUMNS.includes('Alternate Parts'));
-  assert.ok(EXCEL_EXPORT_COLUMNS.includes('Compatible Models'));
+test('Excel export preserves 8 core columns and optional linking metadata triggers min_only updates on import', () => {
+  assert.deepEqual([...EXCEL_EXPORT_COLUMNS], [
+    'Part Number',
+    'Part Description',
+    'Rack Number',
+    'Total IN',
+    'Total OUT',
+    'Current Balance',
+    'Minimum Stock',
+    'Stock Status',
+  ]);
 
   const headerCheck = validateExcelHeaders([...EXCEL_EXPORT_COLUMNS]);
   assert.equal(headerCheck.valid, true);

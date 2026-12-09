@@ -31,12 +31,6 @@ export const EXCEL_EXPORT_COLUMNS = [
   'Current Balance',
   'Minimum Stock',
   'Stock Status',
-  'Unit Price',
-  'Last Issued Date',
-  'Superseded By',
-  'Replaces Part No',
-  'Alternate Parts',
-  'Compatible Models',
 ] as const;
 
 export const MAX_EXCEL_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -116,12 +110,6 @@ export function exportInventoryToExcel(
       'Current Balance': b.currentBalance,
       'Minimum Stock': effectiveMin,
       'Stock Status': statusToExportText(b.currentBalance, effectiveMin),
-      'Unit Price': Number(part?.unitPrice ?? part?.sellingRate ?? 0) || 0,
-      'Last Issued Date': sanitizeSpreadsheetCell(part?.lastIssuedDate ?? ''),
-      'Superseded By': sanitizeSpreadsheetCell(part?.supersededBy ?? ''),
-      'Replaces Part No': sanitizeSpreadsheetCell(part?.replacesPartNo ?? ''),
-      'Alternate Parts': sanitizeSpreadsheetCell(formatAlternatePartNos(part?.alternatePartNos)),
-      'Compatible Models': sanitizeSpreadsheetCell(part?.compatibleModels ?? ''),
     };
   });
 
@@ -138,12 +126,6 @@ export function exportInventoryToExcel(
     { wch: 16 },
     { wch: 15 },
     { wch: 14 },
-    { wch: 13 },
-    { wch: 17 },
-    { wch: 18 },
-    { wch: 18 },
-    { wch: 26 },
-    { wch: 28 },
   ];
 
   const workbook = XLSX.utils.book_new();
@@ -165,12 +147,6 @@ export function downloadExcelImportTemplate(): void {
       Barcode: '8901000620501',
       Category: 'Bearings',
       Unit: 'PCS',
-      'Unit Price': 480,
-      'Last Issued Date': '2026-11-20',
-      'Superseded By': '',
-      'Replaces Part No': 'BRG-6205-OLD',
-      'Alternate Parts': 'SKF-6205-2RS, FAG-6205-2RSR',
-      'Compatible Models': 'Ace Gold, Intra V30, 407',
     },
     {
       'Part Number': 'BRG-6205-2RS',
@@ -184,12 +160,6 @@ export function downloadExcelImportTemplate(): void {
       Barcode: '8901000620501',
       Category: 'Bearings',
       Unit: 'PCS',
-      'Unit Price': 480,
-      'Last Issued Date': '2026-11-20',
-      'Superseded By': '',
-      'Replaces Part No': 'BRG-6205-OLD',
-      'Alternate Parts': 'SKF-6205-2RS, FAG-6205-2RSR',
-      'Compatible Models': 'Ace Gold, Intra V30, 407',
     },
   ];
   const worksheet = XLSX.utils.json_to_sheet(sampleRows);
