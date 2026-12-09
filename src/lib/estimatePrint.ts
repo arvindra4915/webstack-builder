@@ -124,7 +124,7 @@ function parseLogoDimensions(dataUrl: string): { format: 'PNG' | 'JPEG'; width: 
   const isPng = cleaned.startsWith('data:image/png;base64,');
   const format: 'PNG' | 'JPEG' = isPng ? 'PNG' : 'JPEG';
 
-  // Read native pixel dimensions from PNG header when possible so PDF keeps exact aspect ratio
+  // Read native pixel dimensions from PNG IHDR header when possible so PDF keeps exact aspect ratio
   if (isPng && typeof atob === 'function') {
     try {
       const b64 = cleaned.slice('data:image/png;base64,'.length, 'data:image/png;base64,'.length + 64);
@@ -145,10 +145,55 @@ function parseLogoDimensions(dataUrl: string): { format: 'PNG' | 'JPEG'; width: 
         }
       }
     } catch {
-      // Fall back to balanced default box ratio
+      // Fall back safely
     }
   }
-  return { format, width: 320, height: 140 };
+
+  // Read native pixel dimensions from JPEG SOF marker so JPEG logos keep exact aspect ratio
+  const jpegMatch = /^data:image\/jpe?g;base64,([A-Za-z0-9+/=]+)$/.exec(cleaned);
+  if (jpegMatch && typeof atob === 'function') {
+    try {
+      const sliceLen = Math.min(jpegMatch[1].length, 43692);
+      const alignedLen = sliceLen - (sliceLen % 4);
+      const bin = atob(jpegMatch[1].slice(0, alignedLen));
+      if (bin.length >= 4 && bin.charCodeAt(0) === 0xff && bin.charCodeAt(1) === 0xd8) {
+        let i = 2;
+        while (i + 3 < bin.length) {
+          if (bin.charCodeAt(i) !== 0xff) {
+            i += 1;
+            continue;
+          }
+          while (i < bin.length && bin.charCodeAt(i) === 0xff) {
+            i += 1;
+          }
+          if (i >= bin.length) break;
+          const marker = bin.charCodeAt(i++);
+          if (marker === 0xd9 || marker === 0xda) break;
+          if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+          if (i + 1 >= bin.length) break;
+          const segLen = (bin.charCodeAt(i) << 8) | bin.charCodeAt(i + 1);
+          if (segLen < 2 || i + segLen > bin.length) break;
+          const isSof =
+            (marker >= 0xc0 && marker <= 0xc3) ||
+            (marker >= 0xc5 && marker <= 0xc7) ||
+            (marker >= 0xc9 && marker <= 0xcb) ||
+            (marker >= 0xcd && marker <= 0xcf);
+          if (isSof && segLen >= 7) {
+            const h = (bin.charCodeAt(i + 3) << 8) | bin.charCodeAt(i + 4);
+            const w = (bin.charCodeAt(i + 5) << 8) | bin.charCodeAt(i + 6);
+            if (w > 0 && h > 0 && w < 10000 && h < 10000) {
+              return { format: 'JPEG', width: w, height: h };
+            }
+          }
+          i += segLen;
+        }
+      }
+    } catch {
+      // Fall back safely
+    }
+  }
+
+  return { format, width: 200, height: 200 };
 }
 
 /**
@@ -469,21 +514,21 @@ export function buildEstimatePrintableHtml(
     .header {
       display: flex;
       justify-content: space-between;
-      align-items: flex-start;
+      align-items: center;
       gap: 18px;
       padding-bottom: 12px;
       border-bottom: 2px solid #0f172a;
     }
     .brand-wrap {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       gap: 14px;
       flex: 1;
       min-width: 0;
     }
     .brand-logo {
-      max-width: 110px;
-      max-height: 58px;
+      max-width: 96px;
+      max-height: 52px;
       width: auto;
       height: auto;
       object-fit: contain;
@@ -876,85 +921,136 @@ export function createEstimatePdfDocument(
   // ==================== A. COMPANY HEADER ====================
   const rightBlockWidth = 56;
   const leftBlockMaxWidth = contentWidth - rightBlockWidth - 4; // 126mm
-  let textStartX = margin;
-  let logoBottomY = y;
-
   const logoMeta = parseLogoDimensions(logoDataUrl);
-  if (logoMeta && logoDataUrl) {
-    const maxLogoW = 30;
-    const maxLogoH = 18;
-    const scale = Math.min(maxLogoW / logoMeta.width, maxLogoH / logoMeta.height);
-    const drawW = Math.max(8, logoMeta.width * scale);
-    const drawH = Math.max(6, logoMeta.height * scale);
-    try {
-      pdf.addImage(logoDataUrl, logoMeta.format, margin, y, drawW, drawH);
-      textStartX = margin + drawW + 4;
-      logoBottomY = y + drawH;
-    } catch {
-      // Skip logo cleanly if decoding fails in a non-DOM environment
-      textStartX = margin;
-    }
-  }
-
-  const brandTextWidth = Math.max(40, margin + leftBlockMaxWidth - textStartX);
-  let leftY = y;
-
-  if (companyName) {
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(14.5);
-    pdf.setTextColor(...INK);
-    const nameLines = pdf.splitTextToSize(companyName, brandTextWidth);
-    pdf.text(nameLines, textStartX, leftY + 4.5);
-    leftY += nameLines.length * 5.2 + 1;
-  }
-
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(8.5);
-  pdf.setTextColor(...BODY);
-
-  if (address) {
-    const addrLines = pdf.splitTextToSize(address.replace(/\r?\n/g, ', '), brandTextWidth);
-    pdf.text(addrLines, textStartX, leftY + 2.5);
-    leftY += addrLines.length * 3.8 + 1;
-  }
-
   const contactBits = [
     mobile ? `Contact: ${mobile}` : '',
     effectiveGstin ? `GSTIN: ${effectiveGstin}` : '',
   ].filter(Boolean);
 
-  if (contactBits.length > 0) {
-    const contactLines = pdf.splitTextToSize(contactBits.join('   |   '), brandTextWidth);
-    pdf.text(contactLines, textStartX, leftY + 2.5);
-    leftY += contactLines.length * 3.8 + 1;
+  // Compute left text metrics cleanly so logo + company name + right ESTIMATE block align equally
+  const computeBrandTextLayout = (availWidth: number) => {
+    let nameLines: string[] = [];
+    let addrLines: string[] = [];
+    let contactLines: string[] = [];
+    let relBaseline = 0;
+    let nameFirstOffset = 0;
+    let addrFirstOffset = 0;
+    let contactFirstOffset = 0;
+
+    if (companyName) {
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(14.5);
+      nameLines = pdf.splitTextToSize(companyName, availWidth);
+      nameFirstOffset = 3.7;
+      relBaseline = nameFirstOffset + (nameLines.length - 1) * 5.0;
+    }
+
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8.5);
+    if (address) {
+      addrLines = pdf.splitTextToSize(address.replace(/\r?\n/g, ', '), availWidth);
+      addrFirstOffset = relBaseline > 0 ? relBaseline + 4.2 : 2.2;
+      relBaseline = addrFirstOffset + (addrLines.length - 1) * 3.6;
+    }
+
+    if (contactBits.length > 0) {
+      contactLines = pdf.splitTextToSize(contactBits.join('   |   '), availWidth);
+      contactFirstOffset = relBaseline > 0 ? relBaseline + 3.8 : 2.2;
+      relBaseline = contactFirstOffset + (contactLines.length - 1) * 3.6;
+    }
+
+    const totalH = relBaseline > 0 ? relBaseline + 0.8 : 0;
+    return {
+      nameLines,
+      addrLines,
+      contactLines,
+      nameFirstOffset,
+      addrFirstOffset,
+      contactFirstOffset,
+      totalH,
+    };
+  };
+
+  let drawW = 0;
+  let drawH = 0;
+  let textStartX = margin;
+
+  if (logoMeta && logoDataUrl) {
+    // Estimate logo width first, then tighten logo height to match brand text block height
+    const maxLogoW = 26;
+    const roughScale = Math.min(maxLogoW / logoMeta.width, 14 / logoMeta.height);
+    const roughW = Math.max(8, logoMeta.width * roughScale);
+    const probeTextLayout = computeBrandTextLayout(
+      Math.max(40, leftBlockMaxWidth - roughW - 4)
+    );
+    const targetLogoH = Math.min(16, Math.max(11.5, probeTextLayout.totalH + 0.8));
+    const scale = Math.min(maxLogoW / logoMeta.width, targetLogoH / logoMeta.height);
+    drawW = Math.max(8, logoMeta.width * scale);
+    drawH = Math.max(8, logoMeta.height * scale);
+    textStartX = margin + drawW + 4;
   }
 
-  // Right side of header: ESTIMATE heading + Number + Date
-  let rightY = y;
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(15);
-  pdf.setTextColor(...INK);
-  pdf.text('ESTIMATE', rightEdge, rightY + 4.5, { align: 'right' });
-  rightY += 8.5;
+  const brandTextWidth = Math.max(40, margin + leftBlockMaxWidth - textStartX);
+  const leftLayout = computeBrandTextLayout(brandTextWidth);
 
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(8.8);
-  pdf.setTextColor(...INK);
-  pdf.text(`No: ${estimate.estimateNumber}`, rightEdge, rightY, { align: 'right' });
-  rightY += 4.2;
+  const rightTotalH = estimate.revisionNumber > 1 ? 16.4 : 12.6;
+  const headerBandH = Math.max(leftLayout.totalH, drawH, rightTotalH);
+
+  // Vertically center logo within header band so it sits equal to company name & details
+  if (logoMeta && logoDataUrl && drawW > 0 && drawH > 0) {
+    const logoY = y + (headerBandH - drawH) / 2;
+    try {
+      pdf.addImage(logoDataUrl, logoMeta.format, margin, logoY, drawW, drawH);
+    } catch {
+      textStartX = margin;
+    }
+  }
+
+  // Draw vertically centered company name, address, and contact lines
+  const leftTopY = y + (headerBandH - leftLayout.totalH) / 2;
+  if (leftLayout.nameLines.length > 0) {
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(14.5);
+    pdf.setTextColor(...INK);
+    pdf.text(leftLayout.nameLines, textStartX, leftTopY + leftLayout.nameFirstOffset);
+  }
 
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(8.5);
   pdf.setTextColor(...BODY);
-  pdf.text(`Date: ${formattedDate}`, rightEdge, rightY, { align: 'right' });
-  rightY += 4;
 
-  if (estimate.revisionNumber > 1) {
-    pdf.text(`Revision: Rev ${estimate.revisionNumber}`, rightEdge, rightY, { align: 'right' });
-    rightY += 4;
+  if (leftLayout.addrLines.length > 0) {
+    pdf.text(leftLayout.addrLines, textStartX, leftTopY + leftLayout.addrFirstOffset);
   }
 
-  y = Math.max(leftY, logoBottomY, rightY) + 2.5;
+  if (leftLayout.contactLines.length > 0) {
+    pdf.text(leftLayout.contactLines, textStartX, leftTopY + leftLayout.contactFirstOffset);
+  }
+
+  // Right side of header: ESTIMATE heading + Number + Date (equally centered in header band)
+  const rightTopY = y + (headerBandH - rightTotalH) / 2;
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(15);
+  pdf.setTextColor(...INK);
+  pdf.text('ESTIMATE', rightEdge, rightTopY + 3.8, { align: 'right' });
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8.8);
+  pdf.setTextColor(...INK);
+  pdf.text(`No: ${estimate.estimateNumber}`, rightEdge, rightTopY + 8.1, { align: 'right' });
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(...BODY);
+  pdf.text(`Date: ${formattedDate}`, rightEdge, rightTopY + 11.9, { align: 'right' });
+
+  if (estimate.revisionNumber > 1) {
+    pdf.text(`Revision: Rev ${estimate.revisionNumber}`, rightEdge, rightTopY + 15.7, {
+      align: 'right',
+    });
+  }
+
+  y = y + headerBandH + 3;
   pdf.setDrawColor(...INK);
   pdf.setLineWidth(0.6);
   pdf.line(margin, y, rightEdge, y);
