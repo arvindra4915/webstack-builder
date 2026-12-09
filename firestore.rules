@@ -273,7 +273,9 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'workspaceId', 'organizationId', 'partNumber', 'description', 'barcode', 'category',
-          'unit', 'partMinStock', 'createdBy', 'createdAt', 'updatedAt'
+          'unit', 'partMinStock', 'unitPrice', 'lastIssuedDate',
+          'supersededBy', 'replacesPartNo', 'alternatePartNos', 'compatibleModels',
+          'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidOrgId(data.workspaceId) &&
         data.organizationId == data.workspaceId &&
@@ -283,6 +285,22 @@ service cloud.firestore {
         data.category is string && data.category.size() <= 80 &&
         data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
         data.partMinStock is number && data.partMinStock >= 0 && data.partMinStock <= 100000000 &&
+        (!('unitPrice' in data) || (data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 100000000)) &&
+        (!('lastIssuedDate' in data) || (data.lastIssuedDate is string && data.lastIssuedDate.size() <= 20)) &&
+        (!('supersededBy' in data) || (data.supersededBy is string && data.supersededBy.size() <= 80)) &&
+        (!('replacesPartNo' in data) || (data.replacesPartNo is string && data.replacesPartNo.size() <= 80)) &&
+        (
+          !('alternatePartNos' in data) ||
+          (
+            data.alternatePartNos is list &&
+            data.alternatePartNos.size() <= 25 &&
+            (
+              data.alternatePartNos.size() == 0 ||
+              (data.alternatePartNos[0] is string && data.alternatePartNos[0].size() <= 80)
+            )
+          )
+        ) &&
+        (!('compatibleModels' in data) || (data.compatibleModels is string && data.compatibleModels.size() <= 300)) &&
         isValidId(data.createdBy) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;

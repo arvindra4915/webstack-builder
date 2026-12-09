@@ -22,6 +22,7 @@ import {
   detectTorchSupport,
   setTrackTorch,
 } from '../lib/cameraCleanup.ts';
+import type { Language } from '../types/rackstock.ts';
 
 export interface ScannedBarcodePayload {
   partNumber: string;
@@ -38,6 +39,7 @@ interface BarcodeScannerModalProps {
    * When true, strictly requires a '#'-delimited Tata barcode with Description.
    */
   requireDescription?: boolean;
+  language?: Language;
   onClose: () => void;
   onScanSuccess: (result: ScannedBarcodePayload) => void;
 }
@@ -186,6 +188,7 @@ export function BarcodeScannerModal({
   isOpen,
   t,
   requireDescription = false,
+  language = 'en',
   onClose,
   onScanSuccess,
 }: BarcodeScannerModalProps) {
@@ -217,11 +220,13 @@ export function BarcodeScannerModal({
   const onScanSuccessRef = useRef(onScanSuccess);
   const requireDescriptionRef = useRef(requireDescription);
   const tRef = useRef(t);
+  const languageRef = useRef(language);
 
   onCloseRef.current = onClose;
   onScanSuccessRef.current = onScanSuccess;
   requireDescriptionRef.current = requireDescription;
   tRef.current = t;
+  languageRef.current = language;
 
   const stopScanLoop = useCallback(() => {
     if (scanTimerRef.current !== null) {
@@ -460,6 +465,7 @@ export function BarcodeScannerModal({
           }
           const parsed = parseTataBarcode(rawValue, {
             requireDescription: requireDescriptionRef.current,
+            language: languageRef.current,
           });
           if (!parsed.ok) {
             setScanError(parsed.error);
@@ -658,6 +664,7 @@ export function BarcodeScannerModal({
 
     const parsed = parseTataBarcode(manualCode, {
       requireDescription: requireDescriptionRef.current,
+      language: languageRef.current,
     });
 
     if (!parsed.ok) {
@@ -831,7 +838,7 @@ export function BarcodeScannerModal({
                     type="button"
                     onClick={() => void handleToggleZoom()}
                     className="absolute bottom-3 right-3 z-20 min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-950/80 hover:bg-slate-900 text-white border border-slate-700 text-xs font-mono font-semibold inline-flex items-center gap-1"
-                    title="Toggle camera zoom for small barcodes"
+                    title={t('barcodeZoomTooltip')}
                   >
                     <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{zoomLevel >= 1.8 ? '2x' : '1x'}</span>

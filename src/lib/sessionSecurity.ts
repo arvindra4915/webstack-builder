@@ -73,10 +73,15 @@ function timingSafeEqual(a: string, b: string): boolean {
 /**
  * Validates PIN format (4 to 8 numeric digits).
  */
-export function validatePinFormat(rawPin: string): string | null {
+export function validatePinFormat(
+  rawPin: string,
+  language: 'en' | 'hi' = 'en'
+): string | null {
   const pin = String(rawPin ?? '').trim();
   if (!/^\d{4,8}$/.test(pin)) {
-    return 'PIN must be 4 to 8 numeric digits.';
+    return language === 'hi'
+      ? 'पिन 4 से 8 अंकों की संख्या होनी चाहिए।'
+      : 'PIN must be 4 to 8 numeric digits.';
   }
   return null;
 }
@@ -128,8 +133,12 @@ export function hasConfiguredPin(scopeId: string): boolean {
  * Hashes and saves a new Admin/Staff PIN using SHA-256 + random salt.
  * Plain-text PINs are never persisted.
  */
-export async function saveHashedPin(scopeId: string, rawPin: string): Promise<StoredPinRecord> {
-  const formatError = validatePinFormat(rawPin);
+export async function saveHashedPin(
+  scopeId: string,
+  rawPin: string,
+  language: 'en' | 'hi' = 'en'
+): Promise<StoredPinRecord> {
+  const formatError = validatePinFormat(rawPin, language);
   if (formatError) {
     throw new Error(formatError);
   }
@@ -207,8 +216,10 @@ export async function verifyPinAgainstRecord(
   rawPin: string,
   record: StoredPinRecord,
   attemptState: PinAttemptState,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  language: 'en' | 'hi' = 'en'
 ): Promise<{ result: PinVerificationResult; nextAttemptState: PinAttemptState }> {
+  const isHi = language === 'hi';
   const lockedSec = getPinLockoutRemainingSeconds(attemptState, nowMs);
   if (lockedSec > 0) {
     return {
@@ -217,7 +228,9 @@ export async function verifyPinAgainstRecord(
         lockedOut: true,
         remainingLockoutSeconds: lockedSec,
         remainingAttempts: 0,
-        error: `Too many failed PIN attempts. Try again in ${lockedSec}s.`,
+        error: isHi
+          ? `बहुत अधिक गलत पिन प्रयास। ${lockedSec} सेकंड बाद पुनः प्रयास करें।`
+          : `Too many failed PIN attempts. Try again in ${lockedSec}s.`,
       },
       nextAttemptState: attemptState,
     };
@@ -249,7 +262,9 @@ export async function verifyPinAgainstRecord(
         lockedOut: true,
         remainingLockoutSeconds: sec,
         remainingAttempts: 0,
-        error: `PIN locked for ${sec} seconds after ${PIN_MAX_FAILED_ATTEMPTS} consecutive failed attempts.`,
+        error: isHi
+          ? `लगातार ${PIN_MAX_FAILED_ATTEMPTS} गलत प्रयासों के बाद पिन ${sec} सेकंड के लिए लॉक किया गया।`
+          : `PIN locked for ${sec} seconds after ${PIN_MAX_FAILED_ATTEMPTS} consecutive failed attempts.`,
       },
       nextAttemptState: { failedAttempts: nextFailures, lockoutUntilMs },
     };
@@ -262,7 +277,9 @@ export async function verifyPinAgainstRecord(
       lockedOut: false,
       remainingLockoutSeconds: 0,
       remainingAttempts: remaining,
-      error: `Incorrect PIN. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining before 30s lock.`,
+      error: isHi
+        ? `गलत पिन। 30 सेकंड लॉक से पहले ${remaining} प्रयास शेष हैं।`
+        : `Incorrect PIN. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining before 30s lock.`,
     },
     nextAttemptState: { failedAttempts: nextFailures, lockoutUntilMs: 0 },
   };
@@ -271,7 +288,11 @@ export async function verifyPinAgainstRecord(
 /**
  * Verifies a PIN against the persisted SHA-256 record for `scopeId`, updating lockout state.
  */
-export async function verifyStoredPin(scopeId: string, rawPin: string): Promise<PinVerificationResult> {
+export async function verifyStoredPin(
+  scopeId: string,
+  rawPin: string,
+  language: 'en' | 'hi' = 'en'
+): Promise<PinVerificationResult> {
   const record = readStoredPinRecord(scopeId);
   if (!record) {
     return {
@@ -279,7 +300,7 @@ export async function verifyStoredPin(scopeId: string, rawPin: string): Promise<
       lockedOut: false,
       remainingLockoutSeconds: 0,
       remainingAttempts: PIN_MAX_FAILED_ATTEMPTS,
-      error: 'No session PIN configured.',
+      error: language === 'hi' ? 'कोई सत्र पिन सेट नहीं है।' : 'No session PIN configured.',
     };
   }
   const currentAttempts = readPinAttemptState(scopeId);
@@ -287,7 +308,8 @@ export async function verifyStoredPin(scopeId: string, rawPin: string): Promise<
     rawPin,
     record,
     currentAttempts,
-    Date.now()
+    Date.now(),
+    language
   );
   writePinAttemptState(scopeId, nextAttemptState);
   return result;

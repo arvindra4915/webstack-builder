@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Pencil, Plus, Trash2, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -13,6 +13,7 @@ interface RacksViewProps {
   canOperate: boolean;
   isAdmin: boolean;
   saving: boolean;
+  openAddRequest?: number;
   onSaveRack: (input: {
     id?: string;
     code: string;
@@ -31,6 +32,7 @@ export function RacksView({
   canOperate,
   isAdmin,
   saving,
+  openAddRequest = 0,
   onSaveRack,
   onDeleteRack,
 }: RacksViewProps) {
@@ -42,6 +44,18 @@ export function RacksView({
   const [rackNotes, setRackNotes] = useState('');
   const [rackActive, setRackActive] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!canOperate || openAddRequest <= 0) return;
+    setEditingRack(null);
+    setRackCode('');
+    setRackName('');
+    setRackZone('');
+    setRackNotes('');
+    setRackActive(true);
+    setFormError(null);
+    setRackModalOpen(true);
+  }, [openAddRequest, canOperate]);
 
   const openNewRack = () => {
     setEditingRack(null);

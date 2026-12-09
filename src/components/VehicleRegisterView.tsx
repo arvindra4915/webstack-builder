@@ -37,6 +37,7 @@ import {
 } from '../lib/stockLedger.ts';
 import type {
   EstimateJobCardDraft,
+  Language,
   Movement,
   Part,
   StockBalance,
@@ -49,6 +50,7 @@ const DAILY_REPORT_DATE_KEY = 'rackstock_daily_report_date';
 
 interface VehicleRegisterViewProps {
   t: (key: TranslationKey) => string;
+  language?: Language;
   currentUser: UserProfile;
   parts: Part[];
   racks: any[];
@@ -129,6 +131,7 @@ const createEmptyItemRow = (): NewItemRow => ({
 
 export function VehicleRegisterView({
   t,
+  language = 'en',
   parts,
   balances,
   entries,
@@ -234,20 +237,17 @@ export function VehicleRegisterView({
       reportDate: dailyReportDate,
       rows: dailyVehicleSummary.rows,
       totals: dailyVehicleSummary.totals,
+      language,
     });
 
     if (isRunningInsideIframe()) {
-      setPrintFeedback(
-        'Preview mode mein browser direct Print dialog block karta hai. Neeche "Download Printable Report" dabakar Chrome mein kholein aur turant Print / Save PDF karein, ya app ko Published link par kholein.'
-      );
+      setPrintFeedback(t('printIframeBlockedMsg'));
       return;
     }
 
     const ok = await triggerPrintableIframePrint(html);
     if (!ok) {
-      setPrintFeedback(
-        'Direct print dialog open nahi ho paya. Neeche "Download Printable Report" use karke Print / Save PDF karein.'
-      );
+      setPrintFeedback(t('printFailedMsg'));
     }
   };
 
@@ -257,12 +257,11 @@ export function VehicleRegisterView({
       reportDate: dailyReportDate,
       rows: dailyVehicleSummary.rows,
       totals: dailyVehicleSummary.totals,
+      language,
     });
     const ok = await triggerPrintableIframePrint(html);
     if (!ok) {
-      setPrintFeedback(
-        'Is preview window mein browser OS Print popup block kar raha hai. "Download Printable Report" par click karein aur download file khol kar Print / Save PDF karein.'
-      );
+      setPrintFeedback(t('printPreviewIframeBlockedMsg'));
     }
   };
 
@@ -271,9 +270,10 @@ export function VehicleRegisterView({
       reportDate: dailyReportDate,
       rows: dailyVehicleSummary.rows,
       totals: dailyVehicleSummary.totals,
+      language,
     });
     downloadPrintableReportHtml(html, dailyReportDate);
-    setPrintFeedback('Printable report download ho gayi hai. File open karke Print / Save PDF kar sakte hain.');
+    setPrintFeedback(t('printableDownloadedMsg'));
   };
 
   const handleDailyReportDateChange = (nextDate: string) => {
@@ -331,15 +331,15 @@ export function VehicleRegisterView({
     const nextPrice = Math.max(0, Number(editUnitPrice) || 0);
 
     if (!editDate) {
-      setEditError('Date is required.');
+      setEditError(t('errDateRequired'));
       return;
     }
     if (!vNum || !jNum) {
-      setEditError('Vehicle Number and Job Card Number are required.');
+      setEditError(t('errVehAndJcRequired'));
       return;
     }
     if (!Number.isFinite(nextQty) || nextQty <= 0) {
-      setEditError('Quantity must be greater than zero.');
+      setEditError(t('errQtyGtZero'));
       return;
     }
 
@@ -353,8 +353,8 @@ export function VehicleRegisterView({
       const avail = matchedBal?.currentBalance ?? 0;
       if (avail < delta) {
         setEditError(
-          `Insufficient stock to increase quantity by ${delta}. Available in ${
-            matchedBal?.rackCode ?? editEntry.rackCode ?? 'rack'
+          `${t('vehErrInsufficientInc')} ${delta}. ${t('vehErrAvailInPrefix')} ${
+            matchedBal?.rackCode ?? editEntry.rackCode ?? t('storeRackWord')
           }: ${avail}.`
         );
         return;
@@ -379,7 +379,7 @@ export function VehicleRegisterView({
       );
       setEditEntry(null);
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Failed to update job card entry.');
+      setEditError(err instanceof Error ? err.message : t('errFailedUpdateVehicle'));
     }
   };
 
@@ -481,15 +481,15 @@ export function VehicleRegisterView({
     const vNum = vehicleNumber.trim().toUpperCase();
     const jNum = jobCardNumber.trim().toUpperCase();
     if (!date) {
-      setFormError('Date is required');
+      setFormError(t('errDateRequired'));
       return;
     }
     if (!vNum) {
-      setFormError('Vehicle Number is required');
+      setFormError(t('errVehRequired'));
       return;
     }
     if (!jNum) {
-      setFormError('Job Card Number is required');
+      setFormError(t('errJcRequired'));
       return;
     }
 
@@ -501,7 +501,7 @@ export function VehicleRegisterView({
     );
 
     if (activeRows.length === 0) {
-      setFormError('Please enter at least one Part Number.');
+      setFormError(t('errMinOnePart'));
       return;
     }
 
@@ -529,19 +529,21 @@ export function VehicleRegisterView({
       const row = activeRows[i];
       const typedNum = row.partNumberInput.trim().toUpperCase();
       if (!typedNum) {
-        setFormError(`Row ${i + 1}: Part Number is required.`);
+        setFormError(`${t('errRowPrefix')} ${i + 1}: ${t('vehErrPartNoReq')}`);
         return;
       }
 
       const part = partNumMap.get(typedNum) ?? parts.find((p) => p.barcode.trim().toUpperCase() === typedNum);
       if (!part) {
-        setFormError(`Row ${i + 1}: Part Not Found ("${row.partNumberInput}"). Please enter a valid existing Part Number.`);
+        setFormError(
+          `${t('errRowPrefix')} ${i + 1}: ${t('vehErrPartNotFoundPrefix')} ("${row.partNumberInput}"). ${t('vehErrEnterValidPart')}`
+        );
         return;
       }
 
       const qty = Number(row.quantity) || 0;
       if (qty <= 0) {
-        setFormError(`Row ${i + 1}: Quantity must be greater than zero.`);
+        setFormError(`${t('errRowPrefix')} ${i + 1}: ${t('errQtyGtZero')}`);
         return;
       }
 
@@ -552,7 +554,9 @@ export function VehicleRegisterView({
         : partBals.sort((a, b) => b.currentBalance - a.currentBalance)[0];
 
       if (totalAvail <= 0 || !targetBal || targetBal.currentBalance <= 0) {
-        setFormError(`Row ${i + 1}: Part ${part.partNumber} is out of stock (Available: 0). Issue blocked.`);
+        setFormError(
+          `${t('errRowPrefix')} ${i + 1}: ${t('vehErrOutOfStockPrefix')} ${part.partNumber} ${t('vehErrOutOfStockBody')}`
+        );
         return;
       }
 
@@ -562,7 +566,7 @@ export function VehicleRegisterView({
 
       if (targetBal.currentBalance < cumulativeRequested) {
         setFormError(
-          `Row ${i + 1}: Total requested quantity (${cumulativeRequested}) exceeds available stock (${targetBal.currentBalance}) for part ${part.partNumber} in Rack ${targetBal.rackCode}.`
+          `${t('errRowPrefix')} ${i + 1}: ${t('vehErrExceedsPrefix')} (${cumulativeRequested}) ${t('vehErrExceedsMid')} (${targetBal.currentBalance}) ${t('vehErrForPart')} ${part.partNumber} ${t('vehErrInRack')} ${targetBal.rackCode}.`
         );
         return;
       }
@@ -598,14 +602,14 @@ export function VehicleRegisterView({
       }
       setSuccessNotice(
         convertedRef
-          ? `Successfully issued ${payload.length} part(s) for vehicle ${vNum} (JC: ${jNum}) from Estimate ${convertedRef.number}. Stock deducted atomically.`
-          : `Successfully issued ${payload.length} part(s) for vehicle ${vNum} (JC: ${jNum}). Stock deducted atomically.`
+          ? `${t('vehSuccessIssuedPrefix')} ${payload.length} ${t('vehSuccessPartsForVeh')} ${vNum} (${t('estJcPrefix')} ${jNum}) ${t('vehSuccessFromEst')} ${convertedRef.number}. ${t('vehSuccessStockDeducted')}`
+          : `${t('vehSuccessIssuedPrefix')} ${payload.length} ${t('vehSuccessPartsForVeh')} ${vNum} (${t('estJcPrefix')} ${jNum}). ${t('vehSuccessStockDeducted')}`
       );
       setVehicleNumber('');
       setJobCardNumber('');
       setItemRows([createEmptyItemRow()]);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to save vehicle entries');
+      setFormError(err instanceof Error ? err.message : t('errFailedSaveVehicle'));
     }
   };
 
@@ -919,13 +923,13 @@ export function VehicleRegisterView({
             <Download className="w-4 h-4" />
             <span>
               {activeTab === 'smartMonitoring'
-                ? 'Export Reorder Excel'
+                ? t('exportSmartExcel')
                 : activeTab === 'dateWise'
-                ? 'Export Daily Report'
+                ? t('exportDailyReportBtn')
                 : activeTab === 'monthly'
-                ? 'Export Monthly Excel'
+                ? t('exportMonthlyExcelBtn')
                 : activeTab === 'financialSummary'
-                ? 'Export Financial Excel'
+                ? t('exportFinancialExcelBtn')
                 : t('exportVehicleExcel')}
             </span>
           </button>
@@ -958,19 +962,19 @@ export function VehicleRegisterView({
                   {t('addVehicleEntry')}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Enter Vehicle & Job Card once, then add as many part rows as needed.
+                  {t('vehFormSubtitle')}
                 </p>
               </div>
             </div>
             <div className="flex items-center gap-3 text-xs font-mono">
               <span className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300">
-                Parts: <strong>{entryDraftTotals.filledCount}</strong> / {itemRows.length}
+                {t('partsColonPrefix')} <strong>{entryDraftTotals.filledCount}</strong> / {itemRows.length}
               </span>
               <span className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300">
-                Qty: <strong>{entryDraftTotals.totalQty}</strong>
+                {t('qtyShortPrefix')} <strong>{entryDraftTotals.totalQty}</strong>
               </span>
               <span className="px-2.5 py-1 rounded-md bg-blue-700 text-white font-semibold">
-                Total: ₹{entryDraftTotals.grandTotal.toLocaleString()}
+                {t('totalColonPrefix')} ₹{entryDraftTotals.grandTotal.toLocaleString()}
               </span>
             </div>
           </div>
@@ -981,7 +985,7 @@ export function VehicleRegisterView({
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                   <span>
-                    Pre-filled from Estimate <strong className="font-mono">{linkedEstimate.number}</strong> ({linkedEstimate.customerName}). Enter a Job Card Number and review quantities/racks — stock will deduct <strong>only when you save</strong>.
+                    {t('vehPreFilledPrefix')} <strong className="font-mono">{linkedEstimate.number}</strong> ({linkedEstimate.customerName}). {t('vehPreFilledHint')}
                   </span>
                 </div>
                 <button
@@ -989,7 +993,7 @@ export function VehicleRegisterView({
                   onClick={() => setLinkedEstimate(null)}
                   className="text-xs font-medium text-blue-700 dark:text-blue-300 hover:underline shrink-0"
                 >
-                  Unlink Estimate
+                  {t('unlinkEstimateBtn')}
                 </button>
               </div>
             )}
@@ -1054,7 +1058,7 @@ export function VehicleRegisterView({
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                  Parts List (Row-Wise Entry)
+                  {t('partsListRowWise')}
                 </h3>
                 <div className="flex items-center gap-2">
                   <button
@@ -1071,7 +1075,7 @@ export function VehicleRegisterView({
                     className="min-h-[34px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium inline-flex items-center gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>5 Rows</span>
+                    <span>{t('fiveRowsBtn')}</span>
                   </button>
                 </div>
               </div>
@@ -1083,13 +1087,13 @@ export function VehicleRegisterView({
                       <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                         <th className="py-2.5 pl-3 pr-2 w-10 text-center">#</th>
                         <th className="py-2.5 px-2 min-w-[210px]">{t('partNumber')} *</th>
-                        <th className="py-2.5 px-2 min-w-[180px]">{t('partDescription')} & Stock</th>
-                        <th className="py-2.5 px-2 w-28">Rack</th>
+                        <th className="py-2.5 px-2 min-w-[180px]">{t('partDescAndStock')}</th>
+                        <th className="py-2.5 px-2 w-28">{t('vehRackCol')}</th>
                         <th className="py-2.5 px-2 whitespace-nowrap">{t('quantity')} *</th>
-                        <th className="py-2.5 px-2 w-[108px] whitespace-nowrap">FLOOR / OTC</th>
-                        <th className="py-2.5 px-2 w-[124px]">Category</th>
-                        <th className="py-2.5 px-2 min-w-[150px]">Unit Price (₹)</th>
-                        <th className="py-2.5 px-2 w-[96px] text-right">Amount</th>
+                        <th className="py-2.5 px-2 w-[108px] whitespace-nowrap">{t('floorOtcLabel')}</th>
+                        <th className="py-2.5 px-2 w-[124px]">{t('vehCategoryCol')}</th>
+                        <th className="py-2.5 px-2 min-w-[150px]">{t('unitPriceInrLabel')}</th>
+                        <th className="py-2.5 px-2 w-[96px] text-right">{t('amountLabel')}</th>
                         <th className="py-2.5 pl-2 pr-3 w-11 text-center"></th>
                       </tr>
                     </thead>
@@ -1144,7 +1148,7 @@ export function VehicleRegisterView({
                                     type="text"
                                     value={row.partNumberInput}
                                     onChange={(e) => updateItemRow(idx, { partNumberInput: e.target.value })}
-                                    placeholder="Part No. or Scan..."
+                                    placeholder={t('partNoOrScanPlaceholder')}
                                     className="w-full min-h-[36px] pl-8 pr-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
                                   />
                                 </div>
@@ -1195,7 +1199,7 @@ export function VehicleRegisterView({
 
                               {typed && !matchedPart && suggestions.length === 0 && (
                                 <p className="mt-1 text-[11px] text-red-600 font-medium">
-                                  Part Not Found
+                                  {t('partNotFoundErr')}
                                 </p>
                               )}
                             </td>
@@ -1213,7 +1217,7 @@ export function VehicleRegisterView({
                                         : 'text-emerald-700 dark:text-emerald-400 font-semibold'
                                     }`}
                                   >
-                                    Avail: {totalAvail} {matchedPart.unit}
+                                    {t('availPrefix')} {totalAvail} {matchedPart.unit}
                                   </p>
                                 </div>
                               ) : (
@@ -1242,7 +1246,7 @@ export function VehicleRegisterView({
                                 </span>
                               ) : matchedPart ? (
                                 <span className="inline-block pt-2 font-mono text-[11px] text-red-600 font-semibold">
-                                  Out of Stock
+                                  {t('vehOutOfStockBadge')}
                                 </span>
                               ) : (
                                 <span className="text-[11px] text-slate-400 inline-block pt-2">
@@ -1271,8 +1275,8 @@ export function VehicleRegisterView({
                                 }
                                 className="w-full min-h-[36px] px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold"
                               >
-                                <option value="FLOOR">FLOOR</option>
-                                <option value="OTC">OTC</option>
+                                <option value="FLOOR">{t('floorOption')}</option>
+                                <option value="OTC">{t('otcOption')}</option>
                               </select>
                             </td>
 
@@ -1313,7 +1317,7 @@ export function VehicleRegisterView({
                                 type="button"
                                 onClick={() => removeItemRow(idx)}
                                 aria-label={t('delete')}
-                                title={itemRows.length > 1 ? 'Remove row' : 'Clear row'}
+                                title={itemRows.length > 1 ? t('removeRowTitle') : t('clearRowTitle')}
                                 className="min-h-[34px] min-w-[34px] rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center justify-center"
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -1337,10 +1341,10 @@ export function VehicleRegisterView({
                   className="min-h-[38px] px-3.5 py-2 rounded-lg border border-dashed border-blue-400 dark:border-blue-700 text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Add Another Part Row</span>
+                  <span>{t('addAnotherPartRow')}</span>
                 </button>
                 <span className="text-[11px] text-slate-500">
-                  All rows will be issued to the same vehicle &amp; job card.
+                  {t('allRowsSameVehicleHint')}
                 </span>
               </div>
 
@@ -1360,7 +1364,9 @@ export function VehicleRegisterView({
                 >
                   {saving
                     ? t('saving')
-                    : `Save & Issue ${entryDraftTotals.filledCount > 1 ? `${entryDraftTotals.filledCount} Parts` : 'Part'}`}
+                    : entryDraftTotals.filledCount > 1
+                      ? `${t('saveIssuePartsPrefix')} ${entryDraftTotals.filledCount} ${t('partsWord')}`
+                      : t('saveIssuePartBtn')}
                 </button>
               </div>
             </div>
@@ -1372,11 +1378,11 @@ export function VehicleRegisterView({
       <div className="rs-reveal rs-stagger-1 flex flex-wrap gap-1 p-1.5 bg-slate-200/70 dark:bg-slate-800/80 rounded-2xl text-xs font-medium print:hidden">
         {(
           [
-            { id: 'ledger', label: '1. All Records' },
-            { id: 'dateWise', label: '2. Daily Reports' },
-            { id: 'monthly', label: '3. Monthly Report' },
-            { id: 'financialSummary', label: '4. Financial Summary' },
-            { id: 'smartMonitoring', label: '5. Smart Monitoring & Records' },
+            { id: 'ledger', label: t('tabAllRecords') },
+            { id: 'dateWise', label: t('tabDailyReports') },
+            { id: 'monthly', label: t('tabMonthlyReport') },
+            { id: 'financialSummary', label: t('tabFinancialSummary') },
+            { id: 'smartMonitoring', label: t('tabSmartMonitoring') },
           ] as const
         ).map((tab) => (
           <button
@@ -1413,7 +1419,7 @@ export function VehicleRegisterView({
             onChange={(e) => setFilterVehicle(e.target.value)}
             className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-sm"
           >
-            <option value="">{t('vehicleNumber')} (All)</option>
+            <option value="">{t('vehicleFilterAll')}</option>
             {uniqueVehicles.map((v) => (
               <option key={v} value={v}>
                 {v}
@@ -1426,7 +1432,7 @@ export function VehicleRegisterView({
             onChange={(e) => setFilterJobCard(e.target.value)}
             className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-sm"
           >
-            <option value="">{t('jobCardNumber')} (All)</option>
+            <option value="">{t('jobCardFilterAll')}</option>
             {uniqueJobCards.map((j) => (
               <option key={j} value={j}>
                 {j}
@@ -1439,7 +1445,7 @@ export function VehicleRegisterView({
             onChange={(e) => setFilterCategory(e.target.value)}
             className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-sm"
           >
-            <option value="all">Category (All)</option>
+            <option value="all">{t('categoryFilterAll')}</option>
             <option value="paid">{t('paid')}</option>
             <option value="warranty">{t('warranty')}</option>
             <option value="amc">{t('amc')}</option>
@@ -1451,9 +1457,9 @@ export function VehicleRegisterView({
             onChange={(e) => setFilterIssueType(e.target.value as 'all' | VehicleIssueType)}
             className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-sm"
           >
-            <option value="all">FLOOR / OTC (All)</option>
-            <option value="FLOOR">FLOOR</option>
-            <option value="OTC">OTC</option>
+            <option value="all">{t('floorOtcFilterAll')}</option>
+            <option value="FLOOR">{t('floorOption')}</option>
+            <option value="OTC">{t('otcOption')}</option>
           </select>
 
           <input
@@ -1499,10 +1505,10 @@ export function VehicleRegisterView({
               <div>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                   <TrendingUp className="w-5 h-5 text-blue-700" />
-                  <span>Smart Fast-Moving / Slow-Moving & Reorder Analytics</span>
+                  <span>{t('smartAnalyticsTitle')}</span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
-                  Demand calculation based on Job Card automatic deductions and manual Stock OUT over the selected time window.
+                  {t('smartAnalyticsDesc')}
                 </p>
               </div>
 
@@ -1519,14 +1525,14 @@ export function VehicleRegisterView({
                           : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      {w === 'custom' ? 'Custom' : `${w} Days`}
+                      {w === 'custom' ? t('customWindowLabel') : `${w} ${t('daysWindowSuffix')}`}
                     </button>
                   ))}
                 </div>
 
                 <div className="flex items-center gap-2">
                   <label className="text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                    Supplier Lead Time (Days):
+                    {t('leadTimeDays')}:
                   </label>
                   <input
                     type="number"
@@ -1562,31 +1568,31 @@ export function VehicleRegisterView({
             {/* Smart KPI Strip */}
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 pt-2">
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
-                <p className="text-xs font-medium text-slate-500">Fast-Moving</p>
+                <p className="text-xs font-medium text-slate-500">{t('fastMoving')}</p>
                 <p className="mt-1 text-2xl font-mono font-bold text-emerald-700 dark:text-emerald-400">
                   {smartAnalysis.counts.fastCount}
                 </p>
               </div>
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
-                <p className="text-xs font-medium text-slate-500">Slow-Moving</p>
+                <p className="text-xs font-medium text-slate-500">{t('slowMoving')}</p>
                 <p className="mt-1 text-2xl font-mono font-bold text-blue-700 dark:text-blue-400">
                   {smartAnalysis.counts.slowCount}
                 </p>
               </div>
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
-                <p className="text-xs font-medium text-slate-500">Non-Moving</p>
+                <p className="text-xs font-medium text-slate-500">{t('nonMoving')}</p>
                 <p className="mt-1 text-2xl font-mono font-bold text-slate-600 dark:text-slate-400">
                   {smartAnalysis.counts.nonMovingCount}
                 </p>
               </div>
               <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20">
-                <p className="text-xs font-medium text-amber-700 dark:text-amber-400">Low Stock</p>
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-400">{t('statusLowStock')}</p>
                 <p className="mt-1 text-2xl font-mono font-bold text-amber-800 dark:text-amber-300">
                   {smartAnalysis.counts.lowStockCount}
                 </p>
               </div>
               <div className="p-4 rounded-xl border border-red-200 dark:border-red-900 bg-red-50/50 dark:bg-red-950/20">
-                <p className="text-xs font-medium text-red-700 dark:text-red-400">Out of Stock</p>
+                <p className="text-xs font-medium text-red-700 dark:text-red-400">{t('statusOutOfStock')}</p>
                 <p className="mt-1 text-2xl font-mono font-bold text-red-800 dark:text-red-300">
                   {smartAnalysis.counts.outOfStockCount}
                 </p>
@@ -1611,12 +1617,12 @@ export function VehicleRegisterView({
                 onChange={(e) => setSmartStatusFilter(e.target.value)}
                 className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
               >
-                <option value="all">All Classifications & Statuses</option>
-                <option value="fast_moving">Fast-Moving</option>
-                <option value="slow_moving">Slow-Moving</option>
-                <option value="non_moving">Non-Moving</option>
-                <option value="low_stock">Low Stock</option>
-                <option value="out_of_stock">Out of Stock</option>
+                <option value="all">{t('allClassificationsFilter')}</option>
+                <option value="fast_moving">{t('fastMoving')}</option>
+                <option value="slow_moving">{t('slowMoving')}</option>
+                <option value="non_moving">{t('nonMoving')}</option>
+                <option value="low_stock">{t('statusLowStock')}</option>
+                <option value="out_of_stock">{t('statusOutOfStock')}</option>
               </select>
             </div>
           </div>
@@ -1632,12 +1638,12 @@ export function VehicleRegisterView({
                     <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs font-medium text-slate-500">
                       <th className="py-3 pl-5 pr-3 whitespace-nowrap">{t('partNumber')}</th>
                       <th className="py-3 px-3">{t('partDescription')}</th>
-                      <th className="py-3 px-3 text-right whitespace-nowrap">Current Stock</th>
-                      <th className="py-3 px-3 text-right whitespace-nowrap">Total Issued</th>
-                      <th className="py-3 px-3 whitespace-nowrap">Last Issue</th>
-                      <th className="py-3 px-3 text-right whitespace-nowrap">Avg Usage / day</th>
-                      <th className="py-3 px-3 whitespace-nowrap">Classification</th>
-                      <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap">Suggested Reorder</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('currentStock')}</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('totalIssuedCol')}</th>
+                      <th className="py-3 px-3 whitespace-nowrap">{t('lastIssued')}</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('avgUsagePerDayCol')}</th>
+                      <th className="py-3 px-3 whitespace-nowrap">{t('classificationCol')}</th>
+                      <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap">{t('suggestedReorder')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1676,14 +1682,14 @@ export function VehicleRegisterView({
                             }`}
                           >
                             {item.status === 'out_of_stock'
-                              ? 'Out of Stock'
+                              ? t('statusOutOfStock')
                               : item.status === 'low_stock'
-                              ? 'Low Stock'
+                              ? t('statusLowStock')
                               : item.status === 'fast_moving'
-                              ? 'Fast-Moving'
+                              ? t('fastMoving')
                               : item.status === 'slow_moving'
-                              ? 'Slow-Moving'
-                              : 'Non-Moving'}
+                              ? t('slowMoving')
+                              : t('nonMoving')}
                           </span>
                         </td>
                         <td className="py-3 pl-3 pr-5 text-right font-mono text-xs font-bold tabular-nums whitespace-nowrap text-blue-700 dark:text-blue-400">
@@ -1703,7 +1709,7 @@ export function VehicleRegisterView({
           <div className="rs-reveal rs-surface rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
             <div className="flex flex-wrap items-center gap-3">
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                Select Report Date:
+                {t('selectReportDateLabel')}
               </label>
               <input
                 type="date"
@@ -1724,7 +1730,7 @@ export function VehicleRegisterView({
                 }`}
               >
                 <Smartphone className="w-3.5 h-3.5" />
-                <span>{compactDailyView ? 'Standard View' : 'Compact Mobile / Screenshot View'}</span>
+                <span>{compactDailyView ? t('standardViewBtn') : t('compactMobileViewBtn')}</span>
               </button>
 
               <button
@@ -1733,7 +1739,7 @@ export function VehicleRegisterView({
                 className="min-h-[38px] px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/70 inline-flex items-center gap-1.5"
               >
                 <Printer className="w-3.5 h-3.5" />
-                <span>Print Report</span>
+                <span>{t('printReportBtn')}</span>
               </button>
             </div>
           </div>
@@ -1755,20 +1761,20 @@ export function VehicleRegisterView({
                   compactDailyView ? 'text-base sm:text-lg' : 'text-xl sm:text-2xl'
                 }`}
               >
-                RackStock Daily Vehicle Report
+                {t('dailyVehicleReportTitle')}
               </h2>
               <p
                 className={`font-mono font-medium text-slate-600 dark:text-slate-400 ${
                   compactDailyView ? 'text-xs' : 'text-sm'
                 }`}
               >
-                Date: {dailyReportDate} • Vehicles: {dailyVehicleSummary.rows.length}
+                {t('vehDatePrefix')} {dailyReportDate} • {t('vehiclesCountLabel')} {dailyVehicleSummary.rows.length}
               </p>
             </div>
 
             {dailyVehicleSummary.rows.length === 0 ? (
               <p className="p-10 text-center text-sm text-slate-500">
-                No vehicle part issues recorded for date {dailyReportDate}.
+                {t('noDailyEntriesForDate')} {dailyReportDate}.
               </p>
             ) : (
               <div className="overflow-x-auto">
@@ -1784,28 +1790,28 @@ export function VehicleRegisterView({
                       }`}
                     >
                       <th className={compactDailyView ? 'py-1.5 pl-2 pr-1.5 whitespace-nowrap' : 'py-3 pl-4 pr-3 whitespace-nowrap'}>
-                        Date
+                        {t('date')}
                       </th>
                       <th className={compactDailyView ? 'py-1.5 px-1.5 whitespace-nowrap' : 'py-3 px-3 whitespace-nowrap'}>
-                        Vehicle Number
+                        {t('vehicleNumber')}
                       </th>
                       <th className={compactDailyView ? 'py-1.5 px-1.5 whitespace-nowrap' : 'py-3 px-3 whitespace-nowrap'}>
-                        Job Card Number
+                        {t('jobCardNumber')}
                       </th>
                       <th className={compactDailyView ? 'py-1.5 px-1.5 text-right whitespace-nowrap' : 'py-3 px-3 text-right whitespace-nowrap'}>
-                        Paid
+                        {t('paid')}
                       </th>
                       <th className={compactDailyView ? 'py-1.5 px-1.5 text-right whitespace-nowrap' : 'py-3 px-3 text-right whitespace-nowrap'}>
-                        Warranty
+                        {t('warranty')}
                       </th>
                       <th className={compactDailyView ? 'py-1.5 px-1.5 text-right whitespace-nowrap' : 'py-3 px-3 text-right whitespace-nowrap'}>
-                        AMC
+                        {t('amc')}
                       </th>
                       <th className={compactDailyView ? 'py-1.5 px-1.5 text-right whitespace-nowrap' : 'py-3 px-3 text-right whitespace-nowrap'}>
-                        FMS
+                        {t('fms')}
                       </th>
                       <th className={compactDailyView ? 'py-1.5 pl-1.5 pr-2 text-right whitespace-nowrap' : 'py-3 pl-3 pr-4 text-right whitespace-nowrap'}>
-                        Grand Total
+                        {t('grandTotal')}
                       </th>
                     </tr>
                   </thead>
@@ -1883,7 +1889,7 @@ export function VehicleRegisterView({
                           compactDailyView ? 'py-2 pl-2 pr-1.5' : 'py-3.5 pl-4 pr-3'
                         }`}
                       >
-                        TOTAL
+                        {t('totalRowLabel')}
                       </td>
                       <td
                         className={`text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap ${
@@ -1933,27 +1939,27 @@ export function VehicleRegisterView({
           <div className="rs-reveal rs-surface rounded-2xl p-6 space-y-6">
             <div className="text-center border-b border-slate-200 dark:border-slate-800 pb-5 space-y-1">
               <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 font-display">
-                RackStock Monthly Vehicle Report
+                {t('monthlyReportTitle')}
               </h2>
               <p className="text-sm font-mono font-medium text-slate-600 dark:text-slate-400">
-                Aggregated by Month (YYYY-MM)
+                {t('aggregatedByMonthHint')}
               </p>
             </div>
 
             {monthlySummary.rows.length === 0 ? (
-              <p className="p-12 text-center text-sm text-slate-500">No monthly records found.</p>
+              <p className="p-12 text-center text-sm text-slate-500">{t('noMonthlyRecords')}</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
                     <tr className="border-b-2 border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/60 text-xs font-semibold text-slate-700 dark:text-slate-200 uppercase tracking-wider">
-                      <th className="py-3 pl-4 pr-3 whitespace-nowrap">Month</th>
-                      <th className="py-3 px-3 text-right whitespace-nowrap">Total Qty</th>
-                      <th className="py-3 px-3 text-right whitespace-nowrap">Paid</th>
-                      <th className="py-3 px-3 text-right whitespace-nowrap">Warranty</th>
-                      <th className="py-3 px-3 text-right whitespace-nowrap">AMC</th>
-                      <th className="py-3 px-3 text-right whitespace-nowrap">FMS</th>
-                      <th className="py-3 pl-3 pr-4 text-right whitespace-nowrap">Grand Total</th>
+                      <th className="py-3 pl-4 pr-3 whitespace-nowrap">{t('monthCol')}</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('totalQty')}</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('paid')}</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('warranty')}</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('amc')}</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">{t('fms')}</th>
+                      <th className="py-3 pl-3 pr-4 text-right whitespace-nowrap">{t('grandTotal')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -1985,7 +1991,7 @@ export function VehicleRegisterView({
                   </tbody>
                   <tfoot>
                     <tr className="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 font-bold text-slate-900 dark:text-slate-100 text-xs">
-                      <td className="py-3.5 pl-4 pr-3 uppercase tracking-wider">TOTAL:</td>
+                      <td className="py-3.5 pl-4 pr-3 uppercase tracking-wider">{t('totalRowLabel')}:</td>
                       <td className="py-3.5 px-3 text-right font-mono tabular-nums">{monthlySummary.totals.totalQty}</td>
                       <td className="py-3.5 px-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                         ₹{monthlySummary.totals.paid.toLocaleString()}
@@ -2015,34 +2021,34 @@ export function VehicleRegisterView({
           <div className="rs-reveal rs-surface rounded-2xl p-6 space-y-6">
             <div className="text-center border-b border-slate-200 dark:border-slate-800 pb-5 space-y-1">
               <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 font-display">
-                RackStock Financial Summary Report
+                {t('financialSummaryTitle')}
               </h2>
               <p className="text-sm font-mono font-medium text-slate-600 dark:text-slate-400">
-                Overall Category Breakdown & Grand Total
+                {t('financialSummarySubtitle')}
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="p-5 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/20">
-                <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">Paid Total</p>
+                <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">{t('paidTotalLabel')}</p>
                 <p className="mt-2 text-2xl font-mono font-bold tabular-nums text-emerald-800 dark:text-emerald-300">
                   ₹{financialTotals.paidAmt.toLocaleString()}
                 </p>
               </div>
               <div className="p-5 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/20">
-                <p className="text-xs font-medium text-blue-700 dark:text-blue-400">Warranty Total</p>
+                <p className="text-xs font-medium text-blue-700 dark:text-blue-400">{t('warrantyTotalLabel')}</p>
                 <p className="mt-2 text-2xl font-mono font-bold tabular-nums text-blue-800 dark:text-blue-300">
                   ₹{financialTotals.warrantyAmt.toLocaleString()}
                 </p>
               </div>
               <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40">
-                <p className="text-xs font-medium text-slate-600 dark:text-slate-400">AMC Total</p>
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-400">{t('amcTotalLabel')}</p>
                 <p className="mt-2 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
                   ₹{financialTotals.amcAmt.toLocaleString()}
                 </p>
               </div>
               <div className="p-5 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20">
-                <p className="text-xs font-medium text-amber-700 dark:text-amber-400">FMS Total</p>
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-400">{t('fmsTotalLabel')}</p>
                 <p className="mt-2 text-2xl font-mono font-bold tabular-nums text-amber-800 dark:text-amber-300">
                   ₹{financialTotals.fmsAmt.toLocaleString()}
                 </p>
@@ -2051,13 +2057,13 @@ export function VehicleRegisterView({
 
             <div className="p-6 rounded-xl bg-blue-700 text-white flex flex-col sm:flex-row items-center justify-between gap-4 border border-blue-800">
               <div>
-                <p className="text-xs uppercase tracking-wider font-semibold opacity-90">Overall Grand Total</p>
+                <p className="text-xs uppercase tracking-wider font-semibold opacity-90">{t('overallGrandTotalLabel')}</p>
                 <p className="text-3xl font-mono font-bold tabular-nums mt-1">
                   ₹{financialTotals.grandTotal.toLocaleString()}
                 </p>
               </div>
               <div className="text-right font-mono tabular-nums text-xs opacity-90">
-                Total Parts Issued: {financialTotals.totalQty} Units across {entries.length} entries
+                {t('totalPartsIssuedLabel')} {financialTotals.totalQty} {t('unitsAcrossPrefix')} {entries.length} {t('entriesWord')}
               </div>
             </div>
           </div>
@@ -2068,31 +2074,31 @@ export function VehicleRegisterView({
           {/* Summary KPI Cards */}
           <div className="rs-reveal rs-stagger-2 grid grid-cols-2 sm:grid-cols-6 gap-4">
             <div className="rs-card-interactive rounded-2xl p-4">
-              <p className="text-xs text-slate-500">Total Entries</p>
+              <p className="text-xs text-slate-500">{t('totalEntriesKpi')}</p>
               <p className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
                 {filteredEntries.length}
               </p>
             </div>
             <div className="rs-card-interactive rounded-2xl p-4">
-              <p className="text-xs text-slate-500">Total Qty</p>
+              <p className="text-xs text-slate-500">{t('totalQty')}</p>
               <p className="mt-1 text-xl font-mono font-bold tabular-nums text-blue-700 dark:text-blue-400">
                 {totals.qty}
               </p>
             </div>
             <div className="rs-card-interactive rounded-2xl p-4">
-              <p className="text-xs text-slate-500">Paid Amount</p>
+              <p className="text-xs text-slate-500">{t('paidAmountKpi')}</p>
               <p className="mt-1 text-xl font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
                 ₹{totals.paidAmt.toLocaleString()}
               </p>
             </div>
             <div className="rs-card-interactive rounded-2xl p-4">
-              <p className="text-xs text-slate-500">Warranty Amount</p>
+              <p className="text-xs text-slate-500">{t('warrantyAmountKpi')}</p>
               <p className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
                 ₹{totals.warrantyAmt.toLocaleString()}
               </p>
             </div>
             <div className="rs-card-interactive rounded-2xl p-4">
-              <p className="text-xs text-slate-500">AMC / FMS</p>
+              <p className="text-xs text-slate-500">{t('amcFmsKpi')}</p>
               <p className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
                 ₹{(totals.amcAmt + totals.fmsAmt).toLocaleString()}
               </p>
@@ -2122,7 +2128,7 @@ export function VehicleRegisterView({
                       <th className="py-3 px-3">{t('partDescription')}</th>
                       <th className="py-3 px-3 text-right whitespace-nowrap">{t('quantity')}</th>
                       <th className="py-3 px-3 whitespace-nowrap">{t('jobCardNumber')}</th>
-                      <th className="py-3 px-3 whitespace-nowrap">FLOOR / OTC</th>
+                      <th className="py-3 px-3 whitespace-nowrap">{t('floorOtcLabel')}</th>
                       <th className="py-3 px-3 text-right whitespace-nowrap">{t('paid')}</th>
                       <th className="py-3 px-3 text-right whitespace-nowrap">{t('warranty')}</th>
                       <th className="py-3 px-3 text-right whitespace-nowrap">{t('amc')}</th>
@@ -2154,11 +2160,11 @@ export function VehicleRegisterView({
                         <td className="py-3 px-3 whitespace-nowrap">
                           {e.issueType === 'OTC' ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                              OTC
+                              {t('otcOption')}
                             </span>
                           ) : e.issueType === 'FLOOR' ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
-                              FLOOR
+                              {t('floorOption')}
                             </span>
                           ) : (
                             <span className="text-xs text-slate-400">—</span>
@@ -2182,8 +2188,8 @@ export function VehicleRegisterView({
                               <button
                                 type="button"
                                 onClick={() => openEditModal(e)}
-                                aria-label="Edit entry"
-                                title="Edit quantity & details (adjusts stock by difference)"
+                                aria-label={t('editEntryAria')}
+                                title={t('editEntryTooltip')}
                                 className="p-1.5 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50"
                               >
                                 <Pencil className="w-4 h-4" />
@@ -2192,7 +2198,7 @@ export function VehicleRegisterView({
                                 type="button"
                                 onClick={() => void onDeleteEntry(e.id, e.vehicleNumber)}
                                 aria-label={t('delete')}
-                                title="Cancel & reverse stock to rack"
+                                title={t('cancelReverseTooltip')}
                                 className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50"
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -2220,7 +2226,7 @@ export function VehicleRegisterView({
               .filter((b) => b.partId === editEntry.partId && b.currentBalance > 0)
               .sort((a, b) => b.currentBalance - a.currentBalance)[0];
         const rackAvail = matchedRackBal?.currentBalance ?? 0;
-        const rackLabel = matchedRackBal?.rackCode ?? editEntry.rackCode ?? 'Auto Rack';
+        const rackLabel = matchedRackBal?.rackCode ?? editEntry.rackCode ?? t('autoRackLabel');
 
         return (
           <div
@@ -2235,7 +2241,7 @@ export function VehicleRegisterView({
               <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                    Edit Job Card Part Issue
+                    {t('editEntryTitle')}
                   </h2>
                   <p className="text-xs font-mono text-slate-500 mt-0.5">
                     {editEntry.partNumber} • {editEntry.description}
@@ -2262,7 +2268,7 @@ export function VehicleRegisterView({
 
                 <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
                   <span className="text-slate-600 dark:text-slate-300">
-                    Rack: <strong>{rackLabel}</strong> (Avail: <strong>{rackAvail}</strong>)
+                    {t('vehRackColon')} <strong>{rackLabel}</strong> ({t('availPrefix')} <strong>{rackAvail}</strong>)
                   </span>
                   <span
                     className={
@@ -2274,10 +2280,10 @@ export function VehicleRegisterView({
                     }
                   >
                     {qtyDelta > 0
-                      ? `Will deduct +${qtyDelta} more`
+                      ? `${t('willDeductMorePrefix')}${qtyDelta} ${t('moreWord')}`
                       : qtyDelta < 0
-                      ? `Will return ${Math.abs(qtyDelta)} to stock`
-                      : 'No stock qty change'}
+                      ? `${t('willReturnStockPrefix')} ${Math.abs(qtyDelta)} ${t('toStockSuffix')}`
+                      : t('noStockQtyChange')}
                   </span>
                 </div>
 
@@ -2323,7 +2329,7 @@ export function VehicleRegisterView({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      {t('quantity')} * (was {editEntry.quantity})
+                      {t('quantity')} * ({t('wasQtyPrefix')} {editEntry.quantity})
                     </label>
                     <input
                       type="number"
@@ -2339,7 +2345,7 @@ export function VehicleRegisterView({
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      FLOOR / OTC
+                      {t('floorOtcLabel')}
                     </label>
                     <select
                       value={editIssueType}
@@ -2348,13 +2354,13 @@ export function VehicleRegisterView({
                       }
                       className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold"
                     >
-                      <option value="FLOOR">FLOOR</option>
-                      <option value="OTC">OTC</option>
+                      <option value="FLOOR">{t('floorOption')}</option>
+                      <option value="OTC">{t('otcOption')}</option>
                     </select>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      Category
+                      {t('vehCategoryCol')}
                     </label>
                     <select
                       value={editCategory}
@@ -2371,7 +2377,7 @@ export function VehicleRegisterView({
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      Unit Price (₹)
+                      {t('unitPriceInrLabel')}
                     </label>
                     <input
                       type="number"
@@ -2426,7 +2432,7 @@ export function VehicleRegisterView({
                   id="daily-print-preview-title"
                   className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate"
                 >
-                  Print Preview — Daily Vehicle Report ({dailyReportDate})
+                  {t('printPreviewDailyTitle')} ({dailyReportDate})
                 </h2>
               </div>
 
@@ -2437,7 +2443,7 @@ export function VehicleRegisterView({
                   className="rs-btn-primary min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>Print / Save PDF</span>
+                  <span>{t('printSavePdfBtn')}</span>
                 </button>
                 <button
                   type="button"
@@ -2445,7 +2451,7 @@ export function VehicleRegisterView({
                   className="min-h-[36px] px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Download Printable Report</span>
+                  <span>{t('downloadPrintableReportBtn')}</span>
                 </button>
                 <button
                   type="button"
@@ -2468,30 +2474,30 @@ export function VehicleRegisterView({
               <div className="bg-white text-slate-900 rounded-xl border border-slate-200 shadow-xs p-5 sm:p-7 space-y-4">
                 <div className="text-center border-b-2 border-slate-300 pb-3 space-y-1">
                   <h3 className="text-lg sm:text-xl font-bold text-slate-900">
-                    RackStock Daily Vehicle Report
+                    {t('dailyVehicleReportTitle')}
                   </h3>
                   <p className="text-xs font-mono text-slate-600">
-                    Date: {dailyReportDate} • Vehicles: {dailyVehicleSummary.rows.length}
+                    {t('vehDatePrefix')} {dailyReportDate} • {t('vehiclesCountLabel')} {dailyVehicleSummary.rows.length}
                   </p>
                 </div>
 
                 {dailyVehicleSummary.rows.length === 0 ? (
                   <p className="py-8 text-center text-sm text-slate-500">
-                    No vehicle part issues recorded for date {dailyReportDate}.
+                    {t('noDailyEntriesForDate')} {dailyReportDate}.
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b-2 border-slate-300 bg-slate-100 text-[11px] font-semibold text-slate-700 uppercase">
-                          <th className="py-2 px-2.5 border border-slate-300 whitespace-nowrap">Date</th>
-                          <th className="py-2 px-2.5 border border-slate-300 whitespace-nowrap">Vehicle Number</th>
-                          <th className="py-2 px-2.5 border border-slate-300 whitespace-nowrap">Job Card Number</th>
-                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">Paid</th>
-                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">Warranty</th>
-                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">AMC</th>
-                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">FMS</th>
-                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">Grand Total</th>
+                          <th className="py-2 px-2.5 border border-slate-300 whitespace-nowrap">{t('date')}</th>
+                          <th className="py-2 px-2.5 border border-slate-300 whitespace-nowrap">{t('vehicleNumber')}</th>
+                          <th className="py-2 px-2.5 border border-slate-300 whitespace-nowrap">{t('jobCardNumber')}</th>
+                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">{t('paid')}</th>
+                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">{t('warranty')}</th>
+                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">{t('amc')}</th>
+                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">{t('fms')}</th>
+                          <th className="py-2 px-2.5 border border-slate-300 text-right whitespace-nowrap">{t('grandTotal')}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2510,7 +2516,7 @@ export function VehicleRegisterView({
                       </tbody>
                       <tfoot>
                         <tr className="bg-slate-100 font-bold">
-                          <td colSpan={3} className="py-2.5 px-2.5 border border-slate-300 text-right uppercase">TOTAL</td>
+                          <td colSpan={3} className="py-2.5 px-2.5 border border-slate-300 text-right uppercase">{t('totalRowLabel')}</td>
                           <td className="py-2.5 px-2.5 border border-slate-300 font-mono text-right text-emerald-700 whitespace-nowrap">₹{dailyVehicleSummary.totals.paid.toLocaleString()}</td>
                           <td className="py-2.5 px-2.5 border border-slate-300 font-mono text-right whitespace-nowrap">₹{dailyVehicleSummary.totals.warranty.toLocaleString()}</td>
                           <td className="py-2.5 px-2.5 border border-slate-300 font-mono text-right whitespace-nowrap">₹{dailyVehicleSummary.totals.amc.toLocaleString()}</td>
@@ -2530,6 +2536,7 @@ export function VehicleRegisterView({
       <BarcodeScannerModal
         isOpen={entryFormOpen && scanningRowIdx !== null}
         t={t}
+        language={language}
         requireDescription={false}
         onClose={() => setScanningRowIdx(null)}
         onScanSuccess={(scanned) => {

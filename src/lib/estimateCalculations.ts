@@ -11,6 +11,11 @@ import type {
   StockBalance,
   VehicleRegisterEntry,
 } from '../types/rackstock.ts';
+import {
+  resolveSupersessionInfo,
+  type PartMatchSource,
+  type SupersessionResolution,
+} from './partLinkingUtils.ts';
 
 /**
  * Rounds currency figures cleanly to 2 decimal places to prevent floating-point drift.
@@ -714,6 +719,8 @@ export function generateEstimateNumber(
 
 export interface PartInventoryDetection {
   matchedPart: Part | null;
+  matchedVia?: PartMatchSource | null;
+  supersession?: SupersessionResolution;
   availableStock: number;
   suggestedRate: number;
   rackSummary: Array<{ rackId: string; rackCode: string; balance: number }>;
@@ -722,7 +729,8 @@ export interface PartInventoryDetection {
 /**
  * Read-only lookup that detects an inventory part by Part Number or Barcode,
  * calculates its current available stock across racks (for reference ONLY),
- * and fetches the most recent recorded selling rate if available.
+ * resolves any superseded/alternate cross-references, and fetches the most recent
+ * recorded selling rate if available.
  *
  * STOCK SAFETY: Pure read-only helper — never mutates inventory or balances.
  */
@@ -734,16 +742,38 @@ export function detectPartFromInventory(
 ): PartInventoryDetection {
   const needle = rawPartNumber.trim().toUpperCase();
   if (!needle) {
-    return { matchedPart: null, availableStock: 0, suggestedRate: 0, rackSummary: [] };
+    return { matchedPart: null, matchedVia: null, availableStock: 0, suggestedRate: 0, rackSummary: [] };
   }
 
-  const matchedPart =
-    parts.find((p) => p.partNumber.trim().toUpperCase() === needle) ??
-    parts.find((p) => p.barcode && p.barcode.trim().toUpperCase() === needle) ??
-    null;
+  const byPartNumber =
+    parts.find((p) => p.partNumber.trim().toUpperCase() === needle) ?? null;
+  const byBarcode =
+    !byPartNumber
+      ? parts.find((p) => p.barcode && p.barcode.trim().toUpperCase() === needle) ?? null
+      : null;
+
+  const matchedPart = byPartNumber ?? byBarcode;
+  const matchedVia: PartMatchSource | null = byPartNumber
+    ? 'partNumber'
+    : byBarcode
+      ? 'barcode'
+      : null;
+
+  const supersession = resolveSupersessionInfo(
+    { part: matchedPart, query: rawPartNumber },
+    parts,
+    balances
+  );
 
   if (!matchedPart) {
-    return { matchedPart: null, availableStock: 0, suggestedRate: 0, rackSummary: [] };
+    return {
+      matchedPart: null,
+      matchedVia: null,
+      supersession,
+      availableStock: 0,
+      suggestedRate: 0,
+      rackSummary: [],
+    };
   }
 
   const partBalances = balances
@@ -785,6 +815,8 @@ export function detectPartFromInventory(
 
   return {
     matchedPart,
+    matchedVia,
+    supersession,
     availableStock,
     suggestedRate,
     rackSummary: partBalances,

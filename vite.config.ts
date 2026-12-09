@@ -128,6 +128,22 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      chunkSizeWarningLimit: 1200,
+      rollupOptions: {
+        output: {
+          manualChunks(id: string): string | undefined {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/firebase/') || id.includes('/@firebase/')) return 'vendor-firebase';
+            if (id.includes('/xlsx/')) return 'vendor-xlsx';
+            if (id.includes('/jspdf/')) return 'vendor-jspdf';
+            if (id.includes('/html5-qrcode/') || id.includes('/barcode-detector/')) return 'vendor-scanner';
+            if (id.includes('/lucide-react/') || id.includes('/motion/')) return 'vendor-ui';
+            return 'vendor-core';
+          },
+        },
+      },
+    },
     server: {
       allowedHosts: true as const,
       hmr: process.env.DISABLE_HMR !== 'true',

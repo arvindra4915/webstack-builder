@@ -6,10 +6,10 @@ import {
   ArrowLeftRight,
   BarChart3,
   Bell,
-  Boxes,
+  ClipboardList,
+  Clock,
   DatabaseBackup,
   FileSpreadsheet,
-  FileText,
   History,
   Layers,
   LayoutDashboard,
@@ -35,13 +35,14 @@ import {
   isPlatformOwnerRole,
   isStoreOperatorRole,
 } from '../lib/inventoryService.ts';
-import type { NavSection, UserProfile, UserRole } from '../types/rackstock.ts';
+import type { Language, NavSection, UserProfile, UserRole } from '../types/rackstock.ts';
 import { RS_EASE } from './MotionPrimitives.tsx';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { NotificationCenter } from './NotificationCenter.tsx';
 
 interface AppShellProps {
   t: (key: TranslationKey) => string;
+  language?: Language;
   activeSection: NavSection;
   onSelectSection: (section: NavSection) => void;
   user: UserProfile;
@@ -51,6 +52,8 @@ interface AppShellProps {
   pendingApprovalsCount?: number;
   pendingStoresCount?: number;
   lowStockCount?: number;
+  lowLubricantCount?: number;
+  deadStockCount?: number;
   syncing: boolean;
   onSyncNow: () => void;
   onOpenScanner: () => void;
@@ -80,10 +83,10 @@ const ALL_NAV_ITEMS: NavItemDef[] = [
   },
   { id: 'dashboard', labelKey: 'navDashboard', icon: LayoutDashboard, group: 'core' },
   { id: 'inventory', labelKey: 'navInventory', icon: Package, group: 'core' },
-  { id: 'racks', labelKey: 'navRacks', icon: Boxes, group: 'core' },
   { id: 'operations', labelKey: 'navOperations', icon: ArrowLeftRight, group: 'core' },
   { id: 'vehicleRegister', labelKey: 'navVehicleRegister', icon: Truck, group: 'core' },
-  { id: 'estimate', labelKey: 'navEstimate', icon: FileText, group: 'core' },
+  { id: 'reorderPo', labelKey: 'navReorderPo', icon: ClipboardList, group: 'core' },
+  { id: 'fsnAgeing', labelKey: 'navFsnAgeing', icon: Clock, group: 'core' },
   { id: 'movements', labelKey: 'navMovements', icon: History, group: 'tools' },
   { id: 'reports', labelKey: 'navReports', icon: BarChart3, group: 'tools' },
   { id: 'excel', labelKey: 'navExcel', icon: FileSpreadsheet, group: 'tools' },
@@ -107,6 +110,7 @@ function roleLabel(role: UserRole, t: (key: TranslationKey) => string): string {
 
 export function AppShell({
   t,
+  language = 'en',
   activeSection,
   onSelectSection,
   user,
@@ -116,6 +120,8 @@ export function AppShell({
   pendingApprovalsCount = 0,
   pendingStoresCount = 0,
   lowStockCount = 0,
+  lowLubricantCount = 0,
+  deadStockCount = 0,
   syncing,
   onSyncNow,
   onOpenScanner: _onOpenScanner,
@@ -225,6 +231,21 @@ export function AppShell({
                               {pendingApprovalsCount}
                             </span>
                           )}
+                          {item.id === 'reorderPo' && lowStockCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                              {lowStockCount}
+                            </span>
+                          )}
+                          {item.id === 'inventory' && lowLubricantCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                              {lowLubricantCount}
+                            </span>
+                          )}
+                          {item.id === 'fsnAgeing' && deadStockCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                              {deadStockCount}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -280,7 +301,7 @@ export function AppShell({
                       onSelectSection(isAdminRole(user.role) ? 'backup' : 'excel')
                     }
                     className="w-full pt-2 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
-                    title="View backup status"
+                    title={t('viewBackupStatus')}
                   >
                     <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
                       <span
@@ -293,7 +314,8 @@ export function AppShell({
                         }`}
                       />
                       <span className="truncate">
-                        Last Backup: {formatRelativeBackupTime(backupStatus.lastBackupAt)}
+                        {t('lastBackupLabel')}{' '}
+                        {formatRelativeBackupTime(backupStatus.lastBackupAt, language)}
                       </span>
                     </span>
                   </button>
@@ -402,9 +424,9 @@ export function AppShell({
             <button
               type="button"
               onClick={() => setDesktopSidebarOpen((prev) => !prev)}
-              aria-label="Toggle Menu Sidebar"
+              aria-label={t('toggleSidebar')}
               className="rs-btn-secondary w-10 h-10 rounded-lg flex items-center justify-center text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 shrink-0"
-              title="Toggle Menu Sidebar"
+              title={t('toggleSidebar')}
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -464,8 +486,10 @@ export function AppShell({
                 className="rs-btn-secondary min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 title={
                   backupStatus.lastBackupAt
-                    ? `Last backup: ${new Date(backupStatus.lastBackupAt).toLocaleString()}`
-                    : 'No JSON or Excel backup downloaded yet'
+                    ? `${t('lastBackupPrefix')} ${new Date(backupStatus.lastBackupAt).toLocaleString(
+                        language === 'hi' ? 'hi-IN' : undefined
+                      )}`
+                    : t('noBackupDownloaded')
                 }
               >
                 <span
@@ -477,7 +501,10 @@ export function AppShell({
                         : 'bg-slate-400'
                   }`}
                 />
-                <span>Backup: {formatRelativeBackupTime(backupStatus.lastBackupAt)}</span>
+                <span>
+                  {t('backupShortPrefix')}{' '}
+                  {formatRelativeBackupTime(backupStatus.lastBackupAt, language)}
+                </span>
               </button>
             )}
 
@@ -489,7 +516,7 @@ export function AppShell({
                   className="rs-btn-primary min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Unlock</span>
+                  <span>{t('unlockBtn')}</span>
                 </button>
               )
             ) : (
@@ -497,8 +524,8 @@ export function AppShell({
                 <button
                   type="button"
                   onClick={onLockSession}
-                  aria-label="Lock session"
-                  title="Lock session (Read-Only)"
+                  aria-label={t('lockSession')}
+                  title={t('lockSessionReadOnly')}
                   className="rs-btn-secondary w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 shrink-0"
                 >
                   <Lock className="w-4 h-4" />
@@ -545,7 +572,7 @@ export function AppShell({
           <div className="bg-blue-50/95 dark:bg-blue-950/60 border-b border-blue-200/80 dark:border-blue-900 px-3 sm:px-5 py-2.5 text-xs text-blue-950 dark:text-blue-200 flex items-center justify-between gap-3 print:hidden">
             <span className="inline-flex items-center gap-2 font-medium">
               <Lock className="w-3.5 h-3.5 shrink-0" />
-              <span>Session locked (Read-Only Mode). Re-enter your PIN to edit stock or settings.</span>
+              <span>{t('sessionLockedBanner')}</span>
             </span>
             {onOpenUnlockModal && (
               <button
@@ -553,7 +580,7 @@ export function AppShell({
                 onClick={onOpenUnlockModal}
                 className="px-3 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-150 ease-out active:scale-[0.985]"
               >
-                Unlock
+                {t('unlockBtn')}
               </button>
             )}
           </div>
@@ -565,7 +592,7 @@ export function AppShell({
             <div className="flex items-center gap-2 min-w-0">
               <DatabaseBackup className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
               <span>
-                Inventory updated since last backup ({formatRelativeBackupTime(backupStatus.lastBackupAt)}).
+                {t('backupBannerPrefix')} ({formatRelativeBackupTime(backupStatus.lastBackupAt, language)}).
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -575,7 +602,7 @@ export function AppShell({
                   onClick={() => onSelectSection('backup')}
                   className="px-2.5 py-1 rounded-lg bg-amber-600/15 hover:bg-amber-600/25 text-amber-950 dark:text-amber-100 font-semibold transition-colors"
                 >
-                  JSON Backup
+                  {t('jsonBackupBtn')}
                 </button>
               )}
               <button
@@ -583,12 +610,12 @@ export function AppShell({
                 onClick={() => onSelectSection('excel')}
                 className="px-2.5 py-1 rounded-lg border border-amber-300/80 dark:border-amber-800 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 font-medium transition-colors"
               >
-                Excel Export
+                {t('excelExportBtn')}
               </button>
               <button
                 type="button"
                 onClick={() => setBackupBannerDismissed(true)}
-                aria-label="Dismiss backup reminder"
+                aria-label={t('dismissBackupReminder')}
                 className="p-1 rounded-md text-amber-700 dark:text-amber-400 hover:bg-amber-200/50 dark:hover:bg-amber-900/40"
               >
                 <X className="w-3.5 h-3.5" />
@@ -761,6 +788,17 @@ export function AppShell({
                         {item.id === 'users' && pendingApprovalsCount > 0 && (
                           <span className="px-2 py-0.5 rounded-md bg-amber-600 text-white text-xs font-mono tabular-nums font-bold">
                             {pendingApprovalsCount}
+                          </span>
+                        )}
+                        {item.id === 'reorderPo' && lowStockCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-600 text-white text-xs font-mono tabular-nums font-bold">
+                            {lowStockCount}
+                          </span>
+                        )}
+
+                        {item.id === 'fsnAgeing' && deadStockCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-xs font-mono tabular-nums font-bold">
+                            {deadStockCount}
                           </span>
                         )}
                       </button>

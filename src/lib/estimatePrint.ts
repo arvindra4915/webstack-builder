@@ -352,8 +352,10 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
  */
 export function buildEstimatePrintableHtml(
   estimate: Estimate,
-  branding: EstimateBranding
+  branding: EstimateBranding,
+  language: 'en' | 'hi' = 'en'
 ): string {
+  const isHi = language === 'hi';
   const breakdown = buildEstimatePdfBreakdown(estimate);
   const companyName = sanitizeCompanyName(branding.companyName);
   const address = sanitizeCompanyAddress(branding.address);
@@ -364,9 +366,33 @@ export function buildEstimatePrintableHtml(
   const formattedDate = formatDisplayDate(estimate.estimateDate);
 
   const contactParts = [
-    mobile ? `Contact: ${escapeHtml(mobile)}` : '',
+    mobile ? `${isHi ? 'संपर्क:' : 'Contact:'} ${escapeHtml(mobile)}` : '',
     effectiveGstin ? `GSTIN: ${escapeHtml(effectiveGstin)}` : '',
   ].filter(Boolean);
+
+  const localizeSummaryLabel = (rawLabel: string): string => {
+    if (!isHi) return rawLabel;
+    if (rawLabel === 'Parts Total') return 'पार्ट्स कुल';
+    if (rawLabel.startsWith('Computer Charges')) {
+      return rawLabel.replace('Computer Charges', 'कंप्यूटर शुल्क').replace('(GST ', '(जीएसटी ');
+    }
+    if (rawLabel.startsWith('Labour Charges')) {
+      return rawLabel.replace('Labour Charges', 'लेबर शुल्क').replace('(GST ', '(जीएसटी ');
+    }
+    if (rawLabel.startsWith('Other Charges')) {
+      return rawLabel.replace('Other Charges', 'अन्य शुल्क').replace('(GST ', '(जीएसटी ');
+    }
+    if (rawLabel.includes('(GST ')) {
+      return rawLabel.replace('(GST ', '(जीएसटी ');
+    }
+    if (rawLabel === 'Discount') return 'छूट';
+    if (rawLabel === 'Net Subtotal') return 'शुद्ध उप-योग';
+    if (rawLabel === 'Non-Taxable Amount') return 'गैर-कर योग्य राशि';
+    if (rawLabel === 'Taxable Amount') return 'कर योग्य राशि';
+    if (rawLabel === 'Total GST') return 'कुल जीएसटी';
+    if (rawLabel === 'GRAND TOTAL') return 'कुल योग';
+    return rawLabel;
+  };
 
   const itemRowsHtml = breakdown.items
     .map((item) => {
@@ -392,8 +418,9 @@ export function buildEstimatePrintableHtml(
   const summaryRowsHtml = breakdown.summaryRows
     .map((row) => {
       const valHtml = escapeHtml(row.value.replace(/^Rs\.\s*/, '₹'));
+      const localizedLabel = localizeSummaryLabel(row.label);
       if (row.grand) {
-        return `<tr class="grand"><td>${escapeHtml(row.label)}</td><td class="num mono">${valHtml}</td></tr>`;
+        return `<tr class="grand"><td>${escapeHtml(localizedLabel)}</td><td class="num mono">${valHtml}</td></tr>`;
       }
       const cls = [
         row.dividerBefore ? 'divider-top' : '',
@@ -402,7 +429,7 @@ export function buildEstimatePrintableHtml(
       ]
         .filter(Boolean)
         .join(' ');
-      return `<tr class="${cls}"><td>${escapeHtml(row.label)}</td><td class="num mono">${valHtml}</td></tr>`;
+      return `<tr class="${cls}"><td>${escapeHtml(localizedLabel)}</td><td class="num mono">${valHtml}</td></tr>`;
     })
     .join('');
 
@@ -412,12 +439,13 @@ export function buildEstimatePrintableHtml(
     .filter(Boolean);
   const termsHtml = termsLines.map((line) => `<li>${escapeHtml(line)}</li>`).join('');
 
+  const docWord = isHi ? 'एस्टिमेट' : 'Estimate';
   const pageTitle = companyName
-    ? `Estimate ${escapeHtml(estimate.estimateNumber)} — ${escapeHtml(companyName)}`
-    : `Estimate ${escapeHtml(estimate.estimateNumber)}`;
+    ? `${docWord} ${escapeHtml(estimate.estimateNumber)} — ${escapeHtml(companyName)}`
+    : `${docWord} ${escapeHtml(estimate.estimateNumber)}`;
 
   return `<!doctype html>
-<html lang="en">
+<html lang="${isHi ? 'hi' : 'en'}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -694,7 +722,7 @@ export function buildEstimatePrintableHtml(
   <div class="sheet">
     <div class="header">
       <div class="brand-wrap">
-        ${logoDataUrl ? `<img class="brand-logo" src="${logoDataUrl}" alt="${escapeHtml(companyName || 'Workshop Logo')}" />` : ''}
+        ${logoDataUrl ? `<img class="brand-logo" src="${logoDataUrl}" alt="${escapeHtml(companyName || (isHi ? 'वर्कशॉप लोगो' : 'Workshop Logo'))}" />` : ''}
         <div class="brand-text">
           ${companyName ? `<h1>${escapeHtml(companyName)}</h1>` : ''}
           ${address ? `<div class="brand-line">${escapeHtml(address)}</div>` : ''}
@@ -702,23 +730,23 @@ export function buildEstimatePrintableHtml(
         </div>
       </div>
       <div class="doc-meta">
-        <div class="doc-title">ESTIMATE</div>
+        <div class="doc-title">${isHi ? 'एस्टिमेट' : 'ESTIMATE'}</div>
         <table class="meta-table">
-          <tr><td>Estimate No:</td><td class="mono">${escapeHtml(estimate.estimateNumber)}</td></tr>
-          <tr><td>Date:</td><td class="mono">${escapeHtml(formattedDate)}</td></tr>
-          ${estimate.revisionNumber > 1 ? `<tr><td>Revision:</td><td class="mono">Rev ${estimate.revisionNumber}</td></tr>` : ''}
+          <tr><td>${isHi ? 'एस्टिमेट क्र.:' : 'Estimate No:'}</td><td class="mono">${escapeHtml(estimate.estimateNumber)}</td></tr>
+          <tr><td>${isHi ? 'तिथि:' : 'Date:'}</td><td class="mono">${escapeHtml(formattedDate)}</td></tr>
+          ${estimate.revisionNumber > 1 ? `<tr><td>${isHi ? 'संशोधन:' : 'Revision:'}</td><td class="mono">${isHi ? 'संशोधन' : 'Rev'} ${estimate.revisionNumber}</td></tr>` : ''}
         </table>
       </div>
     </div>
 
     <div class="info-bar">
       <div class="info-cell">
-        <div class="info-label">Customer Details</div>
+        <div class="info-label">${isHi ? 'ग्राहक विवरण' : 'Customer Details'}</div>
         <div class="info-val">${escapeHtml(estimate.customerName)}</div>
-        ${estimate.customerMobile ? `<div class="info-sub mono">Contact: ${escapeHtml(estimate.customerMobile)}</div>` : ''}
+        ${estimate.customerMobile ? `<div class="info-sub mono">${isHi ? 'संपर्क:' : 'Contact:'} ${escapeHtml(estimate.customerMobile)}</div>` : ''}
       </div>
       <div class="info-cell">
-        <div class="info-label">Vehicle Registration Number</div>
+        <div class="info-label">${isHi ? 'वाहन पंजीकरण नंबर' : 'Vehicle Registration Number'}</div>
         <div class="info-val mono">${escapeHtml(estimate.vehicleNumber)}</div>
       </div>
     </div>
@@ -726,13 +754,13 @@ export function buildEstimatePrintableHtml(
     <table class="parts-table">
       <thead>
         <tr>
-          <th class="center" style="width:38px">S. No.</th>
-          <th style="width:128px">Part Number</th>
-          <th>Description</th>
-          <th class="num" style="width:48px">Qty</th>
-          <th class="num" style="width:88px">Rate</th>
-          <th class="num" style="width:86px">GST</th>
-          <th class="num" style="width:98px">Amount</th>
+          <th class="center" style="width:38px">${isHi ? 'क्र.' : 'S. No.'}</th>
+          <th style="width:128px">${isHi ? 'पार्ट नंबर' : 'Part Number'}</th>
+          <th>${isHi ? 'विवरण' : 'Description'}</th>
+          <th class="num" style="width:48px">${isHi ? 'मात्रा' : 'Qty'}</th>
+          <th class="num" style="width:88px">${isHi ? 'दर' : 'Rate'}</th>
+          <th class="num" style="width:86px">${isHi ? 'जीएसटी' : 'GST'}</th>
+          <th class="num" style="width:98px">${isHi ? 'राशि' : 'Amount'}</th>
         </tr>
       </thead>
       <tbody>
@@ -748,7 +776,7 @@ export function buildEstimatePrintableHtml(
       </div>
       ${
         estimate.notes
-          ? `<div class="notes-box"><div class="notes-title">Remarks / Notes</div><div>${escapeHtml(estimate.notes)}</div></div>`
+          ? `<div class="notes-box"><div class="notes-title">${isHi ? 'टिप्पणी / नोट्स' : 'Remarks / Notes'}</div><div>${escapeHtml(estimate.notes)}</div></div>`
           : ''
       }
     </div>
@@ -756,7 +784,7 @@ export function buildEstimatePrintableHtml(
     ${
       termsHtml
         ? `<div class="terms">
-      <h3>Terms &amp; Conditions</h3>
+      <h3>${isHi ? 'नियम और शर्तें' : 'Terms &amp; Conditions'}</h3>
       <ol>${termsHtml}</ol>
     </div>`
         : ''
@@ -764,17 +792,17 @@ export function buildEstimatePrintableHtml(
 
     <div class="signatures">
       <div class="sig-box">
-        <strong>Customer Signature</strong>
+        <strong>${isHi ? 'ग्राहक के हस्ताक्षर' : 'Customer Signature'}</strong>
       </div>
       <div class="sig-box">
-        <strong>Authorized Signature</strong>
-        ${companyName ? `<span>For ${escapeHtml(companyName)}</span>` : ''}
+        <strong>${isHi ? 'अधिकृत हस्ताक्षर' : 'Authorized Signature'}</strong>
+        ${companyName ? `<span>${isHi ? 'कृते:' : 'For'} ${escapeHtml(companyName)}</span>` : ''}
       </div>
     </div>
 
     <div class="doc-footer">
-      <span>Estimate No: <strong class="mono">${escapeHtml(estimate.estimateNumber)}</strong></span>
-      <span>Vehicle: <strong class="mono">${escapeHtml(estimate.vehicleNumber)}</strong></span>
+      <span>${isHi ? 'एस्टिमेट क्र.:' : 'Estimate No:'} <strong class="mono">${escapeHtml(estimate.estimateNumber)}</strong></span>
+      <span>${isHi ? 'वाहन:' : 'Vehicle:'} <strong class="mono">${escapeHtml(estimate.vehicleNumber)}</strong></span>
     </div>
   </div>
 </body>

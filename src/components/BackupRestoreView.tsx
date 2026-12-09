@@ -11,6 +11,7 @@ import type { ValidatedBackupResult } from '../lib/backupValidation.ts';
 import { isAdminRole } from '../lib/inventoryService.ts';
 import type {
   BackupSnapshot,
+  Language,
   Movement,
   Part,
   Rack,
@@ -21,6 +22,7 @@ import type {
 
 interface BackupRestoreViewProps {
   t: (key: TranslationKey) => string;
+  language?: Language;
   currentUser: UserProfile;
   parts: Part[];
   racks: Rack[];
@@ -35,6 +37,7 @@ interface BackupRestoreViewProps {
 
 export function BackupRestoreView({
   t,
+  language = 'en',
   currentUser,
   parts,
   racks,
@@ -123,7 +126,11 @@ export function BackupRestoreView({
       const result = await validateAndParseBackupJson(text);
       setValidatedBackup(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('invalidBackupError'));
+      if (language === 'hi') {
+        setError(t('invalidBackupError'));
+      } else {
+        setError(err instanceof Error ? err.message : t('invalidBackupError'));
+      }
       setValidatedBackup(null);
     } finally {
       if (fileRef.current) fileRef.current.value = '';
@@ -161,9 +168,9 @@ export function BackupRestoreView({
               }`}
             />
             <span className="text-slate-600 dark:text-slate-300">
-              Last Backup:{' '}
+              {t('lastBackupLabel')}{' '}
               <strong className="font-semibold text-slate-900 dark:text-slate-100">
-                {formatRelativeBackupTime(backupStatus.lastBackupAt)}
+                {formatRelativeBackupTime(backupStatus.lastBackupAt, language)}
               </strong>
             </span>
           </div>
@@ -177,7 +184,7 @@ export function BackupRestoreView({
               <h2 className="text-base font-display font-semibold">{t('backupExportTitle')}</h2>
               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                SHA-256 Signed
+                {t('sha256SignedBadge')}
               </span>
             </div>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -196,7 +203,7 @@ export function BackupRestoreView({
               className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
             >
               <Download className="w-4 h-4" aria-hidden="true" />
-              <span>{exporting ? 'Signing Backup...' : t('downloadBackupBtn')}</span>
+              <span>{exporting ? t('signingBackupText') : t('downloadBackupBtn')}</span>
             </button>
           </div>
         </section>
@@ -245,12 +252,12 @@ export function BackupRestoreView({
             {validatedBackup.checksumVerified ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-semibold">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                SHA-256 Integrity Verified
+                {t('sha256VerifiedBadge')}
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs font-medium">
                 <ShieldAlert className="w-3.5 h-3.5" />
-                Legacy Backup (Schema Validated)
+                {t('legacyBackupBadge')}
               </span>
             )}
           </div>

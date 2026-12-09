@@ -1,15 +1,17 @@
 import type {
   Estimate,
+  LubricantDrum,
   Movement,
   Part,
   PendingOfflineOp,
+  PoDraftSnapshot,
   Rack,
   StockBalance,
   VehicleRegisterEntry,
 } from '../types/rackstock.ts';
 
 export const RACKSTOCK_IDB_NAME = 'rackstock_inventory_idb_v1';
-export const RACKSTOCK_IDB_VERSION = 1;
+export const RACKSTOCK_IDB_VERSION = 3;
 export const LOCAL_STORAGE_QUOTA_BYTES = 5 * 1024 * 1024; // Standard 5 MB browser LocalStorage ceiling
 
 export type BulkStoreName =
@@ -19,9 +21,23 @@ export type BulkStoreName =
   | 'movements'
   | 'vehicleEntries'
   | 'estimates'
-  | 'offlineQueue';
+  | 'offlineQueue'
+  | 'poDrafts'
+  | 'lubricantDrums';
 
 export const BULK_STORE_NAMES: readonly BulkStoreName[] = [
+  'parts',
+  'racks',
+  'stockBalances',
+  'movements',
+  'vehicleEntries',
+  'estimates',
+  'offlineQueue',
+  'poDrafts',
+  'lubricantDrums',
+] as const;
+
+const CACHE_ONLY_STORE_NAMES: readonly BulkStoreName[] = [
   'parts',
   'racks',
   'stockBalances',
@@ -86,6 +102,8 @@ const STORE_LABELS: Record<BulkStoreName, string> = {
   vehicleEntries: 'Vehicle Register Logs',
   estimates: 'Estimates',
   offlineQueue: 'Offline Sync Queue',
+  poDrafts: 'PO Drafts',
+  lubricantDrums: 'Lubricants & Drums',
 };
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -334,6 +352,81 @@ export async function readOfflineQueueFromIdb(
   return readOrgCollectionFromIdb<PendingOfflineOp>(organizationId, 'offlineQueue');
 }
 
+export async function readPoDraftsFromIdb(
+  organizationId: string
+): Promise<PoDraftSnapshot[]> {
+  const list = await readOrgCollectionFromIdb<PoDraftSnapshot>(organizationId, 'poDrafts');
+  return list.sort((a, b) => (b.createdAtIso ?? '').localeCompare(a.createdAtIso ?? ''));
+}
+
+export async function savePoDraftToIdb(
+  organizationId: string,
+  draft: PoDraftSnapshot
+): Promise<PoDraftSnapshot[]> {
+  const existing = await readPoDraftsFromIdb(organizationId);
+  const filtered = existing.filter((d) => d.id !== draft.id);
+  const next = [draft, ...filtered].sort((a, b) =>
+    (b.createdAtIso ?? '').localeCompare(a.createdAtIso ?? '')
+  );
+  await saveOrgCollectionToIdb(organizationId, 'poDrafts', next);
+  return next;
+}
+
+export async function deletePoDraftFromIdb(
+  organizationId: string,
+  draftId: string
+): Promise<PoDraftSnapshot[]> {
+  const existing = await readPoDraftsFromIdb(organizationId);
+  const next = existing.filter((d) => d.id !== draftId);
+  await saveOrgCollectionToIdb(organizationId, 'poDrafts', next);
+  return next;
+}
+
+export async function readLubricantDrumsFromIdb(
+  organizationId: string
+): Promise<LubricantDrum[]> {
+  const list = await readOrgCollectionFromIdb<LubricantDrum>(organizationId, 'lubricantDrums');
+  return list.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'ACTIVE' ? -1 : 1;
+    return (b.updatedAtIso ?? b.createdAtIso ?? '').localeCompare(
+      a.updatedAtIso ?? a.createdAtIso ?? ''
+    );
+  });
+}
+
+export async function saveLubricantDrumToIdb(
+  organizationId: string,
+  drum: LubricantDrum
+): Promise<LubricantDrum[]> {
+  const existing = await readLubricantDrumsFromIdb(organizationId);
+  const filtered = existing.filter((d) => d.id !== drum.id);
+  const next = [drum, ...filtered].sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'ACTIVE' ? -1 : 1;
+    return (b.updatedAtIso ?? b.createdAtIso ?? '').localeCompare(
+      a.updatedAtIso ?? a.createdAtIso ?? ''
+    );
+  });
+  await saveOrgCollectionToIdb(organizationId, 'lubricantDrums', next);
+  return next;
+}
+
+export async function saveLubricantDrumsToIdb(
+  organizationId: string,
+  drums: readonly LubricantDrum[]
+): Promise<void> {
+  await saveOrgCollectionToIdb(organizationId, 'lubricantDrums', drums);
+}
+
+export async function deleteLubricantDrumFromIdb(
+  organizationId: string,
+  drumId: string
+): Promise<LubricantDrum[]> {
+  const existing = await readLubricantDrumsFromIdb(organizationId);
+  const next = existing.filter((d) => d.id !== drumId);
+  await saveOrgCollectionToIdb(organizationId, 'lubricantDrums', next);
+  return next;
+}
+
 export async function clearOrgIdbCache(organizationId: string): Promise<void> {
   const cleanOrg = organizationId.trim();
   if (!cleanOrg) return;
@@ -343,8 +436,8 @@ export async function clearOrgIdbCache(organizationId: string): Promise<void> {
 
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction([...BULK_STORE_NAMES, 'meta'], 'readwrite');
-      for (const storeName of BULK_STORE_NAMES) {
+      const tx = db.transaction([...CACHE_ONLY_STORE_NAMES, 'meta'], 'readwrite');
+      for (const storeName of CACHE_ONLY_STORE_NAMES) {
         const store = tx.objectStore(storeName);
         const orgIndex = store.index('organizationId');
         const keysReq = orgIndex.getAllKeys(IDBKeyRange.only(cleanOrg));
@@ -355,13 +448,9 @@ export async function clearOrgIdbCache(organizationId: string): Promise<void> {
         };
       }
       const metaStore = tx.objectStore('meta');
-      const metaIndex = metaStore.index('organizationId');
-      const metaKeysReq = metaIndex.getAllKeys(IDBKeyRange.only(cleanOrg));
-      metaKeysReq.onsuccess = () => {
-        for (const key of metaKeysReq.result ?? []) {
-          metaStore.delete(key);
-        }
-      };
+      for (const storeName of CACHE_ONLY_STORE_NAMES) {
+        metaStore.delete(makeMetaKey(cleanOrg, storeName));
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
       tx.onabort = () => resolve();

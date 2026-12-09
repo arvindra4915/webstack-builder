@@ -6,6 +6,11 @@ import {
   sanitizeRackCode,
   sanitizeTextInput,
 } from './inputSanitizer.ts';
+import {
+  normalizePartCode,
+  parseAlternatePartNosInput,
+  sanitizeCompatibleModels,
+} from './partLinkingUtils.ts';
 
 export const MAX_BACKUP_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
 export const MAX_BACKUP_RECORDS_PER_COLLECTION = 50_000;
@@ -208,6 +213,14 @@ export async function validateAndParseBackupJson(rawText: string): Promise<Valid
       category: sanitizeTextInput(p.category, { maxLength: 80 }),
       unit: sanitizeTextInput(p.unit, { maxLength: 24 }) || 'PCS',
       partMinStock,
+      ...(p.supersededBy !== undefined ? { supersededBy: normalizePartCode(p.supersededBy) } : {}),
+      ...(p.replacesPartNo !== undefined ? { replacesPartNo: normalizePartCode(p.replacesPartNo) } : {}),
+      ...(p.alternatePartNos !== undefined
+        ? { alternatePartNos: parseAlternatePartNosInput(p.alternatePartNos, partNumber) }
+        : {}),
+      ...(p.compatibleModels !== undefined
+        ? { compatibleModels: sanitizeCompatibleModels(p.compatibleModels) }
+        : {}),
     });
   }
 

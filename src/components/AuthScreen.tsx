@@ -284,7 +284,7 @@ export function AuthScreen({
               </p>
               {registrationRequest?.rejectionReason && (
                 <div className="p-3.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-800 dark:text-rose-300 text-left">
-                  <span className="font-semibold">Reason: </span>
+                  <span className="font-semibold">{t('reasonLabel')} </span>
                   {registrationRequest.rejectionReason}
                 </div>
               )}
@@ -407,7 +407,7 @@ export function AuthScreen({
                     <UserCheck className="w-5 h-5 text-blue-700 dark:text-blue-400 shrink-0 mt-0.5" />
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-blue-900 dark:text-blue-200">
-                        Remembered Session Ready
+                        {t('rememberedSessionReady')}
                       </p>
                       <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
                         {rememberedSession.displayName} ({rememberedSession.email})
@@ -420,7 +420,9 @@ export function AuthScreen({
                     onClick={onContinueRemembered}
                     className="rs-btn-primary w-full min-h-[42px] px-4 py-2 rounded-xl text-white text-sm font-medium inline-flex items-center justify-center gap-2 disabled:opacity-60"
                   >
-                    <span>Continue as {rememberedSession.displayName}</span>
+                    <span>
+                      {t('continueAsUser')} {rememberedSession.displayName}
+                    </span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                   {onForgetRemembered && (
@@ -429,7 +431,7 @@ export function AuthScreen({
                       onClick={onForgetRemembered}
                       className="w-full text-center text-[11px] font-medium text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors"
                     >
-                      Switch account / Sign out remembered session
+                      {t('switchAccountSignOut')}
                     </button>
                   )}
                 </div>
@@ -506,21 +508,21 @@ export function AuthScreen({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Email ID / User ID
+                    {t('emailUserIdLabel')}
                   </label>
                   <input
                     type="email"
                     required
                     value={emailInput}
                     onChange={(e) => setEmailInput(e.target.value)}
-                    placeholder="user@example.com"
+                    placeholder={t('emailUserIdPlaceholder')}
                     className="rs-input w-full min-h-[44px] px-3.5 py-2 rounded-lg text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Password
+                    {t('passwordLabel')}
                   </label>
                   <div className="relative">
                     <input
@@ -535,7 +537,7 @@ export function AuthScreen({
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-label={showPassword ? t('hidePassword') : t('showPassword')}
                       className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors duration-150"
                     >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -552,7 +554,7 @@ export function AuthScreen({
                         onChange={(e) => setRememberLogin(e.target.checked)}
                         className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                       />
-                      <span>Remember Login</span>
+                      <span>{t('rememberLoginLabel')}</span>
                     </label>
                   </div>
                 )}
@@ -580,8 +582,8 @@ export function AuthScreen({
                     className="text-blue-700 dark:text-blue-400 font-medium hover:underline"
                   >
                     {mode === 'registerStore'
-                      ? 'Already have an account? Sign In'
-                      : 'New business? Register your store'}
+                      ? t('alreadyHaveAccountSignIn')
+                      : t('newBusinessRegisterStore')}
                   </button>
 
                   {mode === 'login' && (
@@ -590,7 +592,7 @@ export function AuthScreen({
                       onClick={() => onGoogleSignIn(rememberLogin)}
                       className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:underline transition-colors"
                     >
-                      Or use Google
+                      {t('orUseGoogle')}
                     </button>
                   )}
                 </div>

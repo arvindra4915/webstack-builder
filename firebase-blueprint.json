@@ -345,6 +345,33 @@
         "partMinStock": {
           "type": "number"
         },
+        "unitPrice": {
+          "type": "number"
+        },
+        "lastIssuedDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "supersededBy": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "replacesPartNo": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "alternatePartNos": {
+          "type": "array",
+          "maxItems": 25,
+          "items": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "compatibleModels": {
+          "type": "string",
+          "maxLength": 300
+        },
         "createdBy": {
           "type": "string",
           "maxLength": 128,

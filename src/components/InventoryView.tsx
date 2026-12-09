@@ -1,6 +1,8 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
+  AlertTriangle,
+  ArrowRightLeft,
   Camera,
   Pencil,
   Plus,
@@ -11,10 +13,16 @@ import {
 import type { TranslationKey } from '../i18n/translations.ts';
 import { computeStockStatus, makeIdempotencyKey } from '../lib/inventoryService.ts';
 import {
+  formatAlternatePartNos,
+  partMatchesSearchQuery,
+  resolveSupersessionInfo,
+} from '../lib/partLinkingUtils.ts';
+import {
   BarcodeScannerModal,
   type ScannedBarcodePayload,
 } from './BarcodeScannerModal.tsx';
 import type {
+  Language,
   Part,
   Rack,
   StockBalance,
@@ -23,6 +31,7 @@ import type {
 
 interface InventoryViewProps {
   t: (key: TranslationKey) => string;
+  language?: Language;
   parts: Part[];
   racks: Rack[];
   balances: StockBalance[];
@@ -40,6 +49,12 @@ interface InventoryViewProps {
     category: string;
     unit: string;
     partMinStock: number;
+    unitPrice?: number;
+    lastIssuedDate?: string;
+    supersededBy?: string;
+    replacesPartNo?: string;
+    alternatePartNos?: string[] | string;
+    compatibleModels?: string;
     rackId?: string;
     openingQuantity?: number;
     rackMinStock?: number;
@@ -53,10 +68,12 @@ interface InventoryViewProps {
     partId: string,
     rackId?: string
   ) => void;
+  onQuickAddRack?: () => void;
 }
 
 export function InventoryView({
   t,
+  language = 'en',
   parts,
   racks,
   balances,
@@ -71,6 +88,7 @@ export function InventoryView({
   onDeleteBalance,
   onUpdateRackMin,
   onJumpOperation,
+  onQuickAddRack,
 }: InventoryViewProps) {
   const [viewMode, setViewMode] = useState<'locator' | 'ledger'>('locator');
   const [rackFilter, setRackFilter] = useState<string>('');
@@ -86,6 +104,12 @@ export function InventoryView({
   const [category, setCategory] = useState('');
   const [unit, setUnit] = useState('PCS');
   const [partMinStock, setPartMinStock] = useState('0');
+  const [unitPriceText, setUnitPriceText] = useState('');
+  const [lastIssuedDate, setLastIssuedDate] = useState('');
+  const [supersededBy, setSupersededBy] = useState('');
+  const [replacesPartNo, setReplacesPartNo] = useState('');
+  const [alternatePartNosText, setAlternatePartNosText] = useState('');
+  const [compatibleModels, setCompatibleModels] = useState('');
   const [selectedRackId, setSelectedRackId] = useState('');
   const [openingQuantity, setOpeningQuantity] = useState('0');
   const [rackMinStock, setRackMinStock] = useState('0');
@@ -140,7 +164,37 @@ export function InventoryView({
       setCategory(matchedExistingPart.category);
     }
     if (unit === 'PCS' && matchedExistingPart.unit) setUnit(matchedExistingPart.unit);
-  }, [matchedExistingPart, description, barcode, category, unit]);
+    if (!supersededBy.trim() && matchedExistingPart.supersededBy) {
+      setSupersededBy(matchedExistingPart.supersededBy);
+    }
+    if (!replacesPartNo.trim() && matchedExistingPart.replacesPartNo) {
+      setReplacesPartNo(matchedExistingPart.replacesPartNo);
+    }
+    if (!alternatePartNosText.trim() && matchedExistingPart.alternatePartNos?.length) {
+      setAlternatePartNosText(formatAlternatePartNos(matchedExistingPart.alternatePartNos));
+    }
+    if (!compatibleModels.trim() && matchedExistingPart.compatibleModels) {
+      setCompatibleModels(matchedExistingPart.compatibleModels);
+    }
+    if (!unitPriceText.trim() && (matchedExistingPart.unitPrice ?? matchedExistingPart.sellingRate)) {
+      setUnitPriceText(String(matchedExistingPart.unitPrice ?? matchedExistingPart.sellingRate));
+    }
+    if (!lastIssuedDate.trim() && matchedExistingPart.lastIssuedDate) {
+      setLastIssuedDate(matchedExistingPart.lastIssuedDate);
+    }
+  }, [
+    matchedExistingPart,
+    description,
+    barcode,
+    category,
+    unit,
+    supersededBy,
+    replacesPartNo,
+    alternatePartNosText,
+    compatibleModels,
+    unitPriceText,
+    lastIssuedDate,
+  ]);
 
   const handlePartFormScanSuccess = (scanned: ScannedBarcodePayload) => {
     // Strict Android RackStock behavior: fill ONLY Part Number & Description.
@@ -166,6 +220,12 @@ export function InventoryView({
     setCategory('');
     setUnit('PCS');
     setPartMinStock('0');
+    setUnitPriceText('');
+    setLastIssuedDate('');
+    setSupersededBy('');
+    setReplacesPartNo('');
+    setAlternatePartNosText('');
+    setCompatibleModels('');
     setSelectedRackId(activeRacks[0]?.id ?? '');
     setOpeningQuantity('0');
     setRackMinStock('0');
@@ -185,6 +245,18 @@ export function InventoryView({
     setCategory(part.category);
     setUnit(part.unit);
     setPartMinStock(String(part.partMinStock));
+    setUnitPriceText(
+      part.unitPrice !== undefined && part.unitPrice > 0
+        ? String(part.unitPrice)
+        : part.sellingRate !== undefined && part.sellingRate > 0
+          ? String(part.sellingRate)
+          : ''
+    );
+    setLastIssuedDate(part.lastIssuedDate ?? '');
+    setSupersededBy(part.supersededBy ?? '');
+    setReplacesPartNo(part.replacesPartNo ?? '');
+    setAlternatePartNosText(formatAlternatePartNos(part.alternatePartNos));
+    setCompatibleModels(part.compatibleModels ?? '');
     setSelectedRackId('');
     setOpeningQuantity('0');
     setRackMinStock('0');
@@ -207,6 +279,18 @@ export function InventoryView({
     setCategory(part.category);
     setUnit(part.unit);
     setPartMinStock(String(part.partMinStock));
+    setUnitPriceText(
+      part.unitPrice !== undefined && part.unitPrice > 0
+        ? String(part.unitPrice)
+        : part.sellingRate !== undefined && part.sellingRate > 0
+          ? String(part.sellingRate)
+          : ''
+    );
+    setLastIssuedDate(part.lastIssuedDate ?? '');
+    setSupersededBy(part.supersededBy ?? '');
+    setReplacesPartNo(part.replacesPartNo ?? '');
+    setAlternatePartNosText(formatAlternatePartNos(part.alternatePartNos));
+    setCompatibleModels(part.compatibleModels ?? '');
     setSelectedRackId(unstockedRack?.id ?? activeRacks[0]?.id ?? '');
     setOpeningQuantity('1');
     setRackMinStock('0');
@@ -227,14 +311,15 @@ export function InventoryView({
     return 'text-emerald-700 dark:text-emerald-400';
   };
 
-  // Filtered Part Locator groups (O(N + M) multi-rack breakdown per Part Number)
+  // Filtered Part Locator groups (O(N + M) multi-rack breakdown per Part Number + Cross-Ref Search)
   const locatorGroups = useMemo(() => {
-    const q = deferredSearchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim();
     const groups: Array<{
       part: Part;
       partBalances: StockBalance[];
       totalQty: number;
       overallStatus: StockStatus;
+      supersession: ReturnType<typeof resolveSupersessionInfo>;
     }> = [];
 
     for (const part of parts) {
@@ -254,24 +339,27 @@ export function InventoryView({
       const overallStatus = computeStockStatus(totalQty, part.partMinStock);
       if (statusFilter !== 'all' && overallStatus !== statusFilter) continue;
 
-      if (q) {
-        const hit =
-          part.partNumber.toLowerCase().includes(q) ||
-          part.description.toLowerCase().includes(q) ||
-          part.barcode.toLowerCase().includes(q) ||
-          part.category.toLowerCase().includes(q) ||
-          partBalances.some((b) => b.rackCode.toLowerCase().includes(q));
-        if (!hit) continue;
-      }
+      if (q && !partMatchesSearchQuery(part, q, allPartBals)) continue;
 
-      groups.push({ part, partBalances, totalQty, overallStatus });
+      const supersession = resolveSupersessionInfo({ part }, parts, balances);
+      groups.push({ part, partBalances, totalQty, overallStatus, supersession });
     }
     return groups;
-  }, [parts, balancesByPartId, rackFilter, statusFilter, deferredSearchQuery]);
+  }, [parts, balances, balancesByPartId, rackFilter, statusFilter, deferredSearchQuery]);
+
+  // Live supersession / replacement alert for searched Part Number (including 0-stock or reverse-linked old parts)
+  const searchSupersession = useMemo(() => {
+    const q = deferredSearchQuery.trim();
+    if (!q) return null;
+    const info = resolveSupersessionInfo({ query: q }, parts, balances);
+    if (!info.isSuperseded) return null;
+    if (info.sourcePart && info.sourceStock > 0 && !info.sourcePart.supersededBy) return null;
+    return info;
+  }, [deferredSearchQuery, parts, balances]);
 
   // Filtered flat Rack Stock balances
   const filteredBalances = useMemo(() => {
-    const q = deferredSearchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim();
     return balances.filter((b) => {
       if (rackFilter && b.rackId !== rackFilter) return false;
       const part = partMap.get(b.partId);
@@ -280,12 +368,17 @@ export function InventoryView({
       const st = computeStockStatus(b.currentBalance, effectiveMin);
       if (statusFilter !== 'all' && st !== statusFilter) return false;
       if (q) {
-        const hit =
-          b.partNumber.toLowerCase().includes(q) ||
-          b.partDescription.toLowerCase().includes(q) ||
-          b.barcode.toLowerCase().includes(q) ||
-          b.rackCode.toLowerCase().includes(q);
-        if (!hit) return false;
+        if (part) {
+          if (!partMatchesSearchQuery(part, q, [b])) return false;
+        } else {
+          const ql = q.toLowerCase();
+          const hit =
+            b.partNumber.toLowerCase().includes(ql) ||
+            b.partDescription.toLowerCase().includes(ql) ||
+            b.barcode.toLowerCase().includes(ql) ||
+            b.rackCode.toLowerCase().includes(ql);
+          if (!hit) return false;
+        }
       }
       return true;
     });
@@ -356,6 +449,12 @@ export function InventoryView({
         category,
         unit,
         partMinStock: Number(partMinStock) || 0,
+        unitPrice: Math.max(0, Number(unitPriceText) || 0),
+        lastIssuedDate: lastIssuedDate.trim(),
+        supersededBy,
+        replacesPartNo,
+        alternatePartNos: alternatePartNosText,
+        compatibleModels,
         rackId: modalMode !== 'edit' && selectedRackId ? selectedRackId : undefined,
         openingQuantity:
           modalMode !== 'edit' && selectedRackId ? Math.max(0, qtyNum || 0) : undefined,
@@ -392,14 +491,26 @@ export function InventoryView({
         </div>
 
         {canOperate && (
-          <button
-            type="button"
-            onClick={openAddPartModal}
-            className="rs-btn-primary min-h-[44px] px-4 py-2 rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 self-start sm:self-auto"
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>{t('addPart')}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0 self-start sm:self-auto">
+            {onQuickAddRack && (
+              <button
+                type="button"
+                onClick={onQuickAddRack}
+                className="rs-btn-secondary min-h-[44px] px-4 py-2 rounded-lg text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+                <span>{t('addRack')}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={openAddPartModal}
+              className="rs-btn-primary min-h-[44px] px-4 py-2 rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              <span>{t('addPart')}</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -415,7 +526,7 @@ export function InventoryView({
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
-              placeholder={t('quickLocatorPlaceholder')}
+              placeholder={t('quickLocatorSearchPlaceholderCross')}
               className="rs-input w-full min-h-[44px] pl-10 pr-10 py-2 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
             />
             {searchQuery && (
@@ -510,6 +621,61 @@ export function InventoryView({
             {viewMode === 'locator' ? locatorGroups.length : filteredBalances.length}
           </span>
         </div>
+
+        {/* Live Counter Supersession Alert Banner */}
+        {searchSupersession && (
+          <div className="rs-reveal rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50/90 dark:bg-amber-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="text-xs sm:text-sm text-amber-950 dark:text-amber-100">
+                <span className="font-semibold">{t('supersededByPrefix')}</span>{' '}
+                <span className="font-mono font-bold text-slate-900 dark:text-white">
+                  {searchSupersession.replacementPartNumber}
+                </span>{' '}
+                —{' '}
+                {searchSupersession.replacementPart ? (
+                  <span className="font-mono tabular-nums font-medium">
+                    {searchSupersession.replacementStock}{' '}
+                    {searchSupersession.replacementRackText
+                      ? `${t('inStockAtRackPhrase')} ${searchSupersession.replacementRackText}`
+                      : t('noStockAtAnyRack')}
+                  </span>
+                ) : (
+                  <span className="text-amber-800 dark:text-amber-300">
+                    {t('notInCatalogYet')}
+                  </span>
+                )}
+              </div>
+            </div>
+            {searchSupersession.replacementPart && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onSearchQueryChange(searchSupersession.replacementPartNumber)}
+                  className="rs-btn-primary min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{t('switchToReplacementBtn')}</span>
+                </button>
+                {canOperate && searchSupersession.replacementStock > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onJumpOperation(
+                        'OUT',
+                        searchSupersession.replacementPart!.id,
+                        searchSupersession.replacementBestRackId
+                      )
+                    }
+                    className="rs-btn-secondary min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-semibold text-blue-700 dark:text-blue-300"
+                  >
+                    {t('issueReplacementBtn')}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Mode 1: Smart Part Locator (Multi-rack breakdown per Part Number) */}
@@ -550,14 +716,26 @@ export function InventoryView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {visibleLocatorGroups.map(({ part, partBalances, totalQty, overallStatus }) => (
+                  {visibleLocatorGroups.map(({ part, partBalances, totalQty, overallStatus, supersession }) => (
                     <tr
                       key={part.id}
                       className="rs-table-row"
                     >
                       <td className="py-3.5 pl-4 pr-3 whitespace-nowrap align-top">
-                        <div className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          {part.partNumber}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {part.partNumber}
+                          </span>
+                          {supersession.isSuperseded && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-semibold">
+                              {t('badgeSuperseded')}
+                            </span>
+                          )}
+                          {supersession.hasInStockAlternate && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
+                              {t('badgeAltAvailable')}
+                            </span>
+                          )}
                         </div>
                         {part.category && (
                           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -570,10 +748,67 @@ export function InventoryView({
                         <div className="font-medium text-slate-900 dark:text-slate-100 text-xs">
                           {part.description}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2">
-                          {part.barcode && <span className="font-mono">BC: {part.barcode}</span>}
-                          <span className="tabular-nums">Min: {part.partMinStock} {part.unit}</span>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          {part.barcode && <span className="font-mono">{t('barcodeShort')} {part.barcode}</span>}
+                          <span className="tabular-nums">{t('minShort')} {part.partMinStock} {part.unit}</span>
                         </div>
+                        {part.compatibleModels && (
+                          <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
+                            <span className="font-semibold">{t('modelsPrefix')}:</span> {part.compatibleModels}
+                          </div>
+                        )}
+                        {part.replacesPartNo && (
+                          <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 font-mono">
+                            <span className="font-sans font-semibold">{t('replacesPrefix')}:</span> {part.replacesPartNo}
+                          </div>
+                        )}
+                        {(part.alternatePartNos?.length ?? 0) > 0 && (
+                          <div className="text-[11px] text-blue-700 dark:text-blue-300 mt-0.5 font-mono">
+                            <span className="font-sans font-semibold">{t('alternatesPrefix')}:</span>{' '}
+                            {formatAlternatePartNos(part.alternatePartNos)}
+                          </div>
+                        )}
+                        {supersession.isSuperseded && (
+                          <div className="mt-1.5 px-2 py-1 rounded-md border border-amber-200 dark:border-amber-800/80 bg-amber-50/80 dark:bg-amber-950/35 text-[11px] text-amber-900 dark:text-amber-200 space-y-1">
+                            <div>
+                              {t('supersededByPrefix')}{' '}
+                              <strong className="font-mono">{supersession.replacementPartNumber}</strong>
+                              {supersession.replacementPart
+                                ? ` — ${supersession.replacementStock} ${
+                                    supersession.replacementRackText
+                                      ? `${t('inStockAtRackPhrase')} ${supersession.replacementRackText}`
+                                      : t('noStockAtAnyRack')
+                                  }`
+                                : ` (${t('notInCatalogYet')})`}
+                            </div>
+                            {supersession.replacementPart && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onSearchQueryChange(supersession.replacementPartNumber)}
+                                  className="px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-800 text-white font-semibold transition-colors duration-150"
+                                >
+                                  {t('switchToReplacementBtn')}
+                                </button>
+                                {canOperate && supersession.replacementStock > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onJumpOperation(
+                                        'OUT',
+                                        supersession.replacementPart!.id,
+                                        supersession.replacementBestRackId
+                                      )
+                                    }
+                                    className="px-2 py-0.5 rounded border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 font-semibold hover:bg-blue-50 transition-colors duration-150"
+                                  >
+                                    {t('issueReplacementBtn')}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-3 align-top">
@@ -639,7 +874,7 @@ export function InventoryView({
                               title={t('addToRack')}
                               className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors active:scale-95"
                             >
-                              +Rack
+                              {t('addRackShort')}
                             </button>
                             <button
                               type="button"
@@ -712,7 +947,14 @@ export function InventoryView({
                         className="rs-table-row"
                       >
                         <td className="py-3 pl-5 pr-3 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                          {b.partNumber}
+                          <div className="flex items-center gap-1.5">
+                            <span>{b.partNumber}</span>
+                            {part?.supersededBy && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-sans font-semibold">
+                                {t('badgeSuperseded')}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-3 text-slate-700 dark:text-slate-300 max-w-xs truncate">
                           {b.partDescription}
@@ -765,7 +1007,7 @@ export function InventoryView({
           className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs"
         >
           <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400">
-            Showing {visibleCount} of {totalResultCount}
+            {t('showingLabel')} {visibleCount} {t('ofLabel')} {totalResultCount}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -775,14 +1017,14 @@ export function InventoryView({
               }
               className="rs-btn-secondary min-h-[34px] px-3 py-1.5 rounded-lg font-semibold text-slate-700 dark:text-slate-200"
             >
-              Load {Math.min(ROWS_PER_CHUNK, totalResultCount - visibleCount)} More
+              {t('loadMorePrefix')} {Math.min(ROWS_PER_CHUNK, totalResultCount - visibleCount)} {t('loadMoreSuffix')}
             </button>
             <button
               type="button"
               onClick={() => setVisibleCount(totalResultCount)}
               className="rs-btn-secondary min-h-[34px] px-3 py-1.5 rounded-lg font-medium text-blue-700 dark:text-blue-400"
             >
-              Show All ({totalResultCount})
+              {t('showAll')} ({totalResultCount})
             </button>
           </div>
         </div>
@@ -940,6 +1182,99 @@ export function InventoryView({
                       />
                     </div>
                   </div>
+
+                  {/* Unit Price & Last Issued Date (FSN Valuation & Ageing) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('partUnitPriceLabel')}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={unitPriceText}
+                        onChange={(e) => setUnitPriceText(e.target.value)}
+                        placeholder="0.00"
+                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('partLastIssuedDateLabel')}
+                      </label>
+                      <input
+                        type="date"
+                        value={lastIssuedDate}
+                        onChange={(e) => setLastIssuedDate(e.target.value)}
+                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Superseded & Cross-Reference Linking Fields */}
+                  <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 space-y-3">
+                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      {t('partLinkingSectionTitle')}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          {t('partSupersededByLabel')}
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={supersededBy}
+                          onChange={(e) => setSupersededBy(e.target.value.toUpperCase())}
+                          placeholder={t('partSupersededByPlaceholder')}
+                          className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono uppercase"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          {t('partReplacesOldLabel')}
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={replacesPartNo}
+                          onChange={(e) => setReplacesPartNo(e.target.value.toUpperCase())}
+                          placeholder={t('partReplacesOldPlaceholder')}
+                          className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono uppercase"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          {t('partAlternatesLabel')}
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={300}
+                          value={alternatePartNosText}
+                          onChange={(e) => setAlternatePartNosText(e.target.value.toUpperCase())}
+                          placeholder={t('partAlternatesPlaceholder')}
+                          className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono uppercase"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          {t('partCompatibleModelsLabel')}
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={300}
+                          value={compatibleModels}
+                          onChange={(e) => setCompatibleModels(e.target.value)}
+                          placeholder={t('partCompatibleModelsPlaceholder')}
+                          className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm"
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </>
               )}
 
@@ -1081,6 +1416,7 @@ export function InventoryView({
       <BarcodeScannerModal
         isOpen={partModalOpen && partFormScannerOpen}
         t={t}
+        language={language}
         requireDescription={false}
         onClose={() => setPartFormScannerOpen(false)}
         onScanSuccess={handlePartFormScanSuccess}
@@ -1090,6 +1426,7 @@ export function InventoryView({
       <BarcodeScannerModal
         isOpen={searchScannerOpen}
         t={t}
+        language={language}
         requireDescription={false}
         onClose={() => setSearchScannerOpen(false)}
         onScanSuccess={(scanned) => {

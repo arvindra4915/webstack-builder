@@ -34,14 +34,20 @@ export function buildDailyReportPrintableHtml(params: {
   reportDate: string;
   rows: DailyReportPrintRow[];
   totals: DailyReportPrintTotals;
+  language?: 'en' | 'hi';
 }): string {
-  const { reportDate, rows, totals } = params;
+  const { reportDate, rows, totals, language = 'en' } = params;
+  const isHi = language === 'hi';
   const safeDate = escapeHtml(reportDate || new Date().toISOString().slice(0, 10));
-  const generatedAt = escapeHtml(new Date().toLocaleString());
+  const generatedAt = escapeHtml(new Date().toLocaleString(isHi ? 'hi-IN' : undefined));
 
   const bodyRows =
     rows.length === 0
-      ? `<tr><td colspan="8" style="text-align:center;padding:24px;color:#64748b;">No vehicle part issues recorded for date ${safeDate}.</td></tr>`
+      ? `<tr><td colspan="8" style="text-align:center;padding:24px;color:#64748b;">${
+          isHi
+            ? `दिनांक ${safeDate} के लिए कोई वाहन पार्ट एंट्री दर्ज नहीं है।`
+            : `No vehicle part issues recorded for date ${safeDate}.`
+        }</td></tr>`
       : rows
           .map(
             (r) => `
@@ -59,11 +65,11 @@ export function buildDailyReportPrintableHtml(params: {
           .join('');
 
   return `<!doctype html>
-<html lang="en">
+<html lang="${isHi ? 'hi' : 'en'}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>RackStock Daily Vehicle Report - ${safeDate}</title>
+  <title>${isHi ? 'रैकस्टॉक दैनिक वाहन रिपोर्ट' : 'RackStock Daily Vehicle Report'} - ${safeDate}</title>
   <style>
     @page { size: A4 landscape; margin: 12mm; }
     * { box-sizing: border-box; }
@@ -150,23 +156,23 @@ export function buildDailyReportPrintableHtml(params: {
 </head>
 <body>
   <div class="no-print">
-    <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
+    <button class="print-btn" onclick="window.print()">${isHi ? 'प्रिंट / PDF सहेजें' : 'Print / Save PDF'}</button>
   </div>
   <div class="header">
-    <h1>RackStock Daily Vehicle Report</h1>
-    <p>Date: ${safeDate} &bull; Vehicles: ${rows.length}</p>
+    <h1>${isHi ? 'रैकस्टॉक दैनिक वाहन रिपोर्ट' : 'RackStock Daily Vehicle Report'}</h1>
+    <p>${isHi ? 'दिनांक:' : 'Date:'} ${safeDate} &bull; ${isHi ? 'वाहन:' : 'Vehicles:'} ${rows.length}</p>
   </div>
   <table>
     <thead>
       <tr>
-        <th>Date</th>
-        <th>Vehicle Number</th>
-        <th>Job Card Number</th>
-        <th class="num">Paid</th>
-        <th class="num">Warranty</th>
-        <th class="num">AMC</th>
-        <th class="num">FMS</th>
-        <th class="num">Grand Total</th>
+        <th>${isHi ? 'दिनांक' : 'Date'}</th>
+        <th>${isHi ? 'वाहन नंबर' : 'Vehicle Number'}</th>
+        <th>${isHi ? 'जॉब कार्ड नंबर' : 'Job Card Number'}</th>
+        <th class="num">${isHi ? 'पेड' : 'Paid'}</th>
+        <th class="num">${isHi ? 'वारंटी' : 'Warranty'}</th>
+        <th class="num">${isHi ? 'एएमसी' : 'AMC'}</th>
+        <th class="num">${isHi ? 'एफएमएस' : 'FMS'}</th>
+        <th class="num">${isHi ? 'कुल योग' : 'Grand Total'}</th>
       </tr>
     </thead>
     <tbody>
@@ -176,7 +182,7 @@ export function buildDailyReportPrintableHtml(params: {
       rows.length > 0
         ? `<tfoot>
       <tr>
-        <td colspan="3" class="num">TOTAL</td>
+        <td colspan="3" class="num">${isHi ? 'कुल' : 'TOTAL'}</td>
         <td class="mono num paid">${formatInr(totals.paid)}</td>
         <td class="mono num">${formatInr(totals.warranty)}</td>
         <td class="mono num">${formatInr(totals.amc)}</td>
@@ -188,8 +194,8 @@ export function buildDailyReportPrintableHtml(params: {
     }
   </table>
   <div class="footer-meta">
-    <span>RackStock Spare Parts Inventory</span>
-    <span>Generated: ${generatedAt}</span>
+    <span>${isHi ? 'रैकस्टॉक स्पेयर पार्ट्स इन्वेंटरी' : 'RackStock Spare Parts Inventory'}</span>
+    <span>${isHi ? 'निर्मित:' : 'Generated:'} ${generatedAt}</span>
   </div>
 </body>
 </html>`;

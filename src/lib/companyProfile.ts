@@ -162,26 +162,48 @@ export function resolveEffectiveCompanyProfile(
  * Resizes and compresses an uploaded logo image file in the browser into a crisp,
  * PDF-ready PNG/JPEG Data URL (<= 360x140px) with zero external dependencies.
  */
-export async function compressLogoImageFile(file: File): Promise<string> {
+export async function compressLogoImageFile(
+  file: File,
+  language: 'en' | 'hi' = 'en'
+): Promise<string> {
+  const isHi = language === 'hi';
   const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
   if (!allowedTypes.includes(file.type.toLowerCase())) {
-    throw new Error('Please upload a PNG, JPG, or WebP logo image.');
+    throw new Error(
+      isHi
+        ? 'कृपया PNG, JPG, या WebP लोगो इमेज अपलोड करें।'
+        : 'Please upload a PNG, JPG, or WebP logo image.'
+    );
   }
   if (file.size > MAX_LOGO_INPUT_BYTES) {
-    throw new Error('Logo image is too large. Please select an image under 5 MB.');
+    throw new Error(
+      isHi
+        ? 'लोगो इमेज बहुत बड़ी है। कृपया 5 MB से छोटी इमेज चुनें।'
+        : 'Logo image is too large. Please select an image under 5 MB.'
+    );
   }
 
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(new Error('Failed to read the selected logo image.'));
+    reader.onerror = () =>
+      reject(
+        new Error(
+          isHi ? 'चयनित लोगो इमेज पढ़ने में विफल।' : 'Failed to read the selected logo image.'
+        )
+      );
     reader.readAsDataURL(file);
   });
 
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('Could not decode the selected logo image.'));
+    el.onerror = () =>
+      reject(
+        new Error(
+          isHi ? 'चयनित लोगो इमेज डिकोड नहीं हो सकी।' : 'Could not decode the selected logo image.'
+        )
+      );
     el.src = rawDataUrl;
   });
 
@@ -196,7 +218,11 @@ export async function compressLogoImageFile(file: File): Promise<string> {
   canvas.height = targetH;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    throw new Error('Browser canvas is unavailable for logo processing.');
+    throw new Error(
+      isHi
+        ? 'लोगो प्रोसेस करने के लिए ब्राउज़र कैनवस उपलब्ध नहीं है।'
+        : 'Browser canvas is unavailable for logo processing.'
+    );
   }
 
   ctx.clearRect(0, 0, targetW, targetH);
@@ -215,7 +241,11 @@ export async function compressLogoImageFile(file: File): Promise<string> {
     outUrl = canvas.toDataURL('image/jpeg', 0.68);
   }
   if (outUrl.length > MAX_LOGO_DATA_URL_LENGTH) {
-    throw new Error('Logo image is too complex. Please choose a simpler or smaller PNG/JPG logo.');
+    throw new Error(
+      isHi
+        ? 'लोगो इमेज बहुत बड़ी/जटिल है। कृपया सरल या छोटा PNG/JPG लोगो चुनें।'
+        : 'Logo image is too complex. Please choose a simpler or smaller PNG/JPG logo.'
+    );
   }
 
   return outUrl;

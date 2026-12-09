@@ -100,17 +100,23 @@ export function markBackupCompleted(
   return writeBackupTracker(organizationId, next);
 }
 
-export function formatRelativeBackupTime(iso: string | null): string {
-  if (!iso) return 'Not backed up yet';
+import type { Language } from '../types/rackstock.ts';
+
+export function formatRelativeBackupTime(
+  iso: string | null,
+  language: Language = 'en'
+): string {
+  const isHi = language === 'hi';
+  if (!iso) return isHi ? 'अभी तक बैकअप नहीं हुआ' : 'Not backed up yet';
   const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return 'Not backed up yet';
+  if (Number.isNaN(ts)) return isHi ? 'अभी तक बैकअप नहीं हुआ' : 'Not backed up yet';
   const diffMs = Math.max(0, Date.now() - ts);
   const diffMin = Math.floor(diffMs / 60_000);
-  if (diffMin < 1) return 'Just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffMin < 1) return isHi ? 'अभी-अभी' : 'Just now';
+  if (diffMin < 60) return isHi ? `${diffMin} मिनट पहले` : `${diffMin}m ago`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
+  if (diffHr < 24) return isHi ? `${diffHr} घंटे पहले` : `${diffHr}h ago`;
   const diffDays = Math.floor(diffHr / 24);
-  if (diffDays < 7) return `${diffDays}d ago`;
-  return new Date(ts).toLocaleDateString();
+  if (diffDays < 7) return isHi ? `${diffDays} दिन पहले` : `${diffDays}d ago`;
+  return new Date(ts).toLocaleDateString(isHi ? 'hi-IN' : undefined);
 }

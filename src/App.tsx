@@ -2,7 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, updateProfile } from 'firebase/auth';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
-import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Boxes,
+  CheckCircle2,
+  Droplets,
+  FileText,
+  Info,
+  Package,
+  Truck,
+  X,
+} from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AppShell } from './components/AppShell.tsx';
 import { RS_EASE } from './components/MotionPrimitives.tsx';
@@ -13,10 +23,13 @@ import { BarcodeScannerModal } from './components/BarcodeScannerModal.tsx';
 import { DashboardView } from './components/DashboardView.tsx';
 import { EstimateView } from './components/EstimateView.tsx';
 import { ExcelView } from './components/ExcelView.tsx';
+import { FsnAgeingView } from './components/FsnAgeingView.tsx';
 import { InventoryView } from './components/InventoryView.tsx';
+import { LubricantsView } from './components/LubricantsView.tsx';
 import { MovementHistoryView } from './components/MovementHistoryView.tsx';
 import { PlatformOwnerView } from './components/PlatformOwnerView.tsx';
 import { RacksView } from './components/RacksView.tsx';
+import { ReorderPoView } from './components/ReorderPoView.tsx';
 import { ReportsView } from './components/ReportsView.tsx';
 import { SessionPinModal } from './components/SessionPinModal.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
@@ -95,8 +108,12 @@ import {
 import {
   clearOrgIdbCache,
   loadOrgBulkDataFromIdb,
+  readLubricantDrumsFromIdb,
+  readPoDraftsFromIdb,
   saveOrgCollectionToIdb,
 } from './lib/indexedDbStorage.ts';
+import { buildFsnSummaryMetrics, computePartFsnAgeing } from './lib/fsnAgeingUtils.ts';
+import { computeDrumMetrics } from './lib/lubricantUtils.ts';
 import {
   enqueueOfflineOperation,
   hydrateOfflineQueueFromIdb,
@@ -199,6 +216,9 @@ export default function App() {
 
   // Navigation & UI state
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [inventorySubTab, setInventorySubTab] = useState<'parts' | 'racks' | 'lubricants'>('parts');
+  const [openAddRackTrigger, setOpenAddRackTrigger] = useState(0);
+  const [vehicleSubTab, setVehicleSubTab] = useState<'register' | 'estimate'>('register');
   const [inventorySearch, setInventorySearch] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [operationPreset, setOperationPreset] = useState<{
@@ -259,6 +279,11 @@ export default function App() {
   const [movements, setMovements] = useState<Movement[]>([]);
   const [vehicleEntries, setVehicleEntries] = useState<VehicleRegisterEntry[]>([]);
   const [estimates, setEstimates] = useState<Estimate[]>([]);
+  const [poDraftsCount, setPoDraftsCount] = useState(0);
+  const [lubricantStats, setLubricantStats] = useState<{ total: number; lowLevel: number }>({
+    total: 0,
+    lowLevel: 0,
+  });
   const [estimateTransferDraft, setEstimateTransferDraft] = useState<EstimateJobCardDraft | null>(
     null
   );
@@ -299,6 +324,16 @@ export default function App() {
     }
     return count;
   }, [parts, activeBalances, settings?.defaultMinStock]);
+
+  const deadStockCount = useMemo(() => {
+    const records = computePartFsnAgeing({
+      parts,
+      balances: activeBalances,
+      movements,
+      vehicleEntries,
+    });
+    return buildFsnSummaryMetrics(records).deadCount;
+  }, [parts, activeBalances, movements, vehicleEntries]);
 
   // Offline queue state (scoped per organizationId)
   const [pendingOps, setPendingOps] = useState<PendingOfflineOp[]>([]);
@@ -434,6 +469,8 @@ export default function App() {
         setMovements([]);
         setVehicleEntries([]);
         setEstimates([]);
+        setPoDraftsCount(0);
+        setLubricantStats({ total: 0, lowLevel: 0 });
         setEstimateTransferDraft(null);
         setAuditLogs([]);
         setUsers([]);
@@ -685,6 +722,8 @@ export default function App() {
     setMovements([]);
     setVehicleEntries([]);
     setEstimates([]);
+    setPoDraftsCount(0);
+    setLubricantStats({ total: 0, lowLevel: 0 });
     setEstimateTransferDraft(null);
     setAuditLogs([]);
     setUsers([]);
@@ -725,10 +764,20 @@ export default function App() {
           prev.length === 0 && cached.estimates.length > 0 ? cached.estimates : prev
         );
       });
+      void readPoDraftsFromIdb(activeOrgId).then((drafts) => {
+        if (!cancelled) setPoDraftsCount(drafts.length);
+      });
+      void readLubricantDrumsFromIdb(activeOrgId).then((drums) => {
+        if (cancelled) return;
+        const lowLevel = drums.filter((d) => computeDrumMetrics(d).isLowLevel).length;
+        setLubricantStats({ total: drums.length, lowLevel });
+      });
     } else {
       setPendingOps([]);
       setSavedCompanyProfile(null);
       setBackupStatus({ ...EMPTY_BACKUP_TRACKER });
+      setPoDraftsCount(0);
+      setLubricantStats({ total: 0, lowLevel: 0 });
     }
     return () => {
       cancelled = true;
@@ -748,8 +797,8 @@ export default function App() {
       saveOrgCollectionToIdb(activeOrgId, 'estimates', estimates),
       saveOrgCollectionToIdb(activeOrgId, 'offlineQueue', pendingOps),
     ]);
-    showToast('Local IndexedDB cache compacted and refreshed.', 'success');
-  }, [activeOrgId, parts, racks, balances, movements, vehicleEntries, estimates, pendingOps, showToast]);
+    showToast(t('toastIdbCompacted'), 'success');
+  }, [activeOrgId, parts, racks, balances, movements, vehicleEntries, estimates, pendingOps, showToast, t]);
 
   const pinScopeId = useMemo(
     () => (userProfile && activeOrgId.length >= 3 ? `${activeOrgId}_${userProfile.uid}` : ''),
@@ -769,8 +818,8 @@ export default function App() {
   const handleExcelExported = useCallback(() => {
     if (activeOrgId.length < 3) return;
     setBackupStatus((prev) => markBackupCompleted(activeOrgId, 'excel', prev));
-    showToast('Excel export saved — backup status updated.', 'success');
-  }, [activeOrgId, showToast]);
+    showToast(t('toastExcelBackupUpdated'), 'success');
+  }, [activeOrgId, showToast, t]);
 
   const handleLockSession = useCallback((reason: 'manual' | 'inactivity' = 'manual') => {
     setIsPinLocked(true);
@@ -782,8 +831,8 @@ export default function App() {
     lastActivityMsRef.current = Date.now();
     setIsPinLocked(false);
     setPinModalOpen(false);
-    showToast('Session unlocked.', 'success');
-  }, [showToast]);
+    showToast(t('toastSessionUnlocked'), 'success');
+  }, [showToast, t]);
 
   // Automatic 15-minute inactivity lock -> switches session to Locked / Read-Only Mode
   useEffect(() => {
@@ -893,6 +942,15 @@ export default function App() {
                 category: String(data.category ?? ''),
                 unit: String(data.unit ?? 'PCS'),
                 partMinStock: Number(data.partMinStock) || 0,
+                supersededBy: data.supersededBy ? String(data.supersededBy) : undefined,
+                replacesPartNo: data.replacesPartNo ? String(data.replacesPartNo) : undefined,
+                alternatePartNos: Array.isArray(data.alternatePartNos)
+                  ? data.alternatePartNos.map((v: unknown) => String(v))
+                  : undefined,
+                compatibleModels: data.compatibleModels ? String(data.compatibleModels) : undefined,
+                unitPrice:
+                  data.unitPrice !== undefined ? Number(data.unitPrice) || 0 : undefined,
+                lastIssuedDate: data.lastIssuedDate ? String(data.lastIssuedDate) : undefined,
                 createdBy: String(data.createdBy ?? ''),
                 createdAt: timestampToIso(data.createdAt),
                 updatedAt: timestampToIso(data.updatedAt),
@@ -1486,7 +1544,7 @@ export default function App() {
       await signInWithEmailAndPassword(auth, email.trim(), pass);
       setSessionUnlocked(true);
     } catch (err) {
-      setAuthError(formatFirebaseAuthError(err));
+      setAuthError(formatFirebaseAuthError(err, language));
     } finally {
       setSigningIn(false);
     }
@@ -1538,7 +1596,7 @@ export default function App() {
       if (err instanceof BusinessRuleError) {
         setAuthError(err.message);
       } else {
-        setAuthError(formatFirebaseAuthError(err));
+        setAuthError(formatFirebaseAuthError(err, language));
       }
     } finally {
       pendingStoreRegistrationRef.current = false;
@@ -1565,7 +1623,7 @@ export default function App() {
       }
       setSessionUnlocked(true);
     } catch (err) {
-      setAuthError(formatFirebaseAuthError(err));
+      setAuthError(formatFirebaseAuthError(err, language));
     } finally {
       setSigningIn(false);
     }
@@ -1611,10 +1669,30 @@ export default function App() {
     setScannerOpen(false);
   }, [activeSection]);
 
+  const navigateToSection = useCallback((section: NavSection) => {
+    if (section === 'racks') {
+      setInventorySubTab('racks');
+      setActiveSection('inventory');
+      return;
+    }
+    if (section === 'lubricants') {
+      setInventorySubTab('lubricants');
+      setActiveSection('inventory');
+      return;
+    }
+    if (section === 'estimate') {
+      setVehicleSubTab('estimate');
+      setActiveSection('vehicleRegister');
+      return;
+    }
+    setActiveSection(section);
+  }, []);
+
   // Global topbar barcode scan handler -> fills Smart Part Locator with extracted Part Number
   const handleBarcodeDetected = useCallback(
     (result: { partNumber: string; description: string; raw: string }) => {
       setInventorySearch(result.partNumber);
+      setInventorySubTab('parts');
       setActiveSection('inventory');
     },
     []
@@ -1622,6 +1700,7 @@ export default function App() {
 
   const handleQuickSearchInventory = useCallback((q: string) => {
     setInventorySearch(q);
+    setInventorySubTab('parts');
     setActiveSection('inventory');
   }, []);
 
@@ -1642,6 +1721,12 @@ export default function App() {
     category: string;
     unit: string;
     partMinStock: number;
+    supersededBy?: string;
+    replacesPartNo?: string;
+    alternatePartNos?: string[] | string;
+    compatibleModels?: string;
+    unitPrice?: number;
+    lastIssuedDate?: string;
     rackId?: string;
     openingQuantity?: number;
     rackMinStock?: number;
@@ -1650,7 +1735,7 @@ export default function App() {
     if (!userProfile) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to save parts.', 'info');
+      showToast(t('toastLockSaveParts'), 'info');
       return;
     }
     setSaving(true);
@@ -1678,7 +1763,7 @@ export default function App() {
     if (!userProfile) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to update minimum stock.', 'info');
+      showToast(t('toastLockUpdateMin'), 'info');
       return;
     }
     setSaving(true);
@@ -1704,7 +1789,7 @@ export default function App() {
     if (!userProfile) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to edit racks.', 'info');
+      showToast(t('toastLockEditRacks'), 'info');
       return;
     }
     setSaving(true);
@@ -1735,7 +1820,7 @@ export default function App() {
     if (!userProfile || !deleteTarget) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to delete records.', 'info');
+      showToast(t('toastLockDeleteRecords'), 'info');
       setDeleteTarget(null);
       return;
     }
@@ -1782,7 +1867,7 @@ export default function App() {
         showToast(t('deletedSuccessfully'), 'success');
       } else if (deleteTarget.type === 'user') {
         await deleteUserAccount(userProfile, deleteTarget.item);
-        showToast('User profile deleted from Firestore.', 'success');
+        showToast(t('toastUserDeleted'), 'success');
       } else if (deleteTarget.type === 'vehicleEntry') {
         await deleteVehicleRegisterEntry(userProfile, deleteTarget.item);
         noteInventoryMutated();
@@ -1803,7 +1888,7 @@ export default function App() {
     if (!userProfile) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to perform stock operations.', 'info');
+      showToast(t('toastLockStockOps'), 'info');
       return;
     }
 
@@ -1882,7 +1967,7 @@ export default function App() {
     if (!userProfile) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to import Excel data.', 'info');
+      showToast(t('toastLockExcelImport'), 'info');
       return;
     }
     setSaving(true);
@@ -1907,7 +1992,7 @@ export default function App() {
     if (!userProfile) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to clear inventory data.', 'info');
+      showToast(t('toastLockClearData'), 'info');
       return;
     }
     setSaving(true);
@@ -1979,7 +2064,7 @@ export default function App() {
     setSaving(true);
     try {
       await createUserAccount(userProfile, input);
-      showToast('Staff account created successfully.', 'success');
+      showToast(t('toastStaffCreated'), 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
       showToast(msg, 'error');
@@ -2069,8 +2154,8 @@ export default function App() {
       const res = await resetUserAccount(userProfile, target);
       showToast(
         res.resetEmailSent
-          ? `Account reset & password reset email sent to ${target.email}.`
-          : 'User account settings reset successfully.',
+          ? `${t('toastResetEmailSent')} ${target.email}.`
+          : t('toastUserSettingsReset'),
         'success'
       );
     } catch {
@@ -2107,7 +2192,7 @@ export default function App() {
     if (!userProfile) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to restore backups.', 'info');
+      showToast(t('toastLockRestoreBackup'), 'info');
       return;
     }
     setSaving(true);
@@ -2136,7 +2221,7 @@ export default function App() {
     if (!userProfile) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to edit settings.', 'info');
+      showToast(t('toastLockEditSettings'), 'info');
       return;
     }
     setSaving(true);
@@ -2154,14 +2239,14 @@ export default function App() {
     if (!userProfile) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to edit company profile.', 'info');
+      showToast(t('toastLockEditCompany'), 'info');
       return;
     }
     setSaving(true);
     try {
       const updated = await saveCompanyProfile(userProfile, currentOrganization, settings, input);
       setSavedCompanyProfile(updated);
-      showToast('Company / Workshop Profile saved.', 'success');
+      showToast(t('toastCompanyProfileSaved'), 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
       showToast(msg, 'error');
@@ -2191,7 +2276,7 @@ export default function App() {
     if (!userProfile) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to log vehicle issues.', 'info');
+      showToast(t('toastLockLogVehicle'), 'info');
       return;
     }
     setSaving(true);
@@ -2233,7 +2318,7 @@ export default function App() {
     if (!userProfile) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to edit vehicle entries.', 'info');
+      showToast(t('toastLockEditVehicle'), 'info');
       return;
     }
     setSaving(true);
@@ -2254,7 +2339,7 @@ export default function App() {
     if (!userProfile) return;
     if (isPinLocked) {
       setPinModalOpen(true);
-      showToast('Session is locked (Read-Only). Unlock to delete entries.', 'info');
+      showToast(t('toastLockDeleteVehicle'), 'info');
       return;
     }
     const entry = typeof entryOrId === 'string'
@@ -2266,12 +2351,12 @@ export default function App() {
 
   // --- Estimate / Quotation Handlers (Zero stock mutation; operators only for writes) ---
   const handleCreateEstimate = async (input: EstimateInputPayload) => {
-    if (!userProfile) throw new Error('User not signed in.');
+    if (!userProfile) throw new Error(t('errNotSignedIn'));
     if (isPinLocked) {
       setPinModalOpen(true);
-      throw new Error('Session is locked (Read-Only). Unlock to create estimates.');
+      throw new Error(t('toastLockCreateEstimate'));
     }
-    if (!canOperate) throw new Error('Read-only access: Store Staff cannot create estimates.');
+    if (!canOperate) throw new Error(t('errStaffCannotCreateEst'));
     setSaving(true);
     try {
       const res = await createEstimate(
@@ -2279,7 +2364,7 @@ export default function App() {
         input,
         estimates.map((e) => e.estimateNumber)
       );
-      showToast(`Estimate ${res.estimateNumber} saved successfully.`, 'success');
+      showToast(`${t('toastEstSaved')} (${res.estimateNumber})`, 'success');
       return res;
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
@@ -2291,15 +2376,15 @@ export default function App() {
   };
 
   const handleUpdateDraftEstimate = async (existing: Estimate, input: EstimateInputPayload) => {
-    if (!userProfile) throw new Error('User not signed in.');
-    if (!canOperate) throw new Error('Read-only access: Store Staff cannot edit estimates.');
+    if (!userProfile) throw new Error(t('errNotSignedIn'));
+    if (!canOperate) throw new Error(t('errStaffCannotEditEst'));
     setSaving(true);
     try {
       await updateDraftEstimate(userProfile, existing, input);
       showToast(
         input.status === 'FINALIZED'
-          ? `Estimate ${existing.estimateNumber} finalized and locked.`
-          : `Draft ${existing.estimateNumber} updated.`,
+          ? `${t('toastEstFinalized')} (${existing.estimateNumber})`
+          : `${t('toastEstDraftUpdated')} (${existing.estimateNumber})`,
         'success'
       );
     } catch (err) {
@@ -2315,14 +2400,20 @@ export default function App() {
     existing: Estimate,
     nextStatus: Exclude<EstimateStatus, 'DRAFT' | 'CONVERTED'>
   ) => {
-    if (!userProfile) throw new Error('User not signed in.');
+    if (!userProfile) throw new Error(t('errNotSignedIn'));
     if (!canOperate) {
-      throw new Error('Read-only access: Store Staff cannot change estimate status.');
+      throw new Error(t('errStaffCannotStatusEst'));
     }
     setSaving(true);
     try {
       await updateEstimateStatus(userProfile, existing, nextStatus);
-      showToast(`Estimate ${existing.estimateNumber} marked as ${nextStatus}.`, 'success');
+      const statusLabel =
+        nextStatus === 'FINALIZED'
+          ? t('estStatusFinalized')
+          : nextStatus === 'ACCEPTED'
+            ? t('estStatusAccepted')
+            : t('estStatusRejected');
+      showToast(`${existing.estimateNumber} — ${t('toastEstStatusMarked')} ${statusLabel}`, 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
       showToast(msg, 'error');
@@ -2333,8 +2424,8 @@ export default function App() {
   };
 
   const handleDuplicateEstimate = async (source: Estimate) => {
-    if (!userProfile) throw new Error('User not signed in.');
-    if (!canOperate) throw new Error('Read-only access: Store Staff cannot duplicate estimates.');
+    if (!userProfile) throw new Error(t('errNotSignedIn'));
+    if (!canOperate) throw new Error(t('errStaffCannotDupEst'));
     setSaving(true);
     try {
       const res = await duplicateEstimate(
@@ -2343,7 +2434,7 @@ export default function App() {
         estimates.map((e) => e.estimateNumber)
       );
       showToast(
-        `Created new Draft revision ${res.estimateNumber} from ${source.estimateNumber}.`,
+        `${t('toastEstDuplicated')} ${res.estimateNumber} (${t('estFromPrefix')} ${source.estimateNumber})`,
         'success'
       );
       return res;
@@ -2357,12 +2448,12 @@ export default function App() {
   };
 
   const handleDeleteEstimate = async (estimate: Estimate) => {
-    if (!userProfile) throw new Error('User not signed in.');
-    if (!canOperate) throw new Error('Read-only access: Store Staff cannot delete estimates.');
+    if (!userProfile) throw new Error(t('errNotSignedIn'));
+    if (!canOperate) throw new Error(t('errStaffCannotDelEst'));
     setSaving(true);
     try {
       await deleteEstimateRecord(userProfile, estimate);
-      showToast(`Estimate ${estimate.estimateNumber} deleted.`, 'info');
+      showToast(`${t('toastEstDeleted')} (${estimate.estimateNumber})`, 'info');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
       showToast(msg, 'error');
@@ -2375,11 +2466,9 @@ export default function App() {
   const handleTransferEstimateToJobCard = (draft: EstimateJobCardDraft) => {
     if (!canOperate) return;
     setEstimateTransferDraft(draft);
+    setVehicleSubTab('register');
     setActiveSection('vehicleRegister');
-    showToast(
-      `Estimate ${draft.estimateNumber} pre-filled into Job Card form. Review & save to deduct stock.`,
-      'info'
-    );
+    showToast(`${draft.estimateNumber}: ${t('toastEstPreFilled')}`, 'info');
   };
 
   const handleEstimateJobCardSaved = async (estimateId: string, jobCardNumber: string) => {
@@ -2389,14 +2478,14 @@ export default function App() {
     try {
       await markEstimateConverted(userProfile, target, jobCardNumber);
       showToast(
-        `Estimate ${target.estimateNumber} marked Converted to Job Card ${jobCardNumber}.`,
+        `${target.estimateNumber} — ${t('toastEstConverted')} ${jobCardNumber}`,
         'success'
       );
     } catch (err) {
       showToast(
         err instanceof Error
-          ? `Job Card saved, but could not update Estimate status: ${err.message}`
-          : 'Job Card saved, but Estimate status update failed.',
+          ? `${t('toastEstConvertWarn')} (${err.message})`
+          : t('toastEstConvertWarn'),
         'info'
       );
     }
@@ -2414,7 +2503,7 @@ export default function App() {
         <div className="text-center space-y-4 max-w-sm">
           <div className="w-8 h-8 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto" />
           <p className="text-sm font-medium">{t('loading')}</p>
-          <p className="text-xs text-slate-400">Taking longer than expected? Click below to continue.</p>
+          <p className="text-xs text-slate-400">{t('loadingTakingLonger')}</p>
           <button
             type="button"
             onClick={() => {
@@ -2440,7 +2529,7 @@ export default function App() {
             }}
             className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-medium transition-colors"
           >
-            Retry / Continue
+            {t('retryContinueBtn')}
           </button>
         </div>
       </div>
@@ -2551,8 +2640,9 @@ export default function App() {
     <>
       <AppShell
         t={t}
+        language={language}
         activeSection={activeSection}
-        onSelectSection={setActiveSection}
+        onSelectSection={navigateToSection}
         user={userProfile}
         organizationName={
           settings?.organizationName ?? currentOrganization?.storeName ?? t('appName')
@@ -2562,6 +2652,8 @@ export default function App() {
         pendingApprovalsCount={pendingApprovalsCount}
         pendingStoresCount={pendingStoresCount}
         lowStockCount={lowStockCount}
+        lowLubricantCount={lubricantStats.lowLevel}
+        deadStockCount={deadStockCount}
         syncing={syncing}
         onSyncNow={handleSyncNow}
         onOpenScanner={() => setScannerOpen(true)}
@@ -2598,11 +2690,12 @@ export default function App() {
         {activeSection === 'dashboard' && (
           <DashboardView
             t={t}
+            language={language}
             parts={parts}
             racks={racks}
             balances={activeBalances}
             movements={movements}
-            onNavigate={setActiveSection}
+            onNavigate={navigateToSection}
             onQuickSearchInventory={handleQuickSearchInventory}
             onOpenScanner={() => setScannerOpen(true)}
             onJumpOperation={handleJumpOperation}
@@ -2610,54 +2703,145 @@ export default function App() {
           />
         )}
 
-        {activeSection === 'inventory' && (
-          <InventoryView
-            t={t}
-            parts={parts}
-            racks={racks}
-            balances={activeBalances}
-            searchQuery={inventorySearch}
-            onSearchQueryChange={setInventorySearch}
-            canOperate={effectiveCanOperate}
-            isAdmin={effectiveIsAdmin}
-            saving={saving}
-            onOpenScanner={() => setScannerOpen(true)}
-            onSavePart={handleSavePart}
-            onDeletePart={(part) =>
-              setDeleteTarget({
-                type: 'part',
-                item: part,
-                idempotencyKey: makeIdempotencyKey('delpart'),
-              })
-            }
-            onDeleteBalance={(balance) =>
-              setDeleteTarget({
-                type: 'balance',
-                item: balance,
-                idempotencyKey: makeIdempotencyKey('delbal'),
-              })
-            }
-            onUpdateRackMin={handleUpdateRackMin}
-            onJumpOperation={handleJumpOperation}
-          />
-        )}
+        {(activeSection === 'inventory' ||
+          activeSection === 'racks' ||
+          activeSection === 'lubricants') && (
+          <div className="w-full space-y-5">
+            <div
+              role="tablist"
+              className="w-full inline-flex flex-wrap gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700"
+            >
+              {(
+                [
+                  {
+                    id: 'parts' as const,
+                    label: t('navInventory'),
+                    icon: Package,
+                    count: parts.length,
+                    badgeTone: 'neutral' as const,
+                  },
+                  {
+                    id: 'racks' as const,
+                    label: t('navRacks'),
+                    icon: Boxes,
+                    count: racks.length,
+                    badgeTone: 'neutral' as const,
+                  },
+                  {
+                    id: 'lubricants' as const,
+                    label: t('navLubricants'),
+                    icon: Droplets,
+                    count: lubricantStats.lowLevel > 0 ? lubricantStats.lowLevel : undefined,
+                    badgeTone: 'amber' as const,
+                  },
+                ] as const
+              ).map((tab) => {
+                const TabIcon = tab.icon;
+                const active = inventorySubTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setInventorySubTab(tab.id)}
+                    className={`flex-1 sm:flex-initial min-h-[40px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 ease-out active:scale-[0.985] whitespace-nowrap ${
+                      active
+                        ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 border border-slate-200/80 dark:border-slate-700 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent'
+                    }`}
+                  >
+                    <TabIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{tab.label}</span>
+                    {tab.count !== undefined && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[11px] font-mono tabular-nums font-semibold ${
+                          tab.badgeTone === 'amber'
+                            ? 'bg-amber-600 text-white'
+                            : active
+                              ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                              : 'bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
 
-        {activeSection === 'racks' && (
-          <RacksView
-            t={t}
-            racks={racks}
-            balances={activeBalances}
-            canOperate={effectiveCanOperate}
-            isAdmin={effectiveIsAdmin}
-            saving={saving}
-            onSaveRack={handleSaveRack}
-            onDeleteRack={(rack) => setDeleteTarget({ type: 'rack', item: rack })}
-          />
+            {inventorySubTab === 'parts' && (
+              <InventoryView
+                t={t}
+                language={language}
+                parts={parts}
+                racks={racks}
+                balances={activeBalances}
+                searchQuery={inventorySearch}
+                onSearchQueryChange={setInventorySearch}
+                canOperate={effectiveCanOperate}
+                isAdmin={effectiveIsAdmin}
+                saving={saving}
+                onOpenScanner={() => setScannerOpen(true)}
+                onSavePart={handleSavePart}
+                onDeletePart={(part) =>
+                  setDeleteTarget({
+                    type: 'part',
+                    item: part,
+                    idempotencyKey: makeIdempotencyKey('delpart'),
+                  })
+                }
+                onDeleteBalance={(balance) =>
+                  setDeleteTarget({
+                    type: 'balance',
+                    item: balance,
+                    idempotencyKey: makeIdempotencyKey('delbal'),
+                  })
+                }
+                onUpdateRackMin={handleUpdateRackMin}
+                onJumpOperation={handleJumpOperation}
+                onQuickAddRack={() => {
+                  setInventorySubTab('racks');
+                  setOpenAddRackTrigger((n) => n + 1);
+                }}
+              />
+            )}
+
+            {inventorySubTab === 'racks' && (
+              <RacksView
+                t={t}
+                racks={racks}
+                balances={activeBalances}
+                canOperate={effectiveCanOperate}
+                isAdmin={effectiveIsAdmin}
+                saving={saving}
+                openAddRequest={openAddRackTrigger}
+                onSaveRack={handleSaveRack}
+                onDeleteRack={(rack) => setDeleteTarget({ type: 'rack', item: rack })}
+              />
+            )}
+
+            {inventorySubTab === 'lubricants' && (
+              <LubricantsView
+                t={t}
+                language={language}
+                organizationId={activeOrgId}
+                currentUser={userProfile}
+                parts={parts}
+                racks={racks}
+                canOperate={effectiveCanOperate}
+                onShowToast={showToast}
+                onDrumsChanged={setLubricantStats}
+              />
+            )}
+          </div>
         )}
 
         {activeSection === 'operations' && (
           <StockOperationsView
             t={t}
+            language={language}
             parts={parts}
             racks={racks}
             balances={activeBalances}
@@ -2673,46 +2857,134 @@ export default function App() {
           />
         )}
 
-        {activeSection === 'vehicleRegister' && (
-          <VehicleRegisterView
+        {(activeSection === 'vehicleRegister' || activeSection === 'estimate') && (
+          <div className="w-full space-y-5">
+            <div
+              role="tablist"
+              className="w-full inline-flex flex-wrap gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 print:hidden"
+            >
+              {(
+                [
+                  {
+                    id: 'register' as const,
+                    label: t('navVehicleRegister'),
+                    icon: Truck,
+                    count: vehicleEntries.length,
+                  },
+                  {
+                    id: 'estimate' as const,
+                    label: t('navEstimate'),
+                    icon: FileText,
+                    count: estimates.length,
+                  },
+                ] as const
+              ).map((tab) => {
+                const TabIcon = tab.icon;
+                const active = vehicleSubTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setVehicleSubTab(tab.id)}
+                    className={`flex-1 sm:flex-initial min-h-[40px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 ease-out active:scale-[0.985] whitespace-nowrap ${
+                      active
+                        ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 border border-slate-200/80 dark:border-slate-700 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent'
+                    }`}
+                  >
+                    <TabIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{tab.label}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[11px] font-mono tabular-nums font-semibold ${
+                        active
+                          ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                          : 'bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {vehicleSubTab === 'register' && (
+              <VehicleRegisterView
+                t={t}
+                language={language}
+                currentUser={userProfile}
+                parts={parts}
+                racks={racks}
+                balances={activeBalances}
+                entries={vehicleEntries}
+                movements={movements}
+                canOperate={effectiveCanOperate}
+                saving={saving}
+                onSaveEntries={handleSaveVehicleEntries}
+                onUpdateEntry={handleUpdateVehicleEntry}
+                onDeleteEntry={handleDeleteVehicleEntry}
+                estimateDraft={estimateTransferDraft}
+                onClearEstimateDraft={handleClearEstimateDraft}
+                onEstimateJobCardSaved={handleEstimateJobCardSaved}
+              />
+            )}
+
+            {vehicleSubTab === 'estimate' && (
+              <EstimateView
+                t={t}
+                language={language}
+                currentUser={userProfile}
+                parts={parts}
+                balances={activeBalances}
+                vehicleEntries={vehicleEntries}
+                estimates={estimates}
+                settings={settings}
+                organization={currentOrganization}
+                companyProfile={effectiveCompanyProfile}
+                canOperate={effectiveCanOperate}
+                canDeleteFinalized={effectiveIsAdmin}
+                saving={saving}
+                onCreateEstimate={handleCreateEstimate}
+                onUpdateDraftEstimate={handleUpdateDraftEstimate}
+                onUpdateEstimateStatus={handleUpdateEstimateStatus}
+                onDuplicateEstimate={handleDuplicateEstimate}
+                onDeleteEstimate={handleDeleteEstimate}
+                onTransferToJobCard={handleTransferEstimateToJobCard}
+              />
+            )}
+          </div>
+        )}
+
+        {activeSection === 'reorderPo' && (
+          <ReorderPoView
             t={t}
+            language={language}
+            organizationId={activeOrgId}
             currentUser={userProfile}
             parts={parts}
-            racks={racks}
             balances={activeBalances}
-            entries={vehicleEntries}
             movements={movements}
+            vehicleEntries={vehicleEntries}
+            companyProfile={effectiveCompanyProfile}
             canOperate={effectiveCanOperate}
-            saving={saving}
-            onSaveEntries={handleSaveVehicleEntries}
-            onUpdateEntry={handleUpdateVehicleEntry}
-            onDeleteEntry={handleDeleteVehicleEntry}
-            estimateDraft={estimateTransferDraft}
-            onClearEstimateDraft={handleClearEstimateDraft}
-            onEstimateJobCardSaved={handleEstimateJobCardSaved}
+            onShowToast={showToast}
+            onDraftsChanged={setPoDraftsCount}
           />
         )}
 
-        {activeSection === 'estimate' && (
-          <EstimateView
+        {activeSection === 'fsnAgeing' && (
+          <FsnAgeingView
             t={t}
-            currentUser={userProfile}
+            language={language}
             parts={parts}
             balances={activeBalances}
+            movements={movements}
             vehicleEntries={vehicleEntries}
-            estimates={estimates}
-            settings={settings}
-            organization={currentOrganization}
-            companyProfile={effectiveCompanyProfile}
             canOperate={effectiveCanOperate}
-            canDeleteFinalized={effectiveIsAdmin}
-            saving={saving}
-            onCreateEstimate={handleCreateEstimate}
-            onUpdateDraftEstimate={handleUpdateDraftEstimate}
-            onUpdateEstimateStatus={handleUpdateEstimateStatus}
-            onDuplicateEstimate={handleDuplicateEstimate}
-            onDeleteEstimate={handleDeleteEstimate}
-            onTransferToJobCard={handleTransferEstimateToJobCard}
+            onJumpOperation={handleJumpOperation}
+            onShowToast={showToast}
           />
         )}
 
@@ -2739,6 +3011,7 @@ export default function App() {
         {activeSection === 'excel' && (
           <ExcelView
             t={t}
+            language={language}
             parts={parts}
             racks={racks}
             balances={activeBalances}
@@ -2767,6 +3040,7 @@ export default function App() {
         {activeSection === 'backup' && (
           <BackupRestoreView
             t={t}
+            language={language}
             currentUser={userProfile}
             parts={parts}
             racks={racks}
@@ -2813,6 +3087,8 @@ export default function App() {
               movements: movements.length,
               vehicleEntries: vehicleEntries.length,
               estimates: estimates.length,
+              poDrafts: poDraftsCount,
+              lubricantDrums: lubricantStats.total,
               offlineQueue: pendingOps.length,
             }}
             onClearLocalCache={handleClearLocalIdbCache}
@@ -2823,6 +3099,8 @@ export default function App() {
 
       {/* Session PIN Lock / Unlock Modal */}
       <SessionPinModal
+        t={t}
+        language={language}
         isOpen={pinModalOpen}
         scopeId={pinScopeId}
         hasPinConfigured={hasPinConfigured}
@@ -2841,6 +3119,7 @@ export default function App() {
       <BarcodeScannerModal
         isOpen={scannerOpen}
         t={t}
+        language={language}
         requireDescription={false}
         onClose={() => setScannerOpen(false)}
         onScanSuccess={handleBarcodeDetected}
@@ -2884,19 +3163,19 @@ export default function App() {
                         : deleteTarget.type === 'rack'
                           ? t('confirmDeleteRackBody')
                           : deleteTarget.type === 'user'
-                            ? 'Are you sure you want to permanently delete this user profile from RackStock?'
-                            : 'Are you sure you want to cancel this Job Card part issue and reverse its stock deduction?'}
+                            ? t('confirmDeleteUserBody')
+                            : t('confirmDeleteVehicleBody')}
                   </p>
                   <p className="text-xs font-mono text-slate-700 dark:text-slate-300 pt-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70">
                     {deleteTarget.type === 'balance'
-                      ? `${deleteTarget.item.partNumber} · ${t('rack')} ${deleteTarget.item.rackCode} (Qty ${deleteTarget.item.currentBalance} → 0)`
+                      ? `${deleteTarget.item.partNumber} · ${t('rack')} ${deleteTarget.item.rackCode} (${t('qtyShortPrefix')} ${deleteTarget.item.currentBalance} → 0)`
                       : deleteTarget.type === 'part'
                         ? `${deleteTarget.item.partNumber} · ${deleteTarget.item.description}`
                         : deleteTarget.type === 'rack'
                           ? `${deleteTarget.item.code} · ${deleteTarget.item.name}`
                           : deleteTarget.type === 'user'
                             ? `${deleteTarget.item.displayName} · ${deleteTarget.item.email}`
-                            : `${deleteTarget.item.vehicleNumber} · JC ${deleteTarget.item.jobCardNumber} · ${deleteTarget.item.partNumber} (Qty ${deleteTarget.item.quantity})`}
+                            : `${deleteTarget.item.vehicleNumber} · ${t('estJcPrefix')} ${deleteTarget.item.jobCardNumber} · ${deleteTarget.item.partNumber} (${t('qtyShortPrefix')} ${deleteTarget.item.quantity})`}
                   </p>
                 </div>
               </div>

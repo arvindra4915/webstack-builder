@@ -162,6 +162,8 @@ export function SettingsView({
     storageLiveCounts?.movements,
     storageLiveCounts?.vehicleEntries,
     storageLiveCounts?.estimates,
+    storageLiveCounts?.poDrafts,
+    storageLiveCounts?.lubricantDrums,
     storageLiveCounts?.offlineQueue,
   ]);
 
@@ -189,10 +191,10 @@ export function SettingsView({
     setLogoError(null);
     setUploadingLogo(true);
     try {
-      const dataUrl = await compressLogoImageFile(file);
+      const dataUrl = await compressLogoImageFile(file, language);
       setProfileLogo(dataUrl);
     } catch (err) {
-      setLogoError(err instanceof Error ? err.message : 'Failed to process logo image.');
+      setLogoError(err instanceof Error ? err.message : t('logoProcessFailedErr'));
     } finally {
       setUploadingLogo(false);
     }
@@ -228,33 +230,33 @@ export function SettingsView({
     setPinSuccess(null);
 
     if (hasPinConfigured) {
-      const check = await verifyStoredPin(pinScopeId, currentPinInput);
+      const check = await verifyStoredPin(pinScopeId, currentPinInput, language);
       if (!check.ok) {
-        setPinError(check.error ?? 'Current PIN is incorrect.');
+        setPinError(check.error ?? t('currentPinIncorrectErr'));
         return;
       }
     }
 
-    const formatErr = validatePinFormat(newPinInput);
+    const formatErr = validatePinFormat(newPinInput, language);
     if (formatErr) {
       setPinError(formatErr);
       return;
     }
     if (newPinInput !== confirmPinInput) {
-      setPinError('New PIN and Confirm PIN do not match.');
+      setPinError(t('pinMismatchErr'));
       return;
     }
 
     setPinBusy(true);
     try {
-      await saveHashedPin(pinScopeId, newPinInput);
+      await saveHashedPin(pinScopeId, newPinInput, language);
       setCurrentPinInput('');
       setNewPinInput('');
       setConfirmPinInput('');
-      setPinSuccess('Session PIN saved securely using SHA-256 hashing.');
+      setPinSuccess(t('pinSavedMsg'));
       onPinConfigChanged?.();
     } catch (err) {
-      setPinError(err instanceof Error ? err.message : 'Could not save session PIN.');
+      setPinError(err instanceof Error ? err.message : t('pinSaveFailedErr'));
     } finally {
       setPinBusy(false);
     }
@@ -264,16 +266,16 @@ export function SettingsView({
     if (!pinScopeId || !hasPinConfigured) return;
     setPinError(null);
     setPinSuccess(null);
-    const check = await verifyStoredPin(pinScopeId, currentPinInput);
+    const check = await verifyStoredPin(pinScopeId, currentPinInput, language);
     if (!check.ok) {
-      setPinError(check.error ?? 'Enter your current PIN to remove it.');
+      setPinError(check.error ?? t('enterCurrentPinToRemoveErr'));
       return;
     }
     clearHashedPin(pinScopeId);
     setCurrentPinInput('');
     setNewPinInput('');
     setConfirmPinInput('');
-    setPinSuccess('Session PIN removed.');
+    setPinSuccess(t('pinRemovedMsg'));
     onPinConfigChanged?.();
   };
 
@@ -421,13 +423,11 @@ export function SettingsView({
               <div className="flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
                 <h2 className="text-base font-display font-semibold">
-                  Session PIN &amp; Auto-Lock Security
+                  {t('sessionPinTitle')}
                 </h2>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                PINs are hashed with Web Crypto SHA-256 before saving (never stored in plain text).
-                5 consecutive wrong attempts lock entry for 30 seconds, and 15 minutes of inactivity
-                automatically switches the app to read-only mode.
+                {t('sessionPinDesc')}
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -439,7 +439,7 @@ export function SettingsView({
                 }`}
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
-                {hasPinConfigured ? 'SHA-256 PIN Active' : 'No PIN Set'}
+                {hasPinConfigured ? t('pinActiveBadge') : t('noPinSetBadge')}
               </span>
               {onLockSessionNow && !isPinLocked && (
                 <button
@@ -448,7 +448,7 @@ export function SettingsView({
                   className="rs-btn-secondary min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Lock className="w-3.5 h-3.5" />
-                  <span>Lock Now</span>
+                  <span>{t('lockNowBtn')}</span>
                 </button>
               )}
             </div>
@@ -459,7 +459,7 @@ export function SettingsView({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                 {hasPinConfigured && (
                   <div>
-                    <label className="block text-xs font-medium mb-1.5">Current PIN</label>
+                    <label className="block text-xs font-medium mb-1.5">{t('currentPinLabel')}</label>
                     <input
                       type="password"
                       inputMode="numeric"
@@ -474,27 +474,27 @@ export function SettingsView({
                 )}
                 <div>
                   <label className="block text-xs font-medium mb-1.5">
-                    {hasPinConfigured ? 'New PIN (4–8 digits)' : 'Set Workshop PIN (4–8 digits)'}
+                    {hasPinConfigured ? t('newPinLabel') : t('setWorkshopPinLabel')}
                   </label>
                   <input
                     type="password"
                     inputMode="numeric"
                     autoComplete="off"
                     maxLength={8}
-                    placeholder="4–8 digits"
+                    placeholder={t('newPinPlaceholder')}
                     value={newPinInput}
                     onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, '').slice(0, 8))}
                     className="rs-input w-full min-h-[40px] px-3 py-2 rounded-xl text-sm font-mono tracking-widest"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1.5">Confirm PIN</label>
+                  <label className="block text-xs font-medium mb-1.5">{t('confirmPinLabel')}</label>
                   <input
                     type="password"
                     inputMode="numeric"
                     autoComplete="off"
                     maxLength={8}
-                    placeholder="Re-enter PIN"
+                    placeholder={t('confirmPinPlaceholder')}
                     value={confirmPinInput}
                     onChange={(e) => setConfirmPinInput(e.target.value.replace(/\D/g, '').slice(0, 8))}
                     className="rs-input w-full min-h-[40px] px-3 py-2 rounded-xl text-sm font-mono tracking-widest"
@@ -517,7 +517,7 @@ export function SettingsView({
                   disabled={pinBusy || newPinInput.length < 4}
                   className="rs-btn-primary min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
                 >
-                  {pinBusy ? 'Hashing...' : hasPinConfigured ? 'Update PIN' : 'Save Hashed PIN'}
+                  {pinBusy ? t('hashingText') : hasPinConfigured ? t('updatePinBtn') : t('savePinBtn')}
                 </button>
                 {hasPinConfigured && (
                   <button
@@ -526,14 +526,14 @@ export function SettingsView({
                     onClick={() => void handleRemovePin()}
                     className="rs-btn-secondary min-h-[40px] px-4 py-2 rounded-xl text-xs font-medium text-red-700 dark:text-red-400 disabled:opacity-50"
                   >
-                    Remove PIN
+                    {t('removePinBtn')}
                   </button>
                 )}
               </div>
             </form>
           ) : (
             <p className="text-xs text-amber-800 dark:text-amber-300">
-              Session is currently locked in read-only mode. Unlock your session to change PIN settings.
+              {t('sessionPinLockedNotice')}
             </p>
           )}
         </section>
@@ -546,19 +546,17 @@ export function SettingsView({
             <div className="flex items-center gap-2">
               <Database className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
               <h2 className="text-base font-display font-semibold">
-                Local Storage (IndexedDB) &amp; Free-Tier Safety
+                {t('storageSafetyTitle')}
               </h2>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Bulk spare-parts inventory, rack mappings, and transaction logs are cached in
-              IndexedDB rather than 5 MB LocalStorage. Zero external paid APIs, trackers, or
-              third-party analytics scripts are bundled.
+              {t('storageSafetyDesc')}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/70">
               <ShieldCheck className="w-3.5 h-3.5" />
-              Zero Paid APIs &amp; Trackers
+              {t('zeroPaidApisBadge')}
             </span>
             <button
               type="button"
@@ -567,7 +565,7 @@ export function SettingsView({
               className="rs-btn-secondary min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingStorage ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
+              <span>{t('refreshBtn')}</span>
             </button>
             {onClearLocalCache && (
               <button
@@ -585,7 +583,7 @@ export function SettingsView({
                 className="rs-btn-secondary min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <HardDrive className="w-3.5 h-3.5" />
-                <span>{compactingCache ? 'Refreshing...' : 'Compact Cache'}</span>
+                <span>{compactingCache ? t('refreshingText') : t('compactCacheBtn')}</span>
               </button>
             )}
           </div>
@@ -596,14 +594,14 @@ export function SettingsView({
           <div className="rounded-xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-700 dark:text-slate-200">
-                IndexedDB Browser Quota
+                {t('idbQuotaLabel')}
               </span>
               <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
                 {storageReport?.browserUsageBytes !== null &&
                 storageReport?.browserQuotaBytes !== null &&
                 storageReport
                   ? `${formatBytes(storageReport.browserUsageBytes)} / ${formatBytes(storageReport.browserQuotaBytes)}`
-                  : `${formatBytes(storageReport?.indexedDbBytes ?? 0)} cached`}
+                  : `${formatBytes(storageReport?.indexedDbBytes ?? 0)} ${t('cachedWord')}`}
               </span>
             </div>
             <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
@@ -619,14 +617,14 @@ export function SettingsView({
             </div>
             <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
               <span>
-                Store IndexedDB data:{' '}
+                {t('storeIdbDataLabel')}{' '}
                 <strong className="font-mono text-slate-700 dark:text-slate-200">
                   {formatBytes(storageReport?.indexedDbBytes ?? 0)}
                 </strong>{' '}
-                ({storageReport?.totalRecords ?? 0} records)
+                ({storageReport?.totalRecords ?? 0} {t('recordsWord')})
               </span>
               <span>
-                {storageReport?.supported ? 'IndexedDB Active' : 'Unavailable'}
+                {storageReport?.supported ? t('idbActiveBadge') : t('idbUnavailableBadge')}
               </span>
             </div>
           </div>
@@ -634,7 +632,7 @@ export function SettingsView({
           <div className="rounded-xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-700 dark:text-slate-200">
-                LocalStorage Usage (Preferences Only)
+                {t('localStorageUsageLabel')}
               </span>
               <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
                 {formatBytes(storageReport?.localStorageBytes ?? 0)} /{' '}
@@ -657,9 +655,9 @@ export function SettingsView({
               />
             </div>
             <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-              <span>Safe margin from 5 MB quota</span>
+              <span>{t('safeMarginQuotaText')}</span>
               <span className="font-mono tabular-nums">
-                {(storageReport?.localStoragePercentOf5MB ?? 0).toFixed(1)}% used
+                {(storageReport?.localStoragePercentOf5MB ?? 0).toFixed(1)}{t('percentUsedSuffix')}
               </span>
             </div>
           </div>
@@ -668,24 +666,37 @@ export function SettingsView({
         {/* Per-Collection IndexedDB Breakdown */}
         {storageReport && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
-            {storageReport.collections.map((col) => (
-              <div
-                key={col.storeName}
-                className="rounded-xl border border-slate-200/70 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50 px-3 py-2.5"
-              >
-                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                  {col.label}
-                </p>
-                <div className="mt-0.5 flex items-baseline justify-between gap-2">
-                  <span className="text-sm font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                    {col.count.toLocaleString('en-IN')}
-                  </span>
-                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    {formatBytes(col.bytes)}
-                  </span>
+            {storageReport.collections.map((col) => {
+              const storeLabelKey: Record<BulkStoreName, TranslationKey> = {
+                parts: 'storeNameParts',
+                racks: 'storeNameRacks',
+                stockBalances: 'storeNameBalances',
+                movements: 'storeNameMovements',
+                vehicleEntries: 'storeNameVehicles',
+                estimates: 'storeNameEstimates',
+                poDrafts: 'storeNamePoDrafts',
+                lubricantDrums: 'storeNameLubricantDrums',
+                offlineQueue: 'storeNameOfflineQueue',
+              };
+              return (
+                <div
+                  key={col.storeName}
+                  className="rounded-xl border border-slate-200/70 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50 px-3 py-2.5"
+                >
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                    {t(storeLabelKey[col.storeName])}
+                  </p>
+                  <div className="mt-0.5 flex items-baseline justify-between gap-2">
+                    <span className="text-sm font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                      {col.count.toLocaleString(language === 'hi' ? 'hi-IN' : 'en-IN')}
+                    </span>
+                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      {formatBytes(col.bytes)}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
@@ -695,33 +706,28 @@ export function SettingsView({
         <div className="flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" aria-hidden="true" />
           <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
-            Data Privacy &amp; Local-Only Notice
+            {t('privacyNoticeTitle')}
           </h2>
         </div>
 
         <ul className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40">
           <li className="px-4 py-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
             <span className="font-semibold text-slate-900 dark:text-slate-100">
-              Local-Only Storage:{' '}
+              {t('privacyPointLocalTitle')}{' '}
             </span>
-            All spare parts, rack mappings, estimates, and vehicle register entries are stored
-            locally in this browser&apos;s IndexedDB/LocalStorage. No data is transmitted to or
-            stored on any external cloud server.
+            {t('privacyPointLocalBody')}
           </li>
           <li className="px-4 py-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
             <span className="font-semibold text-slate-900 dark:text-slate-100">
-              Dealership Best Practice:{' '}
+              {t('privacyPointBestPracticeTitle')}{' '}
             </span>
-            Avoid storing sensitive customer personal information (such as personal phone numbers
-            or IDs) in remarks or vehicle logs; record only vehicle registration numbers, part
-            numbers, rack codes, and quantities.
+            {t('privacyPointBestPracticeBody')}
           </li>
           <li className="px-4 py-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
             <span className="font-semibold text-slate-900 dark:text-slate-100">
-              User Responsibility:{' '}
+              {t('privacyPointBackupTitle')}{' '}
             </span>
-            Always export periodic JSON/Excel backups before clearing browser cache or switching
-            devices.
+            {t('privacyPointBackupBody')}
           </li>
         </ul>
       </section>
@@ -747,7 +753,9 @@ export function SettingsView({
                 </span>
                 {organization && (
                   <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                    {organization.status}
+                    {organization.status === 'ACTIVE'
+                      ? t('platformOrgActiveBadge')
+                      : t('platformOrgSuspendedBadge')}
                   </p>
                 )}
               </div>
@@ -775,10 +783,13 @@ export function SettingsView({
                           <span className="text-amber-800 dark:text-amber-300 font-medium">
                             {t('supportAccessActiveUntil')}{' '}
                             <span className="font-mono">
-                              {new Date(expiresMs).toLocaleTimeString([], {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
+                              {new Date(expiresMs).toLocaleTimeString(
+                                language === 'hi' ? 'hi-IN' : [],
+                                {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                }
+                              )}
                             </span>
                           </span>
                         ) : (
@@ -813,12 +824,11 @@ export function SettingsView({
               <div className="flex items-center gap-2">
                 <Building2 className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
                 <h2 className="text-base font-display font-semibold">
-                  Company / Workshop Profile
+                  {t('companyProfileTitle')}
                 </h2>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Save your workshop details once. They automatically appear on every Estimate PDF and
-                printout for your store without showing internal software or warehouse labels.
+                {t('companyProfilePdfDesc')}
               </p>
             </div>
 
@@ -830,21 +840,21 @@ export function SettingsView({
                     {profileLogo ? (
                       <img
                         src={profileLogo}
-                        alt="Workshop logo preview"
+                        alt={t('workshopLogoLabel')}
                         className="max-w-full max-h-full object-contain"
                       />
                     ) : (
                       <span className="text-[10px] font-medium text-slate-400 text-center leading-tight">
-                        No Logo
+                        {t('noLogoLabel')}
                       </span>
                     )}
                   </div>
                   <div className="space-y-0.5">
                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                      Company / Workshop Logo
+                      {t('workshopLogoLabel')}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      PNG or JPG (auto-sized for crisp A4 printing on the top-left of Estimates).
+                      {t('companyLogoDesc')}
                     </p>
                     {logoError && (
                       <p className="text-[11px] font-medium text-red-600 dark:text-red-400">
@@ -871,10 +881,10 @@ export function SettingsView({
                     <ImagePlus className="w-3.5 h-3.5" />
                     <span>
                       {uploadingLogo
-                        ? 'Processing...'
+                        ? t('processingText')
                         : profileLogo
-                          ? 'Change Logo'
-                          : 'Upload Logo'}
+                          ? t('changeLogoBtn')
+                          : t('uploadLogoBtn')}
                     </span>
                   </button>
                   {profileLogo && (
@@ -885,7 +895,7 @@ export function SettingsView({
                       className="min-h-[38px] px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-900/70 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>Remove</span>
+                      <span>{t('removeBtn')}</span>
                     </button>
                   )}
                 </div>
@@ -894,12 +904,12 @@ export function SettingsView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium mb-1.5">
-                    Company / Workshop Name
+                    {t('companyNameLabel')}
                   </label>
                   <input
                     type="text"
                     maxLength={120}
-                    placeholder="e.g. Lata Motors Commercial Workshop"
+                    placeholder={t('companyNamePlaceholder')}
                     value={profileName}
                     onChange={(e) => setProfileName(e.target.value)}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm"
@@ -907,12 +917,12 @@ export function SettingsView({
                 </div>
                 <div>
                   <label className="block text-xs font-medium mb-1.5">
-                    Contact Number
+                    {t('companyPhoneLabel')}
                   </label>
                   <input
                     type="text"
                     maxLength={30}
-                    placeholder="e.g. +91 98765 43210"
+                    placeholder={t('companyPhonePlaceholder')}
                     value={profilePhone}
                     onChange={(e) => setProfilePhone(e.target.value)}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono"
@@ -923,12 +933,12 @@ export function SettingsView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium mb-1.5">
-                    Complete Workshop Address
+                    {t('companyAddressLabel')}
                   </label>
                   <textarea
                     rows={3}
                     maxLength={300}
-                    placeholder="Shop / Plot No., Area, City, State, PIN Code"
+                    placeholder={t('companyAddressPlaceholder')}
                     value={profileAddress}
                     onChange={(e) => setProfileAddress(e.target.value)}
                     className="rs-input w-full px-3 py-2 rounded-xl text-sm resize-y"
@@ -936,31 +946,30 @@ export function SettingsView({
                 </div>
                 <div>
                   <label className="block text-xs font-medium mb-1.5">
-                    GSTIN (Optional)
+                    {t('companyGstinLabel')}
                   </label>
                   <input
                     type="text"
                     maxLength={30}
-                    placeholder="e.g. 23AABCU9603R1ZM"
+                    placeholder={t('companyGstinPlaceholder')}
                     value={profileGstin}
                     onChange={(e) => setProfileGstin(e.target.value.toUpperCase())}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono uppercase"
                   />
                   <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    Leave blank if your workshop is not GST-registered — GSTIN will be omitted cleanly
-                    from PDFs.
+                    {t('gstinOmitHint')}
                   </p>
                 </div>
               </div>
 
               <div>
                 <label className="block text-xs font-medium mb-1.5">
-                  Default Estimate Terms &amp; Conditions
+                  {t('defaultTermsLabel')}
                 </label>
                 <textarea
                   rows={4}
                   maxLength={1000}
-                  placeholder="Enter one point per line (e.g. Estimate valid for 15 days. Prices subject to change at billing...)"
+                  placeholder={t('defaultTermsPlaceholder')}
                   value={profileTerms}
                   onChange={(e) => setProfileTerms(e.target.value)}
                   className="rs-input w-full px-3 py-2 rounded-xl text-sm resize-y"
@@ -973,7 +982,7 @@ export function SettingsView({
                   disabled={saving || uploadingLogo}
                   className="rs-btn-primary min-h-[42px] px-5 py-2 rounded-xl text-sm font-semibold whitespace-nowrap disabled:opacity-50"
                 >
-                  {saving ? t('saving') : 'Save Company Profile'}
+                  {saving ? t('saving') : t('saveCompanyProfileBtn')}
                 </button>
               </div>
             </form>
@@ -1070,7 +1079,7 @@ export function SettingsView({
                   }}
                   className="min-h-[44px] px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors duration-150 disabled:opacity-50"
                 >
-                  {saving ? t('saving') : 'Yes, Wipe All Data Now'}
+                  {saving ? t('saving') : t('confirmWipeBtn')}
                 </button>
                 <button
                   type="button"
@@ -1078,7 +1087,7 @@ export function SettingsView({
                   onClick={() => setConfirmingReset(false)}
                   className="rs-btn-secondary min-h-[44px] px-4 py-2 rounded-lg text-slate-700 dark:text-slate-300 text-sm font-medium"
                 >
-                  Cancel
+                  {t('cancel')}
                 </button>
               </div>
             ) : (

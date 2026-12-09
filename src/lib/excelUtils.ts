@@ -14,6 +14,13 @@ import {
   sanitizeRackCode,
   sanitizeSpreadsheetInputCell,
 } from './inputSanitizer.ts';
+import {
+  formatAlternatePartNos,
+  normalizePartCode,
+  parseAlternatePartNosInput,
+  sanitizeCompatibleModels,
+} from './partLinkingUtils.ts';
+import { parseFlexibleDateToIso } from './fsnAgeingUtils.ts';
 
 export const EXCEL_EXPORT_COLUMNS = [
   'Part Number',
@@ -24,6 +31,12 @@ export const EXCEL_EXPORT_COLUMNS = [
   'Current Balance',
   'Minimum Stock',
   'Stock Status',
+  'Unit Price',
+  'Last Issued Date',
+  'Superseded By',
+  'Replaces Part No',
+  'Alternate Parts',
+  'Compatible Models',
 ] as const;
 
 export const MAX_EXCEL_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -103,6 +116,12 @@ export function exportInventoryToExcel(
       'Current Balance': b.currentBalance,
       'Minimum Stock': effectiveMin,
       'Stock Status': statusToExportText(b.currentBalance, effectiveMin),
+      'Unit Price': Number(part?.unitPrice ?? part?.sellingRate ?? 0) || 0,
+      'Last Issued Date': sanitizeSpreadsheetCell(part?.lastIssuedDate ?? ''),
+      'Superseded By': sanitizeSpreadsheetCell(part?.supersededBy ?? ''),
+      'Replaces Part No': sanitizeSpreadsheetCell(part?.replacesPartNo ?? ''),
+      'Alternate Parts': sanitizeSpreadsheetCell(formatAlternatePartNos(part?.alternatePartNos)),
+      'Compatible Models': sanitizeSpreadsheetCell(part?.compatibleModels ?? ''),
     };
   });
 
@@ -119,6 +138,12 @@ export function exportInventoryToExcel(
     { wch: 16 },
     { wch: 15 },
     { wch: 14 },
+    { wch: 13 },
+    { wch: 17 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 26 },
+    { wch: 28 },
   ];
 
   const workbook = XLSX.utils.book_new();
@@ -140,6 +165,12 @@ export function downloadExcelImportTemplate(): void {
       Barcode: '8901000620501',
       Category: 'Bearings',
       Unit: 'PCS',
+      'Unit Price': 480,
+      'Last Issued Date': '2026-11-20',
+      'Superseded By': '',
+      'Replaces Part No': 'BRG-6205-OLD',
+      'Alternate Parts': 'SKF-6205-2RS, FAG-6205-2RSR',
+      'Compatible Models': 'Ace Gold, Intra V30, 407',
     },
     {
       'Part Number': 'BRG-6205-2RS',
@@ -153,6 +184,12 @@ export function downloadExcelImportTemplate(): void {
       Barcode: '8901000620501',
       Category: 'Bearings',
       Unit: 'PCS',
+      'Unit Price': 480,
+      'Last Issued Date': '2026-11-20',
+      'Superseded By': '',
+      'Replaces Part No': 'BRG-6205-OLD',
+      'Alternate Parts': 'SKF-6205-2RS, FAG-6205-2RSR',
+      'Compatible Models': 'Ace Gold, Intra V30, 407',
     },
   ];
   const worksheet = XLSX.utils.json_to_sheet(sampleRows);
@@ -180,12 +217,20 @@ function getColumnValue(
   return '';
 }
 
-export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
+export async function parseExcelFile(
+  file: File,
+  language: 'en' | 'hi' = 'en'
+): Promise<ExcelImportRow[]> {
+  const isHi = language === 'hi';
   if (file.size === 0) {
-    throw new Error('The uploaded spreadsheet is empty.');
+    throw new Error(isHi ? 'अपलोड की गई स्प्रेडशीट खाली है।' : 'The uploaded spreadsheet is empty.');
   }
   if (file.size > MAX_EXCEL_FILE_BYTES) {
-    throw new Error('Spreadsheet file exceeds the 10 MB safety limit.');
+    throw new Error(
+      isHi
+        ? 'स्प्रेडशीट फ़ाइल 10 MB सुरक्षा सीमा से अधिक है।'
+        : 'Spreadsheet file exceeds the 10 MB safety limit.'
+    );
   }
 
   const fileName = (file.name || '').toLowerCase();
@@ -204,7 +249,11 @@ export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
       mime.includes('text') ||
       mime.includes('octet-stream');
     if (!isSpreadsheetMime) {
-      throw new Error('Unsupported file type. Please upload a valid .xlsx, .xls, or .csv file.');
+      throw new Error(
+        isHi
+          ? 'असमर्थित फ़ाइल प्रकार। कृपया मान्य .xlsx, .xls, या .csv फ़ाइल अपलोड करें।'
+          : 'Unsupported file type. Please upload a valid .xlsx, .xls, or .csv file.'
+      );
     }
   }
 
@@ -212,7 +261,11 @@ export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
   try {
     buffer = await file.arrayBuffer();
   } catch {
-    throw new Error('Could not read file. Please try selecting the file again.');
+    throw new Error(
+      isHi
+        ? 'फ़ाइल पढ़ी नहीं जा सकी। कृपया फ़ाइल पुनः चुनें।'
+        : 'Could not read file. Please try selecting the file again.'
+    );
   }
 
   let workbook: XLSX.WorkBook;
@@ -224,12 +277,18 @@ export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
       cellText: false,
     });
   } catch {
-    throw new Error('Could not parse spreadsheet. Please ensure the file is a valid Excel or CSV document.');
+    throw new Error(
+      isHi
+        ? 'स्प्रेडशीट पढ़ी नहीं जा सकी। कृपया सुनिश्चित करें कि यह मान्य Excel या CSV दस्तावेज़ है।'
+        : 'Could not parse spreadsheet. Please ensure the file is a valid Excel or CSV document.'
+    );
   }
 
   const firstSheet = workbook.SheetNames[0];
   if (!firstSheet) {
-    throw new Error('The uploaded spreadsheet contains no worksheets.');
+    throw new Error(
+      isHi ? 'अपलोड की गई स्प्रेडशीट में कोई वर्कशीट नहीं है।' : 'The uploaded spreadsheet contains no worksheets.'
+    );
   }
 
   const sheet = workbook.Sheets[firstSheet];
@@ -245,13 +304,17 @@ export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
     : [];
 
   if (firstRowHeaders.filter(Boolean).length === 0) {
-    throw new Error('Spreadsheet is missing a valid header row.');
+    throw new Error(
+      isHi ? 'स्प्रेडशीट में मान्य हेडर पंक्ति मौजूद नहीं है।' : 'Spreadsheet is missing a valid header row.'
+    );
   }
 
   const headerCheck = validateExcelHeaders(firstRowHeaders);
   if (!headerCheck.valid) {
     throw new Error(
-      `Invalid spreadsheet columns. Missing required header(s): ${headerCheck.missingColumns.join(', ')}. Download the import template for the expected format.`
+      isHi
+        ? `अमान्य स्प्रेडशीट कॉलम। आवश्यक हेडर अनुपलब्ध हैं: ${headerCheck.missingColumns.join(', ')}। अपेक्षित प्रारूप के लिए आयात टेम्पलेट डाउनलोड करें।`
+        : `Invalid spreadsheet columns. Missing required header(s): ${headerCheck.missingColumns.join(', ')}. Download the import template for the expected format.`
     );
   }
 
@@ -260,10 +323,16 @@ export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
   });
 
   if (jsonRows.length === 0) {
-    throw new Error('The spreadsheet contains headers but no data rows.');
+    throw new Error(
+      isHi ? 'स्प्रेडशीट में हेडर हैं लेकिन डेटा पंक्तियाँ नहीं हैं।' : 'The spreadsheet contains headers but no data rows.'
+    );
   }
   if (jsonRows.length > MAX_EXCEL_IMPORT_ROWS) {
-    throw new Error(`Spreadsheet exceeds maximum limit of ${MAX_EXCEL_IMPORT_ROWS.toLocaleString()} rows.`);
+    throw new Error(
+      isHi
+        ? `स्प्रेडशीट ${MAX_EXCEL_IMPORT_ROWS.toLocaleString()} पंक्तियों की अधिकतम सीमा से अधिक है।`
+        : `Spreadsheet exceeds maximum limit of ${MAX_EXCEL_IMPORT_ROWS.toLocaleString()} rows.`
+    );
   }
 
   return jsonRows.map((raw, idx) => {
@@ -294,6 +363,77 @@ export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
     );
     const unit =
       sanitizeSpreadsheetInputCell(getColumnValue(raw, ['Unit', 'UOM']), 24) || 'PCS';
+    const supersededBy = normalizePartCode(
+      sanitizeSpreadsheetInputCell(
+        getColumnValue(raw, [
+          'Superseded By',
+          'SupersededBy',
+          'New Part No',
+          'Replacement Part No',
+          'Replacement Part',
+        ]),
+        80
+      )
+    );
+    const replacesPartNo = normalizePartCode(
+      sanitizeSpreadsheetInputCell(
+        getColumnValue(raw, [
+          'Replaces Part No',
+          'ReplacesPartNo',
+          'Old Part No',
+          'Replaces',
+        ]),
+        80
+      )
+    );
+    const alternatePartNos = parseAlternatePartNosInput(
+      sanitizeSpreadsheetInputCell(
+        getColumnValue(raw, [
+          'Alternate Parts',
+          'Alternate Part Nos',
+          'AlternatePartNos',
+          'Cross Part Nos',
+          'Cross Ref',
+          'Alternates',
+        ]),
+        300
+      ),
+      partNumber
+    );
+    const compatibleModels = sanitizeCompatibleModels(
+      sanitizeSpreadsheetInputCell(
+        getColumnValue(raw, [
+          'Compatible Models',
+          'Compatible Vehicle Models',
+          'CompatibleModels',
+          'Vehicle Models',
+          'Models',
+        ]),
+        300
+      )
+    );
+
+    const unitPriceRaw = getColumnValue(raw, [
+      'Unit Price',
+      'UnitPrice',
+      'Rate',
+      'Selling Rate',
+      'Price',
+      'MRP',
+    ]);
+    const parsedUnitPrice = unitPriceRaw
+      ? parseStrictNonNegativeNumber(unitPriceRaw, { allowEmptyAsZero: true })
+      : undefined;
+    const rawLastIssued = getColumnValue(raw, [
+      'Last Issued Date',
+      'LastIssuedDate',
+      'Last Issue Date',
+      'LastIssueDate',
+      'Last Outward Date',
+      'LastOutwardDate',
+      'Last Sold Date',
+    ]);
+    const lastIssuedDate = rawLastIssued ? parseFlexibleDateToIso(rawLastIssued) ?? undefined : undefined;
 
     const parsedBalance = parseStrictNonNegativeNumber(balanceStr, { allowEmptyAsZero: false });
     const parsedMin = parseStrictNonNegativeNumber(minStr, { allowEmptyAsZero: true });
@@ -308,6 +448,12 @@ export async function parseExcelFile(file: File): Promise<ExcelImportRow[]> {
       rackCode,
       targetBalance: parsedBalance === null ? Number.NaN : parsedBalance,
       minStock: parsedMin === null ? Number.NaN : parsedMin,
+      unitPrice: parsedUnitPrice !== null && parsedUnitPrice !== undefined ? parsedUnitPrice : undefined,
+      lastIssuedDate,
+      supersededBy,
+      replacesPartNo,
+      alternatePartNos,
+      compatibleModels,
     };
   });
 }
@@ -316,8 +462,10 @@ export function buildReconciliationPreview(
   rows: ExcelImportRow[],
   parts: Part[],
   racks: Rack[],
-  balances: StockBalance[]
+  balances: StockBalance[],
+  language: 'en' | 'hi' = 'en'
 ): ExcelReconciliationItem[] {
+  const isHi = language === 'hi';
   const partMap = new Map(parts.map((p) => [p.partNumber.trim().toUpperCase(), p]));
   const rackMap = new Map(racks.map((r) => [r.code.trim().toUpperCase(), r]));
   const seenKeys = new Set<string>();
@@ -332,7 +480,7 @@ export function buildReconciliationPreview(
         delta: 0,
         willCreatePart: false,
         willCreateRack: false,
-        errorReason: 'Missing Part Number',
+        errorReason: isHi ? 'पार्ट नंबर अनुपलब्ध है' : 'Missing Part Number',
       };
     }
     if (!row.rackCode) {
@@ -344,7 +492,7 @@ export function buildReconciliationPreview(
         delta: 0,
         willCreatePart: false,
         willCreateRack: false,
-        errorReason: 'Missing Rack Number',
+        errorReason: isHi ? 'रैक नंबर अनुपलब्ध है' : 'Missing Rack Number',
       };
     }
     if (Number.isNaN(row.targetBalance) || row.targetBalance < 0) {
@@ -356,7 +504,7 @@ export function buildReconciliationPreview(
         delta: 0,
         willCreatePart: false,
         willCreateRack: false,
-        errorReason: 'Invalid Current Balance (must be >= 0)',
+        errorReason: isHi ? 'अमान्य वर्तमान शेष (>= 0 होना चाहिए)' : 'Invalid Current Balance (must be >= 0)',
       };
     }
     if (Number.isNaN(row.minStock) || row.minStock < 0) {
@@ -368,7 +516,7 @@ export function buildReconciliationPreview(
         delta: 0,
         willCreatePart: false,
         willCreateRack: false,
-        errorReason: 'Invalid Minimum Stock (must be >= 0)',
+        errorReason: isHi ? 'अमान्य न्यूनतम स्टॉक (>= 0 होना चाहिए)' : 'Invalid Minimum Stock (must be >= 0)',
       };
     }
 
@@ -382,7 +530,7 @@ export function buildReconciliationPreview(
         delta: 0,
         willCreatePart: false,
         willCreateRack: false,
-        errorReason: 'Duplicate Part + Rack Number row in file',
+        errorReason: isHi ? 'फ़ाइल में डुप्लिकेट पार्ट + रैक नंबर पंक्ति' : 'Duplicate Part + Rack Number row in file',
       };
     }
     seenKeys.add(dedupeKey);
@@ -408,6 +556,22 @@ export function buildReconciliationPreview(
 
     const delta = row.targetBalance - existingBal.currentBalance;
     const minChanged = row.minStock !== existingBal.rackMinStock;
+    const linkingChanged =
+      existingPart != null &&
+      ((Boolean(row.supersededBy) &&
+        row.supersededBy !== normalizePartCode(existingPart.supersededBy ?? '')) ||
+        (Boolean(row.replacesPartNo) &&
+          row.replacesPartNo !== normalizePartCode(existingPart.replacesPartNo ?? '')) ||
+        (Boolean(row.alternatePartNos?.length) &&
+          formatAlternatePartNos(row.alternatePartNos) !==
+            formatAlternatePartNos(existingPart.alternatePartNos)) ||
+        (Boolean(row.compatibleModels) &&
+          row.compatibleModels !== sanitizeCompatibleModels(existingPart.compatibleModels ?? '')) ||
+        (row.unitPrice !== undefined &&
+          row.unitPrice > 0 &&
+          row.unitPrice !== (Number(existingPart.unitPrice ?? 0) || 0)) ||
+        (Boolean(row.lastIssuedDate) &&
+          row.lastIssuedDate !== (existingPart.lastIssuedDate ?? '')));
 
     if (delta > 0) {
       return {
@@ -431,7 +595,7 @@ export function buildReconciliationPreview(
         willCreateRack: false,
       };
     }
-    if (minChanged) {
+    if (minChanged || linkingChanged) {
       return {
         row,
         action: 'min_only',

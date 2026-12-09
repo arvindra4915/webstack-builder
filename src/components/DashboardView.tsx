@@ -1,9 +1,15 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Camera, Search, TrendingUp } from 'lucide-react';
+import { ArrowRight, Camera, ClipboardList, Clock, Search, TrendingUp } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
+import { buildFsnSummaryMetrics, computePartFsnAgeing } from '../lib/fsnAgeingUtils.ts';
 import { computeStockStatus } from '../lib/inventoryService.ts';
+import {
+  partMatchesSearchQuery,
+  resolveSupersessionInfo,
+} from '../lib/partLinkingUtils.ts';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import type {
+  Language,
   Movement,
   NavSection,
   Part,
@@ -13,6 +19,7 @@ import type {
 
 interface DashboardViewProps {
   t: (key: TranslationKey) => string;
+  language?: Language;
   parts: Part[];
   racks: Rack[];
   balances: StockBalance[];
@@ -30,6 +37,7 @@ interface DashboardViewProps {
 
 export function DashboardView({
   t,
+  language = 'en',
   parts,
   racks,
   balances,
@@ -154,26 +162,42 @@ export function DashboardView({
     return { fast, slow, reorderNeeded };
   }, [parts, balances, movements]);
 
+  const fsnSummary = useMemo(
+    () =>
+      buildFsnSummaryMetrics(
+        computePartFsnAgeing({
+          parts,
+          balances,
+          movements,
+        })
+      ),
+    [parts, balances, movements]
+  );
+
   const quickMatches = useMemo(() => {
-    const q = quickQuery.trim().toLowerCase();
+    const q = quickQuery.trim();
     if (!q) return [];
-    const matchingParts = parts.filter((p) => {
-      if (
-        p.partNumber.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        p.barcode.toLowerCase().includes(q)
-      ) {
-        return true;
-      }
-      return balances.some(
-        (b) => b.partId === p.id && b.rackCode.toLowerCase().includes(q)
-      );
-    });
+    const balByPart = new Map<string, StockBalance[]>();
+    for (const b of balances) {
+      const arr = balByPart.get(b.partId);
+      if (arr) arr.push(b);
+      else balByPart.set(b.partId, [b]);
+    }
+    const matchingParts = parts.filter((p) =>
+      partMatchesSearchQuery(p, q, balByPart.get(p.id))
+    );
     return matchingParts.slice(0, 5).map((part) => {
-      const rackBals = balances.filter((b) => b.partId === part.id);
+      const rackBals = balByPart.get(part.id) ?? [];
       const total = rackBals.reduce((acc, b) => acc + b.currentBalance, 0);
-      return { part, rackBals, total };
+      const supersession = resolveSupersessionInfo({ part }, parts, balances);
+      return { part, rackBals, total, supersession };
     });
+  }, [quickQuery, parts, balances]);
+
+  const quickQuerySupersession = useMemo(() => {
+    if (!quickQuery.trim()) return null;
+    const info = resolveSupersessionInfo({ query: quickQuery }, parts, balances);
+    return info.isSuperseded && !info.sourcePart ? info : null;
   }, [quickQuery, parts, balances]);
 
   const movementTypeLabel = (type: Movement['type']): string => {
@@ -208,7 +232,11 @@ export function DashboardView({
 
       {/* Single-elevation 4-column KPI Strip */}
       <section className="rs-surface rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200 dark:divide-slate-800">
-        <div className="p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+        <button
+          type="button"
+          onClick={() => onNavigate('fsnAgeing')}
+          className="p-5 text-left transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+        >
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t('kpiTotalParts')}
           </p>
@@ -217,8 +245,14 @@ export function DashboardView({
           </p>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
             {racks.length} {t('kpiRacks')}
+            {fsnSummary.deadCount > 0 && (
+              <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                {' '}
+                · {fsnSummary.deadCount} {t('fsnDashDeadBadgeSuffix')}
+              </span>
+            )}
           </p>
-        </div>
+        </button>
 
         <div className="p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -286,7 +320,7 @@ export function DashboardView({
               type="search"
               value={quickQuery}
               onChange={(e) => setQuickQuery(e.target.value)}
-              placeholder={t('quickLocatorPlaceholder')}
+              placeholder={t('quickLocatorSearchPlaceholderCross')}
               className="rs-input w-full min-h-[44px] pl-10 pr-4 py-2 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
             />
           </div>
@@ -303,9 +337,55 @@ export function DashboardView({
           </button>
         </div>
 
+        {quickQuerySupersession && (
+          <div className="rounded-lg border border-amber-200 dark:border-amber-800/80 bg-amber-50/90 dark:bg-amber-950/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="text-amber-900 dark:text-amber-200">
+              <span className="font-semibold">{t('supersededByPrefix')}</span>{' '}
+              <span className="font-mono font-bold">{quickQuerySupersession.replacementPartNumber}</span>{' '}
+              —{' '}
+              {quickQuerySupersession.replacementPart ? (
+                <span className="font-mono tabular-nums">
+                  {quickQuerySupersession.replacementStock}{' '}
+                  {quickQuerySupersession.replacementRackText
+                    ? `${t('inStockAtRackPhrase')} ${quickQuerySupersession.replacementRackText}`
+                    : t('noStockAtAnyRack')}
+                </span>
+              ) : (
+                <span>{t('notInCatalogYet')}</span>
+              )}
+            </div>
+            {quickQuerySupersession.replacementPart && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setQuickQuery(quickQuerySupersession.replacementPartNumber)}
+                  className="px-2.5 py-1 rounded-md bg-blue-700 hover:bg-blue-800 text-white font-semibold transition-colors duration-150"
+                >
+                  {t('switchToReplacementBtn')}
+                </button>
+                {canOperate && quickQuerySupersession.replacementStock > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onJumpOperation(
+                        'OUT',
+                        quickQuerySupersession.replacementPart!.id,
+                        quickQuerySupersession.replacementBestRackId
+                      )
+                    }
+                    className="px-2.5 py-1 rounded-md border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 font-semibold hover:bg-blue-50 transition-colors duration-150"
+                  >
+                    {t('issueReplacementBtn')}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {quickMatches.length > 0 && (
           <ul className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-slate-200 dark:border-slate-800 pt-2">
-            {quickMatches.map(({ part, rackBals, total }) => (
+            {quickMatches.map(({ part, rackBals, total, supersession }) => (
               <li
                 key={part.id}
                 className="rs-table-row py-3 px-2 -mx-2 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -318,6 +398,16 @@ export function DashboardView({
                     <span className="text-sm text-slate-700 dark:text-slate-300 truncate">
                       {part.description}
                     </span>
+                    {supersession.isSuperseded && (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-semibold">
+                        {t('badgeSuperseded')}
+                      </span>
+                    )}
+                    {supersession.hasInStockAlternate && (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
+                        {t('badgeAltAvailable')}
+                      </span>
+                    )}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                     <span className="font-mono tabular-nums font-medium text-slate-700 dark:text-slate-300">
@@ -332,7 +422,42 @@ export function DashboardView({
                         </span>
                       ))
                     )}
+                    {part.compatibleModels && (
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {t('modelsPrefix')}: {part.compatibleModels}
+                      </span>
+                    )}
                   </div>
+                  {supersession.isSuperseded && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-amber-800 dark:text-amber-300">
+                      <span>
+                        {t('supersededByPrefix')}{' '}
+                        <strong className="font-mono">{supersession.replacementPartNumber}</strong>
+                        {supersession.replacementPart
+                          ? ` — ${supersession.replacementStock} ${
+                              supersession.replacementRackText
+                                ? `${t('inStockAtRackPhrase')} ${supersession.replacementRackText}`
+                                : t('noStockAtAnyRack')
+                            }`
+                          : ` (${t('notInCatalogYet')})`}
+                      </span>
+                      {canOperate && supersession.replacementPart && supersession.replacementStock > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onJumpOperation(
+                              'OUT',
+                              supersession.replacementPart!.id,
+                              supersession.replacementBestRackId
+                            )
+                          }
+                          className="px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold transition-colors duration-150"
+                        >
+                          {t('issueReplacementBtn')}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {canOperate && (
@@ -361,32 +486,42 @@ export function DashboardView({
 
       {/* Compact Smart Stock Monitoring Widget — single-elevation hairline strip */}
       <section className="rs-surface rounded-xl overflow-hidden">
-        <div className="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
               <TrendingUp className="w-4 h-4 text-blue-700 dark:text-blue-400" />
             </div>
             <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
-              Smart Stock Monitoring & Reorder Suggestions
+              {t('smartMonitoringTitle')}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('vehicleRegister')}
-            className="group min-h-[36px] text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
-          >
-            <span>View Smart Analytics</span>
-            <ArrowRight
-              className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5"
-              aria-hidden="true"
-            />
-          </button>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigate('fsnAgeing')}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-xs font-semibold text-blue-700 dark:text-blue-300 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150"
+            >
+              <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('fsnOpenAnalysisBtn')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('vehicleRegister')}
+              className="group min-h-[36px] text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
+            >
+              <span>{t('viewSmartAnalytics')}</span>
+              <ArrowRight
+                className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-3 divide-x divide-slate-200 dark:divide-slate-800">
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200 dark:divide-slate-800">
           <div className="p-4 sm:p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Fast-Moving (30d)
+              {t('fastMoving30d')}
             </p>
             <p className="mt-1.5 text-xl sm:text-2xl font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
               {smartSummary.fast}
@@ -394,15 +529,27 @@ export function DashboardView({
           </div>
           <div className="p-4 sm:p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Slow-Moving (30d)
+              {t('slowMoving30d')}
             </p>
             <p className="mt-1.5 text-xl sm:text-2xl font-mono font-semibold tabular-nums text-blue-700 dark:text-blue-400">
               {smartSummary.slow}
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('fsnAgeing')}
+            className="p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-rose-50/50 dark:hover:bg-rose-950/20"
+          >
+            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              {t('fsnKpiDead')}
+            </p>
+            <p className="mt-1.5 text-xl sm:text-2xl font-mono font-semibold tabular-nums text-rose-600 dark:text-rose-400">
+              {fsnSummary.deadCount}
+            </p>
+          </button>
           <div className="p-4 sm:p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Reorder Suggested
+              {t('reorderSuggested')}
             </p>
             <p className="mt-1.5 text-xl sm:text-2xl font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
               {smartSummary.reorderNeeded}
@@ -415,21 +562,31 @@ export function DashboardView({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Minimum Stock Alerts */}
         <section className="lg:col-span-6 rs-surface rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
               {t('lowStockAlertsTitle')}
             </h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('reports')}
-              className="group min-h-[36px] text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
-            >
-              <span>{t('viewAll')}</span>
-              <ArrowRight
-                className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5"
-                aria-hidden="true"
-              />
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('reorderPo')}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-xs font-semibold text-blue-700 dark:text-blue-300 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150"
+              >
+                <ClipboardList className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('openReorderPoBtn')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('reports')}
+                className="group min-h-[36px] text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
+              >
+                <span>{t('viewAll')}</span>
+                <ArrowRight
+                  className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
           </div>
 
           {metrics.alerts.length === 0 ? (
@@ -448,7 +605,7 @@ export function DashboardView({
                       <span className="font-mono font-semibold">{alert.partNumber}</span> · {alert.description}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                      {alert.where} · Balance: <strong className="font-mono tabular-nums text-slate-700 dark:text-slate-300">{alert.balance}</strong> (Min: <span className="font-mono tabular-nums">{alert.minStock}</span>)
+                      {alert.where} · {t('balanceShort')} <strong className="font-mono tabular-nums text-slate-700 dark:text-slate-300">{alert.balance}</strong> ({t('minShort')} <span className="font-mono tabular-nums">{alert.minStock}</span>)
                     </p>
                   </div>
                   <span
@@ -498,7 +655,7 @@ export function DashboardView({
                       <span className="font-mono font-semibold">{m.partNumber}</span> · {m.partDescription}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono">
-                      {m.rackCode ? `${t('rack')} ${m.rackCode}` : ''} {m.referenceNo ? `· Ref: ${m.referenceNo}` : ''}
+                      {m.rackCode ? `${t('rack')} ${m.rackCode}` : ''} {m.referenceNo ? `· ${t('refShort')} ${m.referenceNo}` : ''}
                     </p>
                   </div>
                   <div className="text-right shrink-0">
@@ -524,6 +681,7 @@ export function DashboardView({
       <BarcodeScannerModal
         isOpen={scannerOpen}
         t={t}
+        language={language}
         requireDescription={false}
         onClose={() => setScannerOpen(false)}
         onScanSuccess={(scanned) => {

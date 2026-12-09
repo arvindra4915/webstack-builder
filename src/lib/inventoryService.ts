@@ -51,6 +51,12 @@ import {
   sanitizeVehicleNumber,
 } from './inputSanitizer.ts';
 import {
+  normalizePartCode,
+  parseAlternatePartNosInput,
+  sanitizeCompatibleModels,
+} from './partLinkingUtils.ts';
+import { parseFlexibleDateToIso } from './fsnAgeingUtils.ts';
+import {
   OperationType,
   auth,
   db,
@@ -393,6 +399,12 @@ export async function savePart(
     category: string;
     unit: string;
     partMinStock: number;
+    unitPrice?: number;
+    lastIssuedDate?: string;
+    supersededBy?: string;
+    replacesPartNo?: string;
+    alternatePartNos?: string[] | string;
+    compatibleModels?: string;
     rackId?: string;
     openingQuantity?: number;
     rackMinStock?: number;
@@ -409,6 +421,16 @@ export async function savePart(
   if (!partNumber) {
     throw new BusinessRuleError('INVALID_INPUT', 'Part Number is required.');
   }
+  const normalizedOwnCode = normalizePartCode(partNumber);
+  const rawSuperseded = normalizePartCode(input.supersededBy ?? '');
+  const supersededBy = rawSuperseded && rawSuperseded !== normalizedOwnCode ? rawSuperseded : '';
+  const rawReplaces = normalizePartCode(input.replacesPartNo ?? '');
+  const replacesPartNo = rawReplaces && rawReplaces !== normalizedOwnCode ? rawReplaces : '';
+  const alternatePartNos = parseAlternatePartNosInput(input.alternatePartNos, partNumber);
+  const compatibleModels = sanitizeCompatibleModels(input.compatibleModels ?? '');
+  const unitPrice = Math.min(100000000, Math.max(0, Number(input.unitPrice) || 0));
+  const lastIssuedDate = parseFlexibleDateToIso(input.lastIssuedDate) ?? '';
+
   const partMinStock = Math.max(0, Number(input.partMinStock) || 0);
   const openingQty = Math.max(0, Number(input.openingQuantity) || 0);
   const rackMin =
@@ -497,6 +519,12 @@ export async function savePart(
           category,
           unit,
           partMinStock,
+          unitPrice,
+          lastIssuedDate,
+          supersededBy,
+          replacesPartNo,
+          alternatePartNos,
+          compatibleModels,
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -510,6 +538,12 @@ export async function savePart(
           category,
           unit,
           partMinStock,
+          unitPrice,
+          lastIssuedDate,
+          supersededBy,
+          replacesPartNo,
+          alternatePartNos,
+          compatibleModels,
           createdBy: actor.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1494,6 +1528,7 @@ export async function applyExcelReconciliation(
   );
 
   const createdParts = new Set<string>();
+  const updatedPartIds = new Set<string>();
   const createdRacks = new Set<string>();
 
   let batch = writeBatch(db);
@@ -1512,6 +1547,12 @@ export async function applyExcelReconciliation(
       const { row } = item;
       const partKey = row.partNumber.trim().toUpperCase();
       const rackKey = row.rackCode.trim().toUpperCase();
+      const rowSupersededBy = normalizePartCode(row.supersededBy ?? '');
+      const rowReplacesPartNo = normalizePartCode(row.replacesPartNo ?? '');
+      const rowAlternatePartNos = parseAlternatePartNosInput(row.alternatePartNos, row.partNumber);
+      const rowCompatibleModels = sanitizeCompatibleModels(row.compatibleModels ?? '');
+      const rowUnitPrice = Math.min(100000000, Math.max(0, Number(row.unitPrice) || 0));
+      const rowLastIssuedDate = parseFlexibleDateToIso(row.lastIssuedDate) ?? '';
 
       let part = partByNumber.get(partKey);
       if (!part) {
@@ -1526,6 +1567,12 @@ export async function applyExcelReconciliation(
             category: row.category.trim().slice(0, 80),
             unit: (row.unit.trim() || 'PCS').slice(0, 30),
             partMinStock: Math.max(0, row.minStock),
+            unitPrice: rowUnitPrice,
+            lastIssuedDate: rowLastIssuedDate,
+            supersededBy: rowSupersededBy !== partKey ? rowSupersededBy : '',
+            replacesPartNo: rowReplacesPartNo !== partKey ? rowReplacesPartNo : '',
+            alternatePartNos: rowAlternatePartNos,
+            compatibleModels: rowCompatibleModels,
             createdBy: actor.uid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -1543,11 +1590,55 @@ export async function applyExcelReconciliation(
           category: row.category.trim().slice(0, 80),
           unit: (row.unit.trim() || 'PCS').slice(0, 30),
           partMinStock: Math.max(0, row.minStock),
+          unitPrice: rowUnitPrice,
+          lastIssuedDate: rowLastIssuedDate,
+          supersededBy: rowSupersededBy !== partKey ? rowSupersededBy : '',
+          replacesPartNo: rowReplacesPartNo !== partKey ? rowReplacesPartNo : '',
+          alternatePartNos: rowAlternatePartNos,
+          compatibleModels: rowCompatibleModels,
           createdBy: actor.uid,
           createdAt: null,
           updatedAt: null,
         };
         partByNumber.set(partKey, part);
+      } else if (
+        !createdParts.has(part.id) &&
+        !updatedPartIds.has(part.id) &&
+        (rowSupersededBy ||
+          rowReplacesPartNo ||
+          rowAlternatePartNos.length > 0 ||
+          rowCompatibleModels ||
+          rowUnitPrice > 0 ||
+          rowLastIssuedDate)
+      ) {
+        const nextSup =
+          rowSupersededBy && rowSupersededBy !== partKey
+            ? rowSupersededBy
+            : normalizePartCode(part.supersededBy ?? '');
+        const nextRep =
+          rowReplacesPartNo && rowReplacesPartNo !== partKey
+            ? rowReplacesPartNo
+            : normalizePartCode(part.replacesPartNo ?? '');
+        const nextAlt =
+          rowAlternatePartNos.length > 0
+            ? rowAlternatePartNos
+            : parseAlternatePartNosInput(part.alternatePartNos, part.partNumber);
+        const nextModels = rowCompatibleModels || sanitizeCompatibleModels(part.compatibleModels ?? '');
+        const nextUnitPrice = rowUnitPrice > 0 ? rowUnitPrice : Math.max(0, Number(part.unitPrice) || 0);
+        const nextLastIssued = rowLastIssuedDate || (part.lastIssuedDate ?? '');
+
+        batch.update(doc(db, 'parts', part.id), {
+          organizationId: orgId,
+          unitPrice: nextUnitPrice,
+          lastIssuedDate: nextLastIssued,
+          supersededBy: nextSup,
+          replacesPartNo: nextRep,
+          alternatePartNos: nextAlt,
+          compatibleModels: nextModels,
+          updatedAt: serverTimestamp(),
+        });
+        updatedPartIds.add(part.id);
+        opCount += 1;
       }
 
       let rack = rackByCode.get(rackKey);
@@ -2219,27 +2310,47 @@ export async function restoreFromBackupSnapshot(
       const targetPartId = isSameOrgRestore ? p.id : makeOrgScopedId(orgId, 'part', p.partNumber);
       partIdMap.set(p.id, targetPartId);
       const ref = doc(db, 'parts', targetPartId);
+      const cleanPartNo = p.partNumber.slice(0, 80);
+      const sup = normalizePartCode(p.supersededBy ?? '');
+      const rep = normalizePartCode(p.replacesPartNo ?? '');
+      const alts = parseAlternatePartNosInput(p.alternatePartNos, cleanPartNo);
+      const models = sanitizeCompatibleModels(p.compatibleModels ?? '');
+      const restoredUnitPrice = Math.min(100000000, Math.max(0, Number(p.unitPrice ?? p.sellingRate) || 0));
+      const restoredLastIssued = parseFlexibleDateToIso(p.lastIssuedDate) ?? '';
+
       if (existingIds.parts.has(targetPartId)) {
         batch.update(ref, {
           organizationId: orgId,
-          partNumber: p.partNumber.slice(0, 80),
+          partNumber: cleanPartNo,
           description: p.description.slice(0, 300),
           barcode: (p.barcode ?? '').slice(0, 120),
           category: (p.category ?? '').slice(0, 80),
           unit: (p.unit || 'PCS').slice(0, 30),
           partMinStock: Math.max(0, Number(p.partMinStock) || 0),
+          unitPrice: restoredUnitPrice,
+          lastIssuedDate: restoredLastIssued,
+          supersededBy: sup,
+          replacesPartNo: rep,
+          alternatePartNos: alts,
+          compatibleModels: models,
           updatedAt: serverTimestamp(),
         });
       } else {
         batch.set(ref, {
           workspaceId: orgId,
           organizationId: orgId,
-          partNumber: p.partNumber.slice(0, 80),
+          partNumber: cleanPartNo,
           description: p.description.slice(0, 300),
           barcode: (p.barcode ?? '').slice(0, 120),
           category: (p.category ?? '').slice(0, 80),
           unit: (p.unit || 'PCS').slice(0, 30),
           partMinStock: Math.max(0, Number(p.partMinStock) || 0),
+          unitPrice: restoredUnitPrice,
+          lastIssuedDate: restoredLastIssued,
+          supersededBy: sup,
+          replacesPartNo: rep,
+          alternatePartNos: alts,
+          compatibleModels: models,
           createdBy: actor.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),

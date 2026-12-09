@@ -19,6 +19,7 @@ export interface ParseBarcodeOptions {
    * a Part Number and a Description.
    */
   requireDescription?: boolean;
+  language?: 'en' | 'hi';
 }
 
 function stripControlChars(value: string): string {
@@ -53,13 +54,16 @@ export function parseTataBarcode(
   rawInput: string,
   options: ParseBarcodeOptions = {}
 ): ParsedBarcodeResult {
-  const { requireDescription = false } = options;
+  const { requireDescription = false, language = 'en' } = options;
+  const isHi = language === 'hi';
   const raw = typeof rawInput === 'string' ? rawInput.trim() : '';
 
   if (!raw || !hasAlphanumeric(raw)) {
     return {
       ok: false,
-      error: 'Scanned barcode is empty or unreadable. Please try scanning again.',
+      error: isHi
+        ? 'स्कैन किया गया बारकोड खाली या अस्पष्ट है। कृपया फिर से स्कैन करें।'
+        : 'Scanned barcode is empty or unreadable. Please try scanning again.',
       raw,
     };
   }
@@ -103,8 +107,9 @@ export function parseTataBarcode(
     if (!isValidPartNumber(partNumber)) {
       return {
         ok: false,
-        error:
-          'Invalid barcode: could not extract a valid Part Number. Existing fields were not changed.',
+        error: isHi
+          ? 'अमान्य बारकोड: मान्य पार्ट नंबर नहीं मिला। मौजूदा डेटा नहीं बदला गया।'
+          : 'Invalid barcode: could not extract a valid Part Number. Existing fields were not changed.',
         raw,
       };
     }
@@ -113,8 +118,9 @@ export function parseTataBarcode(
       if (requireDescription) {
         return {
           ok: false,
-          error:
-            'Invalid barcode: could not extract a valid Description. Expected format: PART_NUMBER#DESCRIPTION',
+          error: isHi
+            ? 'अमान्य बारकोड: मान्य विवरण नहीं मिला। अपेक्षित प्रारूप: PART_NUMBER#DESCRIPTION'
+            : 'Invalid barcode: could not extract a valid Description. Expected format: PART_NUMBER#DESCRIPTION',
           raw,
         };
       }
@@ -139,8 +145,9 @@ export function parseTataBarcode(
   if (requireDescription) {
     return {
       ok: false,
-      error:
-        'Invalid Tata barcode format. Expected "#" delimiter with Part Number and Description (e.g. 571009770112#FUEL FILTER ASSY BS6).',
+      error: isHi
+        ? 'अमान्य टाटा बारकोड प्रारूप। "#" विभाजक के साथ पार्ट नंबर और विवरण अपेक्षित है (उदा. 571009770112#FUEL FILTER ASSY BS6)।'
+        : 'Invalid Tata barcode format. Expected "#" delimiter with Part Number and Description (e.g. 571009770112#FUEL FILTER ASSY BS6).',
       raw,
     };
   }
@@ -164,8 +171,9 @@ export function parseTataBarcode(
   if (!isValidPartNumber(cleanedCode)) {
     return {
       ok: false,
-      error:
-        'Invalid barcode: could not extract a valid Part Number. Existing fields were not changed.',
+      error: isHi
+        ? 'अमान्य बारकोड: मान्य पार्ट नंबर नहीं मिला। मौजूदा डेटा नहीं बदला गया।'
+        : 'Invalid barcode: could not extract a valid Part Number. Existing fields were not changed.',
       raw,
     };
   }

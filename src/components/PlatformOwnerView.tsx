@@ -133,9 +133,9 @@ export function PlatformOwnerView({
     return (
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center max-w-lg mx-auto my-8 space-y-3">
         <ShieldAlert className="w-8 h-8 text-red-500 mx-auto" />
-        <h1 className="text-lg font-semibold">Platform Owner Access Only</h1>
+        <h1 className="text-lg font-semibold">{t('platformOwnerOnlyTitle')}</h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          This control panel is restricted exclusively to the RackStock Platform Owner.
+          {t('platformOwnerOnlyBody')}
         </p>
       </div>
     );
@@ -161,7 +161,7 @@ export function PlatformOwnerView({
           className="rs-btn-secondary min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-2 self-start sm:self-auto disabled:opacity-60"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${saving ? 'animate-spin' : ''}`} />
-          <span>Verify Owner Store Integrity</span>
+          <span>{t('verifyOwnerIntegrityBtn')}</span>
         </button>
       </div>
 
@@ -212,11 +212,9 @@ export function PlatformOwnerView({
         <Lock className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0 mt-0.5" />
         <p>
           <strong className="text-slate-900 dark:text-slate-100">
-            Strict Customer Privacy Enforced:
+            {t('strictPrivacyTitle')}
           </strong>{' '}
-          Customer store inventory, racks, stock balances, movements, and Job Cards are isolated
-          by Firestore Security Rules and remain hidden from the Platform Owner unless a store
-          explicitly grants time-limited support access from its Store Settings.
+          {t('strictPrivacyBody')}
         </p>
       </div>
 
@@ -285,7 +283,7 @@ export function PlatformOwnerView({
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
-                Pending Only ({kpis.pendingRequests})
+                {t('pendingOnlyTab')} ({kpis.pendingRequests})
               </button>
               <button
                 type="button"
@@ -296,7 +294,7 @@ export function PlatformOwnerView({
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
-                All Requests ({registrations.length})
+                {t('allRequestsTab')} ({registrations.length})
               </button>
             </div>
           </div>
@@ -305,7 +303,7 @@ export function PlatformOwnerView({
             <div className="rs-surface rounded-2xl p-10 text-center space-y-2">
               <Clock className="w-8 h-8 text-slate-400 mx-auto" />
               <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                No {regFilter === 'PENDING' ? 'pending ' : ''}store registration requests.
+                {regFilter === 'PENDING' ? t('noPendingReqMsg') : t('noAllReqMsg')}
               </p>
             </div>
           ) : (
@@ -333,7 +331,11 @@ export function PlatformOwnerView({
                                   : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
                             }`}
                           >
-                            {req.status}
+                            {req.status === 'PENDING'
+                              ? t('reqStatusPending')
+                              : req.status === 'APPROVED'
+                                ? t('reqStatusApproved')
+                                : t('reqStatusRejected')}
                           </span>
                           {req.organizationId && (
                             <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
@@ -344,7 +346,7 @@ export function PlatformOwnerView({
 
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
                           <span className="font-medium text-slate-800 dark:text-slate-200">
-                            Admin: {req.adminName}
+                            {t('platformAdminLabel')} {req.adminName}
                           </span>
                           <span className="font-mono">{req.email}</span>
                           <span className="inline-flex items-center gap-1 font-mono">
@@ -359,13 +361,13 @@ export function PlatformOwnerView({
                         </p>
 
                         <p className="text-[11px] text-slate-400 font-mono">
-                          Submitted: {formatShortDate(req.createdAt)}
-                          {req.reviewedByName ? ` · Reviewed by ${req.reviewedByName}` : ''}
+                          {t('submittedLabel')} {formatShortDate(req.createdAt)}
+                          {req.reviewedByName ? ` · ${t('reviewedByLabel')} ${req.reviewedByName}` : ''}
                         </p>
 
                         {req.rejectionReason && (
                           <p className="text-xs text-red-700 dark:text-red-400">
-                            Rejection reason: {req.rejectionReason}
+                            {t('rejectionReasonPrefix')} {req.rejectionReason}
                           </p>
                         )}
                       </div>
@@ -405,7 +407,7 @@ export function PlatformOwnerView({
                           maxLength={300}
                           value={rejectReason}
                           onChange={(e) => setRejectReason(e.target.value)}
-                          placeholder="Optional reason for rejection (visible to applicant)..."
+                          placeholder={t('platformRejectPlaceholder')}
                           className="flex-1 min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
                         />
                         <button
@@ -418,7 +420,7 @@ export function PlatformOwnerView({
                           }}
                           className="min-h-[38px] px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50"
                         >
-                          Confirm Rejection
+                          {t('platformConfirmReject')}
                         </button>
                         <button
                           type="button"
@@ -447,7 +449,7 @@ export function PlatformOwnerView({
                 type="search"
                 value={storeSearch}
                 onChange={(e) => setStoreSearch(e.target.value)}
-                placeholder="Search by Store Name, Organization ID, Admin Name, Email, or Mobile..."
+                placeholder={t('searchStoresPlaceholder')}
                 className="rs-input w-full min-h-[40px] pl-9 pr-3 py-2 rounded-xl text-sm"
               />
             </div>
@@ -459,9 +461,9 @@ export function PlatformOwnerView({
               }
               className="rs-input min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium"
             >
-              <option value="ALL">All Statuses</option>
-              <option value="ACTIVE">Active Only</option>
-              <option value="SUSPENDED">Suspended Only</option>
+              <option value="ALL">{t('allStatusesOption')}</option>
+              <option value="ACTIVE">{t('activeOnlyOption')}</option>
+              <option value="SUSPENDED">{t('suspendedOnlyOption')}</option>
             </select>
           </div>
 
@@ -470,10 +472,10 @@ export function PlatformOwnerView({
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/80 dark:bg-slate-800/40 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    <th className="py-3.5 pl-5 pr-3">Store / Organization ID</th>
-                    <th className="py-3.5 px-3">Store Admin</th>
-                    <th className="py-3.5 px-3">Users</th>
-                    <th className="py-3.5 px-3">Privacy & Status</th>
+                    <th className="py-3.5 pl-5 pr-3">{t('storeOrgCol')}</th>
+                    <th className="py-3.5 px-3">{t('storeAdminCol')}</th>
+                    <th className="py-3.5 px-3">{t('usersCol')}</th>
+                    <th className="py-3.5 px-3">{t('privacyStatusCol')}</th>
                     <th className="py-3.5 pl-3 pr-5 text-right">{t('actions')}</th>
                   </tr>
                 </thead>
@@ -533,7 +535,9 @@ export function PlatformOwnerView({
                                   : 'text-red-700 dark:text-red-400'
                               }`}
                             >
-                              {org.status}
+                              {org.status === 'ACTIVE'
+                                ? t('platformOrgActiveBadge')
+                                : t('platformOrgSuspendedBadge')}
                             </span>
                           </div>
                           {!org.isOwnerStore && (
@@ -549,7 +553,7 @@ export function PlatformOwnerView({
                         </td>
                         <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
                           {org.isOwnerStore ? (
-                            <span className="text-xs text-slate-400">Protected</span>
+                            <span className="text-xs text-slate-400">{t('protectedLabel')}</span>
                           ) : org.status === 'ACTIVE' ? (
                             <button
                               type="button"
@@ -598,7 +602,7 @@ export function PlatformOwnerView({
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 font-medium">
                   <th className="py-3 pl-5 pr-3">{t('date')}</th>
                   <th className="py-3 px-3">{t('auditAction')}</th>
-                  <th className="py-3 px-3">Target Org</th>
+                  <th className="py-3 px-3">{t('targetOrgCol')}</th>
                   <th className="py-3 px-3">{t('auditSummary')}</th>
                   <th className="py-3 pl-3 pr-5">{t('performedBy')}</th>
                 </tr>
@@ -626,7 +630,7 @@ export function PlatformOwnerView({
                 {platformAuditLogs.length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-8 text-center text-sm text-slate-500">
-                      No platform governance events recorded yet.
+                      {t('platformNoAuditLogs')}
                     </td>
                   </tr>
                 )}
@@ -642,11 +646,10 @@ export function PlatformOwnerView({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                Owner Master Store Verification (`rackstock-main`)
+                {t('ownerMasterVerificationTitle')}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Verifies that your existing parts, racks, stock balances, movements, and Job Cards
-                are preserved under your independent owner organization with zero data loss.
+                {t('ownerMasterVerificationDesc')}
               </p>
             </div>
             <button
@@ -656,7 +659,7 @@ export function PlatformOwnerView({
               className="min-h-[40px] px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-2 self-start sm:self-auto disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${saving ? 'animate-spin' : ''}`} />
-              <span>Run Integrity Verification</span>
+              <span>{t('runIntegrityBtn')}</span>
             </button>
           </div>
 
@@ -664,19 +667,19 @@ export function PlatformOwnerView({
             <div className="space-y-4">
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                 {[
-                  { label: 'Distinct Parts', value: migrationReport.verifiedCounts.parts },
-                  { label: 'Racks', value: migrationReport.verifiedCounts.racks },
+                  { label: t('kpiTotalParts'), value: migrationReport.verifiedCounts.parts },
+                  { label: t('kpiRacks'), value: migrationReport.verifiedCounts.racks },
                   {
-                    label: 'Balance Rows',
+                    label: t('balanceRowsLabel'),
                     value: migrationReport.verifiedCounts.stockBalances,
                   },
                   {
-                    label: 'Total Units',
+                    label: t('totalUnitsLabel'),
                     value: migrationReport.verifiedCounts.totalUnitsInStock,
                   },
-                  { label: 'Movements', value: migrationReport.verifiedCounts.movements },
+                  { label: t('tabMovements'), value: migrationReport.verifiedCounts.movements },
                   {
-                    label: 'Vehicle Entries',
+                    label: t('vehicleEntriesLabel'),
                     value: migrationReport.verifiedCounts.vehicleRegisters,
                   },
                 ].map((stat) => (
@@ -692,16 +695,14 @@ export function PlatformOwnerView({
                 ))}
               </div>
               <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
-                Verified at {formatShortDate(migrationReport.completedAt)} · Organization ID:{' '}
-                <span className="font-mono">{migrationReport.ownerOrganizationId}</span> · Legacy
-                staff accounts migrated: {migrationReport.migratedUsersCount}
+                {t('verifiedAtLabel')} {formatShortDate(migrationReport.completedAt)} ·{' '}
+                {t('orgIdLabel')}:{' '}
+                <span className="font-mono">{migrationReport.ownerOrganizationId}</span> ·{' '}
+                {t('legacyUsersMigratedLabel')} {migrationReport.migratedUsersCount}
               </p>
             </div>
           ) : (
-            <p className="text-xs text-slate-500">
-              Click "Run Integrity Verification" to inspect live counts and ensure legacy owner
-              staff accounts are mapped to <span className="font-mono">rackstock-main</span>.
-            </p>
+            <p className="text-xs text-slate-500">{t('runIntegrityHint')}</p>
           )}
         </div>
       )}

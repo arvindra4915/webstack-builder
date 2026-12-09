@@ -48,6 +48,7 @@ import type {
   EstimateItem,
   EstimateJobCardDraft,
   EstimateStatus,
+  Language,
   Organization,
   Part,
   StockBalance,
@@ -58,6 +59,7 @@ import type {
 
 interface EstimateViewProps {
   t: (key: TranslationKey) => string;
+  language?: Language;
   currentUser: UserProfile;
   parts: Part[];
   balances: StockBalance[];
@@ -112,7 +114,10 @@ function formatRateLabel(rate: number): string {
   return Number.isInteger(rate) ? `${rate}%` : `${Number(rate.toFixed(2))}%`;
 }
 
-function statusMeta(status: EstimateStatus): {
+function statusMeta(
+  status: EstimateStatus,
+  t: (key: TranslationKey) => string
+): {
   label: string;
   dotClass: string;
   textClass: string;
@@ -120,31 +125,31 @@ function statusMeta(status: EstimateStatus): {
   switch (status) {
     case 'FINALIZED':
       return {
-        label: 'Finalized',
+        label: t('estStatusFinalized'),
         dotClass: 'bg-blue-600',
         textClass: 'text-blue-700 dark:text-blue-400',
       };
     case 'ACCEPTED':
       return {
-        label: 'Accepted',
+        label: t('estStatusAccepted'),
         dotClass: 'bg-emerald-600',
         textClass: 'text-emerald-700 dark:text-emerald-400',
       };
     case 'REJECTED':
       return {
-        label: 'Rejected',
+        label: t('estStatusRejected'),
         dotClass: 'bg-rose-600',
         textClass: 'text-rose-700 dark:text-rose-400',
       };
     case 'CONVERTED':
       return {
-        label: 'Converted to Job Card',
+        label: t('estStatusConverted'),
         dotClass: 'bg-blue-700',
         textClass: 'text-blue-700 dark:text-blue-400',
       };
     default:
       return {
-        label: 'Draft',
+        label: t('estStatusDraft'),
         dotClass: 'bg-amber-500',
         textClass: 'text-amber-700 dark:text-amber-400',
       };
@@ -153,6 +158,7 @@ function statusMeta(status: EstimateStatus): {
 
 export function EstimateView({
   t,
+  language = 'en',
   parts,
   balances,
   vehicleEntries,
@@ -487,15 +493,15 @@ export function EstimateView({
     const cleanCust = customerName.trim();
 
     if (!cleanDate) {
-      setFormError('Please select an Estimate Date.');
+      setFormError(t('estErrSelectDate'));
       return null;
     }
     if (!cleanVeh) {
-      setFormError('Vehicle Registration Number is required.');
+      setFormError(t('estErrVehReq'));
       return null;
     }
     if (!cleanCust) {
-      setFormError('Customer Name is required.');
+      setFormError(t('estErrCustReq'));
       return null;
     }
 
@@ -503,7 +509,7 @@ export function EstimateView({
       (r) => r.partNumber.trim() !== '' || r.description.trim() !== ''
     );
     if (activeRows.length === 0) {
-      setFormError('Add at least one part item before saving the estimate.');
+      setFormError(t('estErrMinOneItem'));
       return null;
     }
 
@@ -516,25 +522,25 @@ export function EstimateView({
       const rateNum = Number(r.rate);
 
       if (!partNumber) {
-        setFormError(`Row ${i + 1}: Enter a Part Number.`);
+        setFormError(`${t('errRowPrefix')} ${i + 1}: ${t('vehErrPartNoReq')}`);
         return null;
       }
       if (!description) {
-        setFormError(`Row ${i + 1}: Enter a Part Description.`);
+        setFormError(`${t('errRowPrefix')} ${i + 1}: ${t('estErrPartDescReq')}`);
         return null;
       }
       if (qty <= 0) {
-        setFormError(`Row ${i + 1}: Quantity must be a positive number.`);
+        setFormError(`${t('errRowPrefix')} ${i + 1}: ${t('errQtyGtZero')}`);
         return null;
       }
       if (!Number.isFinite(rateNum) || rateNum < 0) {
-        setFormError(`Row ${i + 1}: Rate must be 0 or greater.`);
+        setFormError(`${t('errRowPrefix')} ${i + 1}: ${t('estErrRateNonNeg')}`);
         return null;
       }
 
       const rowGstNum = r.gstEnabled ? Number(r.gstRate) : 0;
       if (r.gstEnabled && (!Number.isFinite(rowGstNum) || rowGstNum < 0 || rowGstNum > 100)) {
-        setFormError(`Row ${i + 1}: Enter a valid GST percentage between 0 and 100.`);
+        setFormError(`${t('errRowPrefix')} ${i + 1}: ${t('estErrInvalidGstPct')}`);
         return null;
       }
 
@@ -564,7 +570,7 @@ export function EstimateView({
       !Number.isFinite(othNum) || othNum < 0 ||
       !Number.isFinite(discNum) || discNum < 0
     ) {
-      setFormError('Additional charges and discounts cannot be negative or non-numeric.');
+      setFormError(t('estErrChargesNonNeg'));
       return null;
     }
 
@@ -573,15 +579,15 @@ export function EstimateView({
     const othGstNum = otherGstEnabled ? Number(otherGstRate) : 0;
 
     if (computerGstEnabled && (!Number.isFinite(compGstNum) || compGstNum < 0 || compGstNum > 100)) {
-      setFormError('Computer Charges: Enter a valid GST percentage between 0 and 100.');
+      setFormError(`${t('estComputerCharges')}: ${t('estErrInvalidGstPct')}`);
       return null;
     }
     if (labourGstEnabled && (!Number.isFinite(labGstNum) || labGstNum < 0 || labGstNum > 100)) {
-      setFormError('Labour Charges: Enter a valid GST percentage between 0 and 100.');
+      setFormError(`${t('estLabourCharges')}: ${t('estErrInvalidGstPct')}`);
       return null;
     }
     if (otherGstEnabled && (!Number.isFinite(othGstNum) || othGstNum < 0 || othGstNum > 100)) {
-      setFormError('Other Charges: Enter a valid GST percentage between 0 and 100.');
+      setFormError(`${t('estOtherChargesDefault')}: ${t('estErrInvalidGstPct')}`);
       return null;
     }
 
@@ -626,26 +632,22 @@ export function EstimateView({
       resetEditor();
       setEditorOpen(false);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to save estimate.');
+      setFormError(err instanceof Error ? err.message : t('estErrFailedSave'));
     }
   };
 
   const handlePrintEstimate = async (est: Estimate) => {
     setPrintNotice(null);
-    const html = buildEstimatePrintableHtml(est, branding);
+    const html = buildEstimatePrintableHtml(est, branding, language);
     if (isRunningInsideIframe()) {
       setViewingEstimate(est);
-      setPrintNotice(
-        'Direct print dialogs may be blocked in preview mode. Use "Download PDF" for an instant A4 PDF file, or open the published app to print directly.'
-      );
+      setPrintNotice(t('estPrintBlockedNotice'));
       return;
     }
     const ok = await triggerPrintableIframePrint(html);
     if (!ok) {
       setViewingEstimate(est);
-      setPrintNotice(
-        'Print dialog could not open automatically. Click "Download PDF" to save a formatted A4 PDF.'
-      );
+      setPrintNotice(t('estPrintAutoFailNotice'));
     }
   };
 
@@ -739,9 +741,7 @@ export function EstimateView({
       <div className="rs-reveal rs-stagger-1 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/25 px-4 py-3 flex items-start gap-3 text-xs text-emerald-900 dark:text-emerald-200">
         <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
         <p>
-          <strong>Stock Safety Guaranteed:</strong> Creating, editing, duplicating, finalizing,
-          printing, or transferring an Estimate never deducts inventory stock. Stock is deducted
-          only when a Job Card part entry is reviewed and saved in the Vehicle Register.
+          <strong>{t('estStockSafetyTitle')}</strong> {t('estStockSafetyBody')}
         </p>
       </div>
 
@@ -749,10 +749,7 @@ export function EstimateView({
         <div className="rs-reveal rs-stagger-1 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/60 px-4 py-3 flex items-start gap-3 text-xs text-slate-700 dark:text-slate-300">
           <Lock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
           <p>
-            <strong>Store Staff Read-Only Access:</strong> You can view all store estimates, open
-            details, print quotations, and download A4 PDFs. Creating, editing, duplicating,
-            changing status, deleting, or transferring to a Job Card requires Store Manager or Store
-            Admin permission.
+            <strong>{t('estReadOnlyTitle')}</strong> {t('estReadOnlyBody')}
           </p>
         </div>
       )}
@@ -766,20 +763,20 @@ export function EstimateView({
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                   {editingEstimate
-                    ? `Edit Draft Estimate — ${editingEstimate.estimateNumber}`
+                    ? `${t('estEditDraftPrefix')} ${editingEstimate.estimateNumber}`
                     : t('newEstimate')}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Snapshot saved independently — future inventory edits never change past estimates.
+                  {t('estSnapshotHint')}
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
               <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300">
-                No: <strong>{previewEstimateNumber}</strong>
+                {t('estNoPrefix')} <strong>{previewEstimateNumber}</strong>
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-blue-700 text-white font-semibold">
-                Grand Total: {formatInrCurrency(liveTotals.grandTotal)}
+                {t('grandTotal')}: {formatInrCurrency(liveTotals.grandTotal)}
               </span>
             </div>
           </div>
@@ -796,7 +793,7 @@ export function EstimateView({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Estimate Date *
+                  {t('estDateLabel')}
                 </label>
                 <input
                   type="date"
@@ -809,14 +806,14 @@ export function EstimateView({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Vehicle Registration Number *
+                  {t('estVehicleRegLabel')}
                 </label>
                 <input
                   type="text"
                   required
                   value={vehicleNumber}
                   onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
-                  placeholder="e.g. MH12AB1234"
+                  placeholder={t('estVehicleRegPlaceholder')}
                   maxLength={40}
                   className="rs-input w-full min-h-[40px] px-3 py-2 rounded-xl text-sm font-mono uppercase"
                 />
@@ -824,14 +821,14 @@ export function EstimateView({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Customer Name *
+                  {t('estCustomerNameLabel')}
                 </label>
                 <input
                   type="text"
                   required
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Enter customer / fleet name"
+                  placeholder={t('estCustomerNamePlaceholder')}
                   maxLength={120}
                   className="rs-input w-full min-h-[40px] px-3 py-2 rounded-xl text-sm"
                 />
@@ -839,13 +836,13 @@ export function EstimateView({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Customer Mobile (Optional)
+                  {t('estCustomerMobileLabel')}
                 </label>
                 <input
                   type="tel"
                   value={customerMobile}
                   onChange={(e) => setCustomerMobile(e.target.value)}
-                  placeholder="10-digit mobile number"
+                  placeholder={t('estCustomerMobilePlaceholder')}
                   maxLength={30}
                   className="rs-input w-full min-h-[40px] px-3 py-2 rounded-xl text-sm font-mono"
                 />
@@ -866,11 +863,10 @@ export function EstimateView({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Spare Parts Quotation Items
+                    {t('estPartsItemsTitle')}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Type an existing Part Number to auto-fill description &amp; reference stock, or
-                    enter a custom manual part (inventory is never modified).
+                    {t('estPartsItemsHint')}
                   </p>
                 </div>
                 <button
@@ -879,7 +875,7 @@ export function EstimateView({
                   className="rs-btn-secondary min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Add Part Row</span>
+                  <span>{t('estAddPartRowBtn')}</span>
                 </button>
               </div>
 
@@ -888,13 +884,13 @@ export function EstimateView({
                   <thead>
                     <tr className="bg-slate-50/90 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-500">
                       <th className="py-2.5 pl-3 pr-2 w-8">#</th>
-                      <th className="py-2.5 px-2 min-w-[160px]">Part Number *</th>
-                      <th className="py-2.5 px-2 min-w-[190px]">Part Description *</th>
-                      <th className="py-2.5 px-2 min-w-[92px] text-right">Qty *</th>
-                      <th className="py-2.5 px-2 min-w-[144px] text-right">Rate (₹) *</th>
-                      <th className="py-2.5 px-2 min-w-[175px]">Item GST</th>
-                      <th className="py-2.5 px-2 min-w-[125px] text-right">Amount / Total</th>
-                      <th className="py-2.5 pl-2 pr-3 w-11 text-center">Del</th>
+                      <th className="py-2.5 px-2 min-w-[160px]">{t('estPartNumCol')}</th>
+                      <th className="py-2.5 px-2 min-w-[190px]">{t('estPartDescCol')}</th>
+                      <th className="py-2.5 px-2 min-w-[92px] text-right">{t('estQtyCol')}</th>
+                      <th className="py-2.5 px-2 min-w-[144px] text-right">{t('estRateCol')}</th>
+                      <th className="py-2.5 px-2 min-w-[175px]">{t('estItemGstCol')}</th>
+                      <th className="py-2.5 px-2 min-w-[125px] text-right">{t('estAmountTotalCol')}</th>
+                      <th className="py-2.5 pl-2 pr-3 w-11 text-center">{t('estDelCol')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -908,6 +904,10 @@ export function EstimateView({
                         );
                       const rowGstAmt = rowCalc?.gstAmount ?? 0;
                       const rowLineTotal = rowCalc?.lineTotal ?? lineAmount;
+                      const rowDetection = row.partNumber.trim()
+                        ? detectPartFromInventory(row.partNumber, parts, balances, vehicleEntries)
+                        : null;
+                      const rowSup = rowDetection?.supersession;
 
                       return (
                         <tr key={row.id} className="align-top bg-white dark:bg-slate-900">
@@ -918,12 +918,12 @@ export function EstimateView({
                               list="rs-estimate-parts-datalist"
                               value={row.partNumber}
                               onChange={(e) => handleRowPartNumberChange(row.id, e.target.value)}
-                              placeholder="Enter or select part no."
+                              placeholder={t('estEnterOrSelectPart')}
                               maxLength={80}
                               className="rs-input w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-mono uppercase"
                             />
                             {row.partId ? (
-                              <div className="mt-1 flex items-center gap-1.5 text-[11px]">
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                                 <span
                                   className={`w-1.5 h-1.5 rounded-full ${
                                     row.referenceStock > 1
@@ -934,25 +934,85 @@ export function EstimateView({
                                   }`}
                                 />
                                 <span className="text-slate-500 dark:text-slate-400">
-                                  Ref. Stock:{' '}
+                                  {t('estRefStockPrefix')}{' '}
                                   <strong className="font-mono text-slate-800 dark:text-slate-200">
                                     {row.referenceStock}
                                   </strong>{' '}
-                                  (info only)
+                                  {t('estInfoOnlySuffix')}
                                 </span>
+                                {rowSup?.isSuperseded && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-semibold">
+                                    {t('badgeSuperseded')}
+                                  </span>
+                                )}
+                                {rowSup?.hasInStockAlternate && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
+                                    {t('badgeAltAvailable')}
+                                  </span>
+                                )}
                               </div>
                             ) : row.isManualPart ? (
                               <div className="mt-1 text-[11px] text-amber-700 dark:text-amber-400 font-medium">
-                                Manual item (not in inventory)
+                                {t('estManualItemNote')}
                               </div>
                             ) : null}
+
+                            {rowSup?.isSuperseded && (
+                              <div className="mt-1.5 rounded-md border border-amber-200 dark:border-amber-800/80 bg-amber-50/90 dark:bg-amber-950/35 px-2 py-1.5 text-[11px] text-amber-900 dark:text-amber-100 space-y-1">
+                                <div>
+                                  {t('supersededByPrefix')}{' '}
+                                  <strong className="font-mono">{rowSup.replacementPartNumber}</strong>
+                                  {rowSup.replacementPart
+                                    ? ` — ${rowSup.replacementStock} ${
+                                        rowSup.replacementRackText
+                                          ? `${t('inStockAtRackPhrase')} ${rowSup.replacementRackText}`
+                                          : t('noStockAtAnyRack')
+                                      }`
+                                    : ` (${t('notInCatalogYet')})`}
+                                </div>
+                                {rowSup.replacementPart && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleRowPartNumberChange(row.id, rowSup.replacementPartNumber)
+                                    }
+                                    className="px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-800 text-white font-semibold transition-colors duration-150"
+                                  >
+                                    {t('switchToReplacementBtn')}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {!rowSup?.isSuperseded &&
+                              rowSup?.hasInStockAlternate &&
+                              row.referenceStock <= 0 && (
+                                <div className="mt-1.5 rounded-md border border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/30 px-2 py-1 text-[11px] text-blue-900 dark:text-blue-200 flex flex-wrap items-center gap-1.5">
+                                  <span>{t('badgeAlternatePart')}:</span>
+                                  {rowSup.alternateParts
+                                    .filter((a) => a.totalStock > 0)
+                                    .slice(0, 2)
+                                    .map((alt) => (
+                                      <button
+                                        key={alt.part.id}
+                                        type="button"
+                                        onClick={() =>
+                                          handleRowPartNumberChange(row.id, alt.part.partNumber)
+                                        }
+                                        className="px-1.5 py-0.5 rounded border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 font-mono font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100/70"
+                                      >
+                                        {alt.part.partNumber} ({alt.totalStock})
+                                      </button>
+                                    ))}
+                                </div>
+                              )}
                           </td>
                           <td className="py-2 px-2">
                             <input
                               type="text"
                               value={row.description}
                               onChange={(e) => updateRowField(row.id, 'description', e.target.value)}
-                              placeholder="Part description"
+                              placeholder={t('estPartDescPlaceholder')}
                               maxLength={300}
                               className="rs-input w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs"
                             />
@@ -984,7 +1044,7 @@ export function EstimateView({
                                   type="checkbox"
                                   checked={row.gstEnabled}
                                   onChange={(e) => toggleRowGst(row.id, e.target.checked)}
-                                  aria-label={`Enable GST for Part row ${idx + 1}`}
+                                  aria-label={`${t('estEnableGstForPartRow')} ${idx + 1}`}
                                   className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
                                 />
                                 <span
@@ -994,7 +1054,7 @@ export function EstimateView({
                                       : 'text-slate-500 dark:text-slate-400'
                                   }`}
                                 >
-                                  {row.gstEnabled ? 'ON' : 'OFF'}
+                                  {row.gstEnabled ? t('estGstOn') : t('estGstOff')}
                                 </span>
                               </label>
                               {row.gstEnabled && (
@@ -1008,7 +1068,7 @@ export function EstimateView({
                                     onChange={(e) =>
                                       updateRowField(row.id, 'gstRate', e.target.value)
                                     }
-                                    aria-label={`GST percentage for Part row ${idx + 1}`}
+                                    aria-label={`${t('estGstPctForPartRow')} ${idx + 1}`}
                                     className="rs-input w-full min-h-[34px] pl-2 pr-5 py-1 rounded-lg text-xs font-mono text-right tabular-nums"
                                   />
                                   <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-mono">
@@ -1020,10 +1080,10 @@ export function EstimateView({
                             <div className="mt-1 text-[10px] font-mono text-slate-500 dark:text-slate-400">
                               {row.gstEnabled ? (
                                 <span className="text-blue-700 dark:text-blue-400">
-                                  GST: {formatInrCurrency(rowGstAmt)}
+                                  {t('estGstPrefix')} {formatInrCurrency(rowGstAmt)}
                                 </span>
                               ) : (
-                                <span>No GST (Taxable: ₹0.00)</span>
+                                <span>{t('estNoGstTaxZero')}</span>
                               )}
                             </div>
                           </td>
@@ -1033,7 +1093,7 @@ export function EstimateView({
                             </div>
                             {row.gstEnabled && rowGstAmt > 0 && (
                               <div className="text-[10px] text-blue-700 dark:text-blue-400 font-semibold">
-                                Total: {formatInrCurrency(rowLineTotal)}
+                                {t('estTotalPrefix')} {formatInrCurrency(rowLineTotal)}
                               </div>
                             )}
                           </td>
@@ -1041,7 +1101,7 @@ export function EstimateView({
                             <button
                               type="button"
                               onClick={() => removePartRow(row.id)}
-                              aria-label="Remove part row"
+                              aria-label={t('estRemoveRowLabel')}
                               className="min-h-[34px] min-w-[34px] rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1063,10 +1123,10 @@ export function EstimateView({
                 <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 overflow-hidden">
                   <div className="px-3.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-1.5">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                      Additional Charges &amp; Independent GST
+                      {t('estAddChargesTitle')}
                     </h3>
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Independent GST per charge
+                      {t('estAddChargesHint')}
                     </span>
                   </div>
 
@@ -1074,7 +1134,7 @@ export function EstimateView({
                     {/* Computer Charges — Compact Single Row */}
                     <div className="px-3 py-2 flex flex-wrap items-center gap-2">
                       <label className="w-[74px] sm:w-[116px] shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Computer (₹)
+                        {t('estComputerLabel')}
                       </label>
                       <input
                         type="number"
@@ -1082,7 +1142,7 @@ export function EstimateView({
                         step="any"
                         value={computerCharges}
                         onChange={(e) => setComputerCharges(e.target.value)}
-                        aria-label="Computer Charges"
+                        aria-label={t('estComputerCharges')}
                         className="rs-input flex-1 min-w-[110px] max-w-[160px] min-h-[34px] px-2.5 py-1 rounded-lg text-sm font-mono text-right tabular-nums"
                       />
                       <div className="flex items-center gap-2 ml-auto">
@@ -1091,7 +1151,7 @@ export function EstimateView({
                             type="checkbox"
                             checked={computerGstEnabled}
                             onChange={(e) => setComputerGstEnabled(e.target.checked)}
-                            aria-label="Enable GST on Computer Charges"
+                            aria-label={`${t('estEnableGstAria')} - ${t('estComputerCharges')}`}
                             className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
                           />
                           <span
@@ -1101,7 +1161,7 @@ export function EstimateView({
                                 : 'text-slate-500 dark:text-slate-400'
                             }`}
                           >
-                            {computerGstEnabled ? 'GST' : 'No GST'}
+                            {computerGstEnabled ? t('estGstLabel') : t('estNoGstLabel')}
                           </span>
                         </label>
                         {computerGstEnabled && (
@@ -1114,7 +1174,7 @@ export function EstimateView({
                                 step="any"
                                 value={computerGstRate}
                                 onChange={(e) => setComputerGstRate(e.target.value)}
-                                aria-label="Computer Charges GST percentage"
+                                aria-label={`${t('estComputerCharges')} ${t('estGstPctCol')}`}
                                 className="rs-input w-full min-h-[32px] pl-1.5 pr-4 py-0.5 rounded-lg text-xs font-mono text-right tabular-nums"
                               />
                               <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-mono">
@@ -1132,7 +1192,7 @@ export function EstimateView({
                     {/* Labour Charges — Compact Single Row */}
                     <div className="px-3 py-2 flex flex-wrap items-center gap-2">
                       <label className="w-[74px] sm:w-[116px] shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Labour (₹)
+                        {t('estLabourLabel')}
                       </label>
                       <input
                         type="number"
@@ -1140,7 +1200,7 @@ export function EstimateView({
                         step="any"
                         value={labourCharges}
                         onChange={(e) => setLabourCharges(e.target.value)}
-                        aria-label="Labour Charges"
+                        aria-label={t('estLabourCharges')}
                         className="rs-input flex-1 min-w-[110px] max-w-[160px] min-h-[34px] px-2.5 py-1 rounded-lg text-sm font-mono text-right tabular-nums"
                       />
                       <div className="flex items-center gap-2 ml-auto">
@@ -1149,7 +1209,7 @@ export function EstimateView({
                             type="checkbox"
                             checked={labourGstEnabled}
                             onChange={(e) => setLabourGstEnabled(e.target.checked)}
-                            aria-label="Enable GST on Labour Charges"
+                            aria-label={`${t('estEnableGstAria')} - ${t('estLabourCharges')}`}
                             className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
                           />
                           <span
@@ -1159,7 +1219,7 @@ export function EstimateView({
                                 : 'text-slate-500 dark:text-slate-400'
                             }`}
                           >
-                            {labourGstEnabled ? 'GST' : 'No GST'}
+                            {labourGstEnabled ? t('estGstLabel') : t('estNoGstLabel')}
                           </span>
                         </label>
                         {labourGstEnabled && (
@@ -1172,7 +1232,7 @@ export function EstimateView({
                                 step="any"
                                 value={labourGstRate}
                                 onChange={(e) => setLabourGstRate(e.target.value)}
-                                aria-label="Labour Charges GST percentage"
+                                aria-label={`${t('estLabourCharges')} ${t('estGstPctCol')}`}
                                 className="rs-input w-full min-h-[32px] pl-1.5 pr-4 py-0.5 rounded-lg text-xs font-mono text-right tabular-nums"
                               />
                               <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-mono">
@@ -1191,7 +1251,7 @@ export function EstimateView({
                     <div className="px-3 py-2 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <label className="w-[74px] sm:w-[116px] shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                          Other (₹)
+                          {t('estOtherLabel')}
                         </label>
                         <input
                           type="number"
@@ -1199,7 +1259,7 @@ export function EstimateView({
                           step="any"
                           value={otherCharges}
                           onChange={(e) => setOtherCharges(e.target.value)}
-                          aria-label="Other Charges"
+                          aria-label={t('estOtherChargesDefault')}
                           className="rs-input flex-1 min-w-[110px] max-w-[160px] min-h-[34px] px-2.5 py-1 rounded-lg text-sm font-mono text-right tabular-nums"
                         />
                         <div className="flex items-center gap-2 ml-auto">
@@ -1208,7 +1268,7 @@ export function EstimateView({
                               type="checkbox"
                               checked={otherGstEnabled}
                               onChange={(e) => setOtherGstEnabled(e.target.checked)}
-                              aria-label="Enable GST on Other Charges"
+                              aria-label={`${t('estEnableGstAria')} - ${t('estOtherChargesDefault')}`}
                               className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
                             />
                             <span
@@ -1218,7 +1278,7 @@ export function EstimateView({
                                   : 'text-slate-500 dark:text-slate-400'
                               }`}
                             >
-                              {otherGstEnabled ? 'GST' : 'No GST'}
+                              {otherGstEnabled ? t('estGstLabel') : t('estNoGstLabel')}
                             </span>
                           </label>
                           {otherGstEnabled && (
@@ -1231,7 +1291,7 @@ export function EstimateView({
                                   step="any"
                                   value={otherGstRate}
                                   onChange={(e) => setOtherGstRate(e.target.value)}
-                                  aria-label="Other Charges GST percentage"
+                                  aria-label={`${t('estOtherChargesDefault')} ${t('estGstPctCol')}`}
                                   className="rs-input w-full min-h-[32px] pl-1.5 pr-4 py-0.5 rounded-lg text-xs font-mono text-right tabular-nums"
                                 />
                                 <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-mono">
@@ -1247,13 +1307,13 @@ export function EstimateView({
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="w-[74px] sm:w-[116px] shrink-0 text-[11px] text-slate-400">
-                          Label
+                          {t('estLabelWord')}
                         </span>
                         <input
                           type="text"
                           value={otherChargesLabel}
                           onChange={(e) => setOtherChargesLabel(e.target.value)}
-                          placeholder="e.g. Towing / Consumables (Optional)"
+                          placeholder={t('estOtherLabelPlaceholder')}
                           maxLength={80}
                           className="rs-input flex-1 min-h-[32px] px-2.5 py-1 rounded-lg text-xs"
                         />
@@ -1263,7 +1323,7 @@ export function EstimateView({
                     {/* Discount — Compact Single Row */}
                     <div className="px-3 py-2 flex flex-wrap items-center gap-2 bg-slate-50/40 dark:bg-slate-950/30">
                       <label className="w-[74px] sm:w-[116px] shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Discount (₹)
+                        {t('estDiscountLabel')}
                       </label>
                       <input
                         type="number"
@@ -1271,11 +1331,11 @@ export function EstimateView({
                         step="any"
                         value={discountAmount}
                         onChange={(e) => setDiscountAmount(e.target.value)}
-                        aria-label="Discount Amount"
+                        aria-label={t('estDiscountShort')}
                         className="rs-input flex-1 min-w-[110px] max-w-[160px] min-h-[34px] px-2.5 py-1 rounded-lg text-sm font-mono text-right tabular-nums"
                       />
                       <span className="text-[11px] text-slate-400 ml-auto">
-                        Optional · proportional before GST
+                        {t('estDiscountHint')}
                       </span>
                     </div>
                   </div>
@@ -1285,37 +1345,36 @@ export function EstimateView({
                 <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3 bg-slate-50/50 dark:bg-slate-950/30">
                   <div>
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                      GST Supply Type &amp; Store GSTIN
+                      {t('estSupplyTypeTitle')}
                     </h3>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      GST is enabled independently per Part and per Charge above. Choose Intra-State
-                      (CGST + SGST) or Inter-State (IGST) for taxable components.
+                      {t('estSupplyTypeDesc')}
                     </p>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                        Supply Type
+                        {t('estSupplyTypeLabel')}
                       </label>
                       <select
                         value={gstType}
                         onChange={(e) => setGstType(e.target.value as EstimateGstType)}
                         className="rs-input w-full min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-medium"
                       >
-                        <option value="INTRA_STATE">Intra-State (CGST + SGST)</option>
-                        <option value="INTER_STATE">Inter-State (IGST)</option>
+                        <option value="INTRA_STATE">{t('estIntraStateOption')}</option>
+                        <option value="INTER_STATE">{t('estInterStateOption')}</option>
                       </select>
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                        Store GSTIN (Optional)
+                        {t('estStoreGstinLabel')}
                       </label>
                       <input
                         type="text"
                         value={gstin}
                         onChange={(e) => setGstin(e.target.value.toUpperCase())}
-                        placeholder="15-char GSTIN"
+                        placeholder={t('estStoreGstinPlaceholder')}
                         maxLength={30}
                         className="rs-input w-full min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-mono uppercase"
                       />
@@ -1327,20 +1386,20 @@ export function EstimateView({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      Remarks / Notes (Optional)
+                      {t('estNotesOptionalLabel')}
                     </label>
                     <textarea
                       rows={3}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
                       maxLength={500}
-                      placeholder="Optional customer notes or delivery timeframe"
+                      placeholder={t('estNotesPlaceholder')}
                       className="rs-input w-full px-3 py-2 rounded-xl text-xs resize-y"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      Terms &amp; Conditions
+                      {t('estTermsLabel')}
                     </label>
                     <textarea
                       rows={3}
@@ -1358,21 +1417,21 @@ export function EstimateView({
                 <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-5 space-y-3 h-full flex flex-col justify-between">
                   <div className="space-y-2.5 text-sm">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Quotation Summary
+                      {t('estQuotationSummaryTitle')}
                     </h3>
                     <div className="flex justify-between text-slate-700 dark:text-slate-300">
-                      <span>Parts Subtotal</span>
+                      <span>{t('estPartsSubtotal')}</span>
                       <span className="font-mono font-semibold tabular-nums">
                         {formatInrCurrency(liveTotals.partsSubtotal)}
                       </span>
                     </div>
                     <div className="flex justify-between text-slate-600 dark:text-slate-400 text-xs">
                       <span>
-                        Computer Charges{' '}
+                        {t('estComputerCharges')}{' '}
                         <span className="text-[10px] font-mono text-slate-400">
                           {computerGstEnabled
-                            ? `(GST ${formatRateLabel(sanitizeGstRate(computerGstRate))})`
-                            : '(No GST)'}
+                            ? `(${t('estGstLabel')} ${formatRateLabel(sanitizeGstRate(computerGstRate))})`
+                            : `(${t('estNoGstLabel')})`}
                         </span>
                       </span>
                       <span className="font-mono tabular-nums">
@@ -1381,11 +1440,11 @@ export function EstimateView({
                     </div>
                     <div className="flex justify-between text-slate-600 dark:text-slate-400 text-xs">
                       <span>
-                        Labour Charges{' '}
+                        {t('estLabourCharges')}{' '}
                         <span className="text-[10px] font-mono text-slate-400">
                           {labourGstEnabled
-                            ? `(GST ${formatRateLabel(sanitizeGstRate(labourGstRate))})`
-                            : '(No GST)'}
+                            ? `(${t('estGstLabel')} ${formatRateLabel(sanitizeGstRate(labourGstRate))})`
+                            : `(${t('estNoGstLabel')})`}
                         </span>
                       </span>
                       <span className="font-mono tabular-nums">
@@ -1394,11 +1453,11 @@ export function EstimateView({
                     </div>
                     <div className="flex justify-between text-slate-600 dark:text-slate-400 text-xs">
                       <span>
-                        {otherChargesLabel.trim() || 'Other Charges'}{' '}
+                        {otherChargesLabel.trim() || t('estOtherChargesDefault')}{' '}
                         <span className="text-[10px] font-mono text-slate-400">
                           {otherGstEnabled
-                            ? `(GST ${formatRateLabel(sanitizeGstRate(otherGstRate))})`
-                            : '(No GST)'}
+                            ? `(${t('estGstLabel')} ${formatRateLabel(sanitizeGstRate(otherGstRate))})`
+                            : `(${t('estNoGstLabel')})`}
                         </span>
                       </span>
                       <span className="font-mono tabular-nums">
@@ -1408,13 +1467,13 @@ export function EstimateView({
                     {liveTotals.discountAmount > 0 && (
                       <>
                         <div className="flex justify-between text-emerald-700 dark:text-emerald-400 text-xs">
-                          <span>Discount (Proportional)</span>
+                          <span>{t('estDiscountProportional')}</span>
                           <span className="font-mono tabular-nums">
                             - {formatInrCurrency(liveTotals.discountAmount)}
                           </span>
                         </div>
                         <div className="flex justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          <span>Net Subtotal</span>
+                          <span>{t('estNetSubtotal')}</span>
                           <span className="font-mono tabular-nums">
                             {formatInrCurrency(liveTotals.netSubtotal)}
                           </span>
@@ -1425,14 +1484,14 @@ export function EstimateView({
                     <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
                       {liveTotals.nonTaxableAmount > 0 && (
                         <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400">
-                          <span>Non-Taxable Amount (GST OFF)</span>
+                          <span>{t('estNonTaxableOff')}</span>
                           <span className="font-mono tabular-nums">
                             {formatInrCurrency(liveTotals.nonTaxableAmount)}
                           </span>
                         </div>
                       )}
                       <div className="flex justify-between font-semibold text-slate-900 dark:text-slate-100">
-                        <span>Taxable Amount</span>
+                        <span>{t('estTaxableAmount')}</span>
                         <span className="font-mono tabular-nums">
                           {formatInrCurrency(liveTotals.taxableAmount)}
                         </span>
@@ -1447,7 +1506,7 @@ export function EstimateView({
                               <span>
                                 IGST @ {formatRateLabel(slab.gstRate)}{' '}
                                 <span className="text-[10px] text-slate-400">
-                                  (on {formatInrCurrency(slab.taxableAmount)})
+                                  ({t('estOnPrefix')} {formatInrCurrency(slab.taxableAmount)})
                                 </span>
                               </span>
                               <span className="font-mono tabular-nums">
@@ -1460,7 +1519,7 @@ export function EstimateView({
                                 <span>
                                   CGST @ {formatRateLabel(Number((slab.gstRate / 2).toFixed(2)))}{' '}
                                   <span className="text-[10px] text-slate-400">
-                                    (on {formatInrCurrency(slab.taxableAmount)})
+                                    ({t('estOnPrefix')} {formatInrCurrency(slab.taxableAmount)})
                                   </span>
                                 </span>
                                 <span className="font-mono tabular-nums">
@@ -1471,7 +1530,7 @@ export function EstimateView({
                                 <span>
                                   SGST @ {formatRateLabel(Number((slab.gstRate / 2).toFixed(2)))}{' '}
                                   <span className="text-[10px] text-slate-400">
-                                    (on {formatInrCurrency(slab.taxableAmount)})
+                                    ({t('estOnPrefix')} {formatInrCurrency(slab.taxableAmount)})
                                   </span>
                                 </span>
                                 <span className="font-mono tabular-nums">
@@ -1482,7 +1541,7 @@ export function EstimateView({
                           )
                         )}
                         <div className="pt-1 border-t border-slate-200/70 dark:border-slate-800 flex justify-between font-semibold text-blue-700 dark:text-blue-400">
-                          <span>Total GST</span>
+                          <span>{t('estTotalGst')}</span>
                           <span className="font-mono tabular-nums">
                             {formatInrCurrency(liveTotals.gstAmount)}
                           </span>
@@ -1494,7 +1553,7 @@ export function EstimateView({
                     {liveTotals.componentBreakdown.length > 0 && liveTotals.anyGstEnabled && (
                       <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-1">
                         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Component GST Breakdown
+                          {t('estComponentBreakdownHeading')}
                         </div>
                         <div className="space-y-1 max-h-36 overflow-y-auto pr-1">
                           {liveTotals.componentBreakdown.map((comp) => (
@@ -1510,7 +1569,7 @@ export function EstimateView({
                                     {formatInrCurrency(comp.gstAmount)}
                                   </span>
                                 ) : (
-                                  <span className="text-slate-400">OFF &bull; ₹0.00</span>
+                                  <span className="text-slate-400">{t('estGstOff')} &bull; ₹0.00</span>
                                 )}
                               </span>
                             </div>
@@ -1521,7 +1580,7 @@ export function EstimateView({
 
                     <div className="pt-3 mt-2 border-t-2 border-blue-200 dark:border-blue-900/70 flex items-baseline justify-between">
                       <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                        Grand Total
+                        {t('grandTotal')}
                       </span>
                       <span className="text-xl font-mono font-bold tabular-nums text-blue-700 dark:text-blue-400">
                         {formatInrCurrency(liveTotals.grandTotal)}
@@ -1546,7 +1605,7 @@ export function EstimateView({
                       disabled={saving}
                       className="rs-btn-secondary min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold text-blue-700 dark:text-blue-400 border-blue-200 dark:border-blue-800 disabled:opacity-50"
                     >
-                      {saving ? t('saving') : 'Save as Draft'}
+                      {saving ? t('saving') : t('estSaveAsDraftBtn')}
                     </button>
                     <button
                       type="button"
@@ -1555,7 +1614,7 @@ export function EstimateView({
                       className="rs-btn-primary min-h-[40px] px-5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
                     >
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>{saving ? t('saving') : 'Save & Finalize'}</span>
+                      <span>{saving ? t('saving') : t('estSaveAndFinalizeBtn')}</span>
                     </button>
                   </div>
                 </div>
@@ -1568,31 +1627,31 @@ export function EstimateView({
       {/* KPI Strip */}
       <div className="rs-reveal rs-stagger-2 grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="rs-card-interactive rounded-2xl p-4">
-          <p className="text-xs text-slate-500">Total Estimates</p>
+          <p className="text-xs text-slate-500">{t('estKpiTotal')}</p>
           <p className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
             {kpiStats.total}
           </p>
         </div>
         <div className="rs-card-interactive rounded-2xl p-4">
-          <p className="text-xs text-slate-500">Drafts</p>
+          <p className="text-xs text-slate-500">{t('estKpiDrafts')}</p>
           <p className="mt-1 text-xl font-mono font-bold tabular-nums text-amber-600 dark:text-amber-400">
             {kpiStats.drafts}
           </p>
         </div>
         <div className="rs-card-interactive rounded-2xl p-4">
-          <p className="text-xs text-slate-500">Finalized / Accepted</p>
+          <p className="text-xs text-slate-500">{t('estKpiFinalAccepted')}</p>
           <p className="mt-1 text-xl font-mono font-bold tabular-nums text-blue-700 dark:text-blue-400">
             {kpiStats.activeQuotes}
           </p>
         </div>
         <div className="rs-card-interactive rounded-2xl p-4">
-          <p className="text-xs text-slate-500">Converted to JC</p>
+          <p className="text-xs text-slate-500">{t('estKpiConverted')}</p>
           <p className="mt-1 text-xl font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
             {kpiStats.converted}
           </p>
         </div>
         <div className="col-span-2 lg:col-span-1 bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-2xl p-4 shadow-xs">
-          <p className="text-xs text-blue-700 dark:text-blue-400 font-semibold">Active Quoted Value</p>
+          <p className="text-xs text-blue-700 dark:text-blue-400 font-semibold">{t('estKpiQuotedValue')}</p>
           <p className="mt-1 text-xl font-mono font-bold tabular-nums text-blue-900 dark:text-blue-200">
             {formatInrCurrency(kpiStats.totalQuotedValue, false)}
           </p>
@@ -1607,7 +1666,7 @@ export function EstimateView({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search Estimate No, Vehicle No, Customer, Part..."
+            placeholder={t('estSearchPlaceholder')}
             className="rs-input w-full min-h-[38px] pl-10 pr-3 py-1.5 rounded-xl text-sm"
           />
         </div>
@@ -1617,24 +1676,24 @@ export function EstimateView({
           onChange={(e) => setStatusFilter(e.target.value as 'ALL' | EstimateStatus)}
           className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-sm"
         >
-          <option value="ALL">All Statuses</option>
-          <option value="DRAFT">Draft</option>
-          <option value="FINALIZED">Finalized</option>
-          <option value="ACCEPTED">Accepted</option>
-          <option value="REJECTED">Rejected</option>
-          <option value="CONVERTED">Converted to Job Card</option>
+          <option value="ALL">{t('allStatusesOption')}</option>
+          <option value="DRAFT">{t('estStatusDraft')}</option>
+          <option value="FINALIZED">{t('estStatusFinalized')}</option>
+          <option value="ACCEPTED">{t('estStatusAccepted')}</option>
+          <option value="REJECTED">{t('estStatusRejected')}</option>
+          <option value="CONVERTED">{t('estStatusConverted')}</option>
         </select>
 
         <input
           type="date"
-          aria-label="From Date"
+          aria-label={t('fromDate')}
           value={fromDate}
           onChange={(e) => setFromDate(e.target.value)}
           className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-mono"
         />
         <input
           type="date"
-          aria-label="To Date"
+          aria-label={t('toDate')}
           value={toDate}
           onChange={(e) => setToDate(e.target.value)}
           className="rs-input min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-mono"
@@ -1663,8 +1722,8 @@ export function EstimateView({
             <FileText className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto" />
             <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
               {estimates.length === 0
-                ? 'No customer estimates created yet.'
-                : 'No estimates match your search or filters.'}
+                ? t('estEmptyNone')
+                : t('estEmptyFiltered')}
             </p>
             {canOperate && estimates.length === 0 && (
               <button
@@ -1673,7 +1732,7 @@ export function EstimateView({
                 className="rs-btn-primary mt-2 min-h-[38px] px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Plus className="w-4 h-4" />
-                <span>Create First Estimate</span>
+                <span>{t('estCreateFirstBtn')}</span>
               </button>
             )}
           </div>
@@ -1682,19 +1741,19 @@ export function EstimateView({
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs font-medium text-slate-500">
-                  <th className="py-3 pl-5 pr-3 whitespace-nowrap">Estimate No</th>
-                  <th className="py-3 px-3 whitespace-nowrap">Date</th>
-                  <th className="py-3 px-3 whitespace-nowrap">Vehicle No</th>
-                  <th className="py-3 px-3">Customer</th>
-                  <th className="py-3 px-3 text-right whitespace-nowrap">Parts</th>
-                  <th className="py-3 px-3 text-right whitespace-nowrap">Grand Total</th>
-                  <th className="py-3 px-3 whitespace-nowrap">Status</th>
-                  <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap">Actions</th>
+                  <th className="py-3 pl-5 pr-3 whitespace-nowrap">{t('estColNo')}</th>
+                  <th className="py-3 px-3 whitespace-nowrap">{t('date')}</th>
+                  <th className="py-3 px-3 whitespace-nowrap">{t('estColVehicle')}</th>
+                  <th className="py-3 px-3">{t('estColCustomer')}</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">{t('estColParts')}</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">{t('grandTotal')}</th>
+                  <th className="py-3 px-3 whitespace-nowrap">{t('status')}</th>
+                  <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap">{t('actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredEstimates.map((est) => {
-                  const st = statusMeta(est.status);
+                  const st = statusMeta(est.status, t);
                   return (
                     <tr key={est.id} className="rs-table-row">
                       <td className="py-3 pl-5 pr-3 whitespace-nowrap">
@@ -1703,8 +1762,8 @@ export function EstimateView({
                         </div>
                         {est.revisionNumber > 1 && (
                           <div className="text-[10px] text-slate-500">
-                            Rev {est.revisionNumber}
-                            {est.sourceEstimateNumber ? ` • from ${est.sourceEstimateNumber}` : ''}
+                            {t('estRevPrefix')} {est.revisionNumber}
+                            {est.sourceEstimateNumber ? ` • ${t('estFromPrefix')} ${est.sourceEstimateNumber}` : ''}
                           </div>
                         )}
                       </td>
@@ -1733,7 +1792,7 @@ export function EstimateView({
                         </div>
                         {est.gstAmount > 0 && (
                           <div className="text-[10px] text-slate-500 font-mono">
-                            incl. GST{' '}
+                            {t('estInclGstPrefix')}{' '}
                             {est.gstRate > 0 ? formatRateLabel(est.gstRate) : formatInrCurrency(est.gstAmount)}
                           </div>
                         )}
@@ -1745,7 +1804,7 @@ export function EstimateView({
                         </div>
                         {est.convertedJobCardNumber && (
                           <div className="text-[10px] font-mono text-slate-500 mt-0.5">
-                            JC: {est.convertedJobCardNumber}
+                            {t('estJcPrefix')} {est.convertedJobCardNumber}
                           </div>
                         )}
                       </td>
@@ -1757,7 +1816,7 @@ export function EstimateView({
                               setPrintNotice(null);
                               setViewingEstimate(est);
                             }}
-                            title="View Details"
+                            title={t('estViewDetailsTip')}
                             className="p-2 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
                           >
                             <Eye className="w-4 h-4" />
@@ -1767,7 +1826,7 @@ export function EstimateView({
                             <button
                               type="button"
                               onClick={() => openEditDraft(est)}
-                              title="Edit Draft"
+                              title={t('estEditDraftTip')}
                               className="p-2 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
                             >
                               <Pencil className="w-4 h-4" />
@@ -1779,7 +1838,7 @@ export function EstimateView({
                               type="button"
                               disabled={saving}
                               onClick={() => void handleDuplicateAndOpen(est)}
-                              title="Duplicate / Create Revision"
+                              title={t('estDuplicateTip')}
                               className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                             >
                               <Copy className="w-4 h-4" />
@@ -1789,7 +1848,7 @@ export function EstimateView({
                           <button
                             type="button"
                             onClick={() => void handlePrintEstimate(est)}
-                            title="Print Estimate"
+                            title={t('estPrintTip')}
                             className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                           >
                             <Printer className="w-4 h-4" />
@@ -1798,7 +1857,7 @@ export function EstimateView({
                           <button
                             type="button"
                             onClick={() => handleDownloadPdf(est)}
-                            title="Download A4 PDF"
+                            title={t('estDownloadPdfTip')}
                             className="p-2 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
                           >
                             <Download className="w-4 h-4" />
@@ -1809,7 +1868,7 @@ export function EstimateView({
                               <button
                                 type="button"
                                 onClick={() => openTransferModal(est)}
-                                title="Transfer Parts to Job Card"
+                                title={t('estTransferTip')}
                                 className="p-2 rounded-lg text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors"
                               >
                                 <ArrowRightCircle className="w-4 h-4" />
@@ -1820,7 +1879,7 @@ export function EstimateView({
                             <button
                               type="button"
                               onClick={() => setDeleteTarget(est)}
-                              title="Delete Estimate"
+                              title={t('estDeleteTip')}
                               className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -1858,7 +1917,7 @@ export function EstimateView({
                   {viewingEstimate.status !== 'DRAFT' && (
                     <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
                       <Lock className="w-3 h-3" />
-                      Snapshot Locked
+                      {t('estSnapshotLockedBadge')}
                     </span>
                   )}
                 </div>
@@ -1874,7 +1933,7 @@ export function EstimateView({
                   className="rs-btn-secondary min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>Print</span>
+                  <span>{t('estPrintBtn')}</span>
                 </button>
                 <button
                   type="button"
@@ -1882,7 +1941,7 @@ export function EstimateView({
                   className="rs-btn-primary min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Download PDF</span>
+                  <span>{t('estDownloadPdfBtn')}</span>
                 </button>
                 <button
                   type="button"
@@ -1909,13 +1968,13 @@ export function EstimateView({
                   {branding.logoDataUrl && (
                     <img
                       src={branding.logoDataUrl}
-                      alt={branding.companyName || 'Workshop logo'}
+                      alt={branding.companyName || t('estWorkshopHeading')}
                       className="w-16 h-12 object-contain rounded-lg bg-white border border-slate-200 dark:border-slate-700 p-1 shrink-0"
                     />
                   )}
                   <div className="space-y-1 min-w-0">
                     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Workshop / Company
+                      {t('estWorkshopHeading')}
                     </div>
                     {branding.companyName ? (
                       <div className="font-bold text-sm text-slate-900 dark:text-slate-100">
@@ -1923,7 +1982,7 @@ export function EstimateView({
                       </div>
                     ) : (
                       <div className="text-slate-500 dark:text-slate-400 italic">
-                        Configure Company Profile in Settings
+                        {t('estConfigureCompanyHint')}
                       </div>
                     )}
                     {branding.address && (
@@ -1933,7 +1992,7 @@ export function EstimateView({
                     )}
                     {branding.mobile && (
                       <div className="font-mono text-slate-600 dark:text-slate-400">
-                        Contact: {branding.mobile}
+                        {t('estContactPrefix')} {branding.mobile}
                       </div>
                     )}
                     {(viewingEstimate.gstin || branding.gstin) && (
@@ -1945,19 +2004,19 @@ export function EstimateView({
                 </div>
                 <div className="space-y-1">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Customer &amp; Vehicle
+                    {t('estCustomerVehicleHeading')}
                   </div>
                   <div className="font-bold text-sm text-slate-900 dark:text-slate-100">
                     {viewingEstimate.customerName}
                   </div>
                   <div className="font-mono text-slate-700 dark:text-slate-300">
-                    Vehicle: <strong>{viewingEstimate.vehicleNumber}</strong>
+                    {t('estVehiclePrefix')} <strong>{viewingEstimate.vehicleNumber}</strong>
                     {viewingEstimate.customerMobile ? ` • ${viewingEstimate.customerMobile}` : ''}
                   </div>
-                  <div className={`font-semibold ${statusMeta(viewingEstimate.status).textClass}`}>
-                    Status: {statusMeta(viewingEstimate.status).label}
+                  <div className={`font-semibold ${statusMeta(viewingEstimate.status, t).textClass}`}>
+                    {t('estStatusPrefix')} {statusMeta(viewingEstimate.status, t).label}
                     {viewingEstimate.convertedJobCardNumber
-                      ? ` (JC: ${viewingEstimate.convertedJobCardNumber})`
+                      ? ` (${t('estJcPrefix')} ${viewingEstimate.convertedJobCardNumber})`
                       : ''}
                   </div>
                 </div>
@@ -1969,15 +2028,15 @@ export function EstimateView({
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 text-slate-500">
                       <th className="py-2.5 pl-3 pr-2">#</th>
-                      <th className="py-2.5 px-2">Part Number</th>
-                      <th className="py-2.5 px-2">Description</th>
-                      <th className="py-2.5 px-2 text-right">Qty</th>
-                      <th className="py-2.5 px-2 text-right">Rate</th>
-                      <th className="py-2.5 px-2 text-right">Amount</th>
+                      <th className="py-2.5 px-2">{t('partNumber')}</th>
+                      <th className="py-2.5 px-2">{t('estDescriptionCol')}</th>
+                      <th className="py-2.5 px-2 text-right">{t('estQtyColShort')}</th>
+                      <th className="py-2.5 px-2 text-right">{t('estRateColShort')}</th>
+                      <th className="py-2.5 px-2 text-right">{t('amountLabel')}</th>
                       {viewingSummary?.isComponentMode && (
                         <>
-                          <th className="py-2.5 px-2 text-right">GST</th>
-                          <th className="py-2.5 pl-2 pr-3 text-right">Line Total</th>
+                          <th className="py-2.5 px-2 text-right">{t('estGstLabel')}</th>
+                          <th className="py-2.5 pl-2 pr-3 text-right">{t('estLineTotalCol')}</th>
                         </>
                       )}
                     </tr>
@@ -2005,7 +2064,7 @@ export function EstimateView({
                             {item.description}
                             {item.isManualPart && (
                               <span className="ml-1.5 text-[10px] text-amber-700 dark:text-amber-400">
-                                (Manual)
+                                {t('estManualTag')}
                               </span>
                             )}
                           </td>
@@ -2026,7 +2085,7 @@ export function EstimateView({
                                     {formatRateLabel(item.gstRate ?? 0)} ({formatInrCurrency(gstAmt)})
                                   </span>
                                 ) : (
-                                  <span className="text-slate-400">OFF</span>
+                                  <span className="text-slate-400">{t('estGstOff')}</span>
                                 )}
                               </td>
                               <td className="py-2.5 pl-2 pr-3 text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
@@ -2046,14 +2105,14 @@ export function EstimateView({
                 <div className="space-y-3">
                   {viewingEstimate.notes && (
                     <div className="text-xs text-slate-600 dark:text-slate-400">
-                      <strong className="text-slate-800 dark:text-slate-200">Notes:</strong>{' '}
+                      <strong className="text-slate-800 dark:text-slate-200">{t('estNotesShortLabel')}</strong>{' '}
                       {viewingEstimate.notes}
                     </div>
                   )}
                   {viewingEstimate.termsAndConditions && (
                     <div className="text-xs text-slate-600 dark:text-slate-400 whitespace-pre-line">
                       <strong className="block text-slate-800 dark:text-slate-200 mb-1">
-                        Terms &amp; Conditions
+                        {t('estTermsLabel')}
                       </strong>
                       {viewingEstimate.termsAndConditions}
                     </div>
@@ -2062,7 +2121,7 @@ export function EstimateView({
 
                 <div className="p-4 rounded-xl bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-slate-800 space-y-2 text-xs">
                   <div className="flex justify-between">
-                    <span className="text-slate-600 dark:text-slate-400">Parts Subtotal</span>
+                    <span className="text-slate-600 dark:text-slate-400">{t('estPartsSubtotal')}</span>
                     <span className="font-mono font-semibold tabular-nums">
                       {formatInrCurrency(viewingEstimate.partsSubtotal)}
                     </span>
@@ -2070,13 +2129,13 @@ export function EstimateView({
                   {viewingEstimate.computerCharges > 0 && (
                     <div className="flex justify-between">
                       <span className="text-slate-600 dark:text-slate-400">
-                        Computer Charges
+                        {t('estComputerCharges')}
                         {viewingSummary?.isComponentMode && (
                           <span className="ml-1 text-[10px] font-mono text-slate-400">
                             {viewingEstimate.computerGstEnabled &&
                             (viewingEstimate.computerGstRate ?? 0) > 0
-                              ? `(GST ${formatRateLabel(viewingEstimate.computerGstRate ?? 0)})`
-                              : '(No GST)'}
+                              ? `(${t('estGstLabel')} ${formatRateLabel(viewingEstimate.computerGstRate ?? 0)})`
+                              : `(${t('estNoGstLabel')})`}
                           </span>
                         )}
                       </span>
@@ -2088,13 +2147,13 @@ export function EstimateView({
                   {viewingEstimate.labourCharges > 0 && (
                     <div className="flex justify-between">
                       <span className="text-slate-600 dark:text-slate-400">
-                        Labour Charges
+                        {t('estLabourCharges')}
                         {viewingSummary?.isComponentMode && (
                           <span className="ml-1 text-[10px] font-mono text-slate-400">
                             {viewingEstimate.labourGstEnabled &&
                             (viewingEstimate.labourGstRate ?? 0) > 0
-                              ? `(GST ${formatRateLabel(viewingEstimate.labourGstRate ?? 0)})`
-                              : '(No GST)'}
+                              ? `(${t('estGstLabel')} ${formatRateLabel(viewingEstimate.labourGstRate ?? 0)})`
+                              : `(${t('estNoGstLabel')})`}
                           </span>
                         )}
                       </span>
@@ -2106,13 +2165,13 @@ export function EstimateView({
                   {viewingEstimate.otherCharges > 0 && (
                     <div className="flex justify-between">
                       <span className="text-slate-600 dark:text-slate-400">
-                        {viewingEstimate.otherChargesLabel || 'Other Charges'}
+                        {viewingEstimate.otherChargesLabel || t('estOtherChargesDefault')}
                         {viewingSummary?.isComponentMode && (
                           <span className="ml-1 text-[10px] font-mono text-slate-400">
                             {viewingEstimate.otherGstEnabled &&
                             (viewingEstimate.otherGstRate ?? 0) > 0
-                              ? `(GST ${formatRateLabel(viewingEstimate.otherGstRate ?? 0)})`
-                              : '(No GST)'}
+                              ? `(${t('estGstLabel')} ${formatRateLabel(viewingEstimate.otherGstRate ?? 0)})`
+                              : `(${t('estNoGstLabel')})`}
                           </span>
                         )}
                       </span>
@@ -2124,14 +2183,14 @@ export function EstimateView({
                   {viewingEstimate.discountAmount > 0 && (
                     <>
                       <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
-                        <span>Discount</span>
+                        <span>{t('estDiscountShort')}</span>
                         <span className="font-mono tabular-nums">
                           - {formatInrCurrency(viewingEstimate.discountAmount)}
                         </span>
                       </div>
                       {viewingSummary && (
                         <div className="flex justify-between font-semibold text-slate-700 dark:text-slate-300">
-                          <span>Net Subtotal</span>
+                          <span>{t('estNetSubtotal')}</span>
                           <span className="font-mono tabular-nums">
                             {formatInrCurrency(viewingSummary.netSubtotal)}
                           </span>
@@ -2144,7 +2203,7 @@ export function EstimateView({
                     <>
                       {viewingSummary.nonTaxableAmount > 0 && (
                         <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between text-slate-500">
-                          <span>Non-Taxable Amount (GST OFF)</span>
+                          <span>{t('estNonTaxableOff')}</span>
                           <span className="font-mono tabular-nums">
                             {formatInrCurrency(viewingSummary.nonTaxableAmount)}
                           </span>
@@ -2153,7 +2212,7 @@ export function EstimateView({
                       <div
                         className={`${viewingSummary.nonTaxableAmount > 0 ? '' : 'pt-2 border-t border-slate-200 dark:border-slate-800'} flex justify-between font-semibold`}
                       >
-                        <span>Taxable Amount</span>
+                        <span>{t('estTaxableAmount')}</span>
                         <span className="font-mono tabular-nums">
                           {formatInrCurrency(viewingSummary.taxableAmount)}
                         </span>
@@ -2162,7 +2221,7 @@ export function EstimateView({
                         viewingEstimate.gstType === 'INTER_STATE' ? (
                           <div key={slab.gstRate} className="flex justify-between">
                             <span>
-                              IGST @ {formatRateLabel(slab.gstRate)} (on{' '}
+                              IGST @ {formatRateLabel(slab.gstRate)} ({t('estOnPrefix')}{' '}
                               {formatInrCurrency(slab.taxableAmount)})
                             </span>
                             <span className="font-mono tabular-nums">
@@ -2173,7 +2232,7 @@ export function EstimateView({
                           <div key={slab.gstRate} className="space-y-1">
                             <div className="flex justify-between">
                               <span>
-                                CGST @ {formatRateLabel(Number((slab.gstRate / 2).toFixed(2)))} (on{' '}
+                                CGST @ {formatRateLabel(Number((slab.gstRate / 2).toFixed(2)))} ({t('estOnPrefix')}{' '}
                                 {formatInrCurrency(slab.taxableAmount)})
                               </span>
                               <span className="font-mono tabular-nums">
@@ -2182,7 +2241,7 @@ export function EstimateView({
                             </div>
                             <div className="flex justify-between">
                               <span>
-                                SGST @ {formatRateLabel(Number((slab.gstRate / 2).toFixed(2)))} (on{' '}
+                                SGST @ {formatRateLabel(Number((slab.gstRate / 2).toFixed(2)))} ({t('estOnPrefix')}{' '}
                                 {formatInrCurrency(slab.taxableAmount)})
                               </span>
                               <span className="font-mono tabular-nums">
@@ -2194,7 +2253,7 @@ export function EstimateView({
                       )}
                       {viewingSummary.gstAmount > 0 && (
                         <div className="pt-1 border-t border-slate-200/70 dark:border-slate-800 flex justify-between font-semibold text-blue-700 dark:text-blue-400">
-                          <span>Total GST</span>
+                          <span>{t('estTotalGst')}</span>
                           <span className="font-mono tabular-nums">
                             {formatInrCurrency(viewingSummary.gstAmount)}
                           </span>
@@ -2204,7 +2263,7 @@ export function EstimateView({
                   ) : (
                     <>
                       <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between font-semibold">
-                        <span>Taxable Amount</span>
+                        <span>{t('estTaxableAmount')}</span>
                         <span className="font-mono tabular-nums">
                           {formatInrCurrency(viewingEstimate.taxableAmount)}
                         </span>
@@ -2236,7 +2295,7 @@ export function EstimateView({
                     </>
                   )}
                   <div className="pt-2.5 border-t-2 border-blue-200 dark:border-blue-900 flex justify-between items-baseline text-sm font-bold text-blue-800 dark:text-blue-300">
-                    <span>Grand Total</span>
+                    <span>{t('grandTotal')}</span>
                     <span className="font-mono text-base tabular-nums">
                       {formatInrCurrency(viewingEstimate.grandTotal)}
                     </span>
@@ -2248,18 +2307,18 @@ export function EstimateView({
               {viewingSummary?.isComponentMode && viewingSummary.componentBreakdown.length > 0 && (
                 <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
                   <div className="px-3 py-2 bg-slate-50/90 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Component-Wise GST Breakdown (
+                    {t('estComponentTableHeading')} (
                     {viewingEstimate.gstType === 'INTER_STATE'
-                      ? 'Inter-State · IGST'
-                      : 'Intra-State · CGST + SGST'}
+                      ? t('estInterStateShort')
+                      : t('estIntraStateShort')}
                     )
                   </div>
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50/50 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
-                        <th className="py-2 pl-3 pr-2">Component</th>
-                        <th className="py-2 px-2 text-right">Taxable</th>
-                        <th className="py-2 px-2 text-center">GST %</th>
+                        <th className="py-2 pl-3 pr-2">{t('estComponentCol')}</th>
+                        <th className="py-2 px-2 text-right">{t('estTaxableCol')}</th>
+                        <th className="py-2 px-2 text-center">{t('estGstPctCol')}</th>
                         {viewingEstimate.gstType === 'INTER_STATE' ? (
                           <th className="py-2 px-2 text-right">IGST</th>
                         ) : (
@@ -2268,7 +2327,7 @@ export function EstimateView({
                             <th className="py-2 px-2 text-right">SGST</th>
                           </>
                         )}
-                        <th className="py-2 pl-2 pr-3 text-right">Total GST</th>
+                        <th className="py-2 pl-2 pr-3 text-right">{t('estTotalGst')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono tabular-nums">
@@ -2286,7 +2345,7 @@ export function EstimateView({
                                 {formatRateLabel(comp.gstRate)}
                               </span>
                             ) : (
-                              <span className="text-slate-400">OFF</span>
+                              <span className="text-slate-400">{t('estGstOff')}</span>
                             )}
                           </td>
                           {viewingEstimate.gstType === 'INTER_STATE' ? (
@@ -2326,7 +2385,7 @@ export function EstimateView({
                         className="rs-btn-secondary min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
                       >
                         <Pencil className="w-3.5 h-3.5" />
-                        <span>Edit Draft</span>
+                        <span>{t('estEditDraftTip')}</span>
                       </button>
                       <button
                         type="button"
@@ -2340,7 +2399,7 @@ export function EstimateView({
                         className="rs-btn-primary min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Finalize Estimate</span>
+                        <span>{t('estFinalizeBtn')}</span>
                       </button>
                     </>
                   )}
@@ -2359,7 +2418,7 @@ export function EstimateView({
                         className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Mark Accepted</span>
+                        <span>{t('estMarkAcceptedBtn')}</span>
                       </button>
                       <button
                         type="button"
@@ -2373,7 +2432,7 @@ export function EstimateView({
                         className="rs-btn-secondary min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold text-red-700 dark:text-red-400 inline-flex items-center gap-1.5"
                       >
                         <XCircle className="w-3.5 h-3.5" />
-                        <span>Mark Rejected</span>
+                        <span>{t('estMarkRejectedBtn')}</span>
                       </button>
                     </>
                   )}
@@ -2391,7 +2450,7 @@ export function EstimateView({
                       className="rs-btn-secondary min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Re-open as Accepted</span>
+                      <span>{t('estReopenAcceptedBtn')}</span>
                     </button>
                   )}
 
@@ -2402,7 +2461,7 @@ export function EstimateView({
                     className="rs-btn-secondary min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     <Copy className="w-3.5 h-3.5" />
-                    <span>Duplicate / New Revision</span>
+                    <span>{t('estDuplicateRevBtn')}</span>
                   </button>
                 </div>
 
@@ -2414,7 +2473,7 @@ export function EstimateView({
                     className="min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs"
                   >
                     <ArrowRightCircle className="w-4 h-4" />
-                    <span>Transfer to Job Card</span>
+                    <span>{t('estTransferToJcBtn')}</span>
                   </button>
                 )}
               </div>
@@ -2437,10 +2496,10 @@ export function EstimateView({
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  Transfer Parts to Job Card
+                  {t('estTransferModalTitle')}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  From {transferEstimate.estimateNumber} &bull; {transferEstimate.vehicleNumber} (
+                  {t('estFromPrefix')} {transferEstimate.estimateNumber} &bull; {transferEstimate.vehicleNumber} (
                   {transferEstimate.customerName})
                 </p>
               </div>
@@ -2457,11 +2516,7 @@ export function EstimateView({
             <div className="p-5 space-y-4">
               <div className="p-3 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <span>
-                  Transferring carries part details into the Job Card form for review.{' '}
-                  <strong>No stock is deducted now</strong> — inventory updates only when you save
-                  the Job Card.
-                </span>
+                <span>{t('estTransferBannerBody')}</span>
               </div>
 
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800">
@@ -2496,7 +2551,7 @@ export function EstimateView({
                             {item.partNumber}
                           </span>
                           <span className="font-mono text-slate-600 dark:text-slate-400">
-                            Qty: <strong>{item.quantity}</strong> &times;{' '}
+                            {t('estQtyShort')} <strong>{item.quantity}</strong> &times;{' '}
                             {formatInrCurrency(item.rate)}
                           </span>
                         </div>
@@ -2505,11 +2560,11 @@ export function EstimateView({
                         </div>
                         {canTransferItem ? (
                           <div className="text-[11px] text-slate-500 mt-0.5">
-                            Current Stock: <strong className="font-mono">{det.availableStock}</strong>
+                            {t('estCurrentStockPrefix')} <strong className="font-mono">{det.availableStock}</strong>
                           </div>
                         ) : (
                           <div className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
-                            Manual non-inventory part — add to Inventory first to issue via Job Card.
+                            {t('estManualPartTransferNote')}
                           </div>
                         )}
                       </div>
@@ -2533,7 +2588,7 @@ export function EstimateView({
                   className="rs-btn-primary min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <ArrowRightCircle className="w-4 h-4" />
-                  <span>Review in Job Card ({selectedTransferIds.size})</span>
+                  <span>{t('estReviewInJcBtn')} ({selectedTransferIds.size})</span>
                 </button>
               </div>
             </div>
@@ -2558,12 +2613,12 @@ export function EstimateView({
               </div>
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  Delete Estimate {deleteTarget.estimateNumber}?
+                  {t('estDeleteConfirmTitle')} {deleteTarget.estimateNumber}?
                 </h3>
                 <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                  This permanently deletes the quotation record for{' '}
-                  <strong>{deleteTarget.vehicleNumber}</strong> ({deleteTarget.customerName}).
-                  Inventory stock and existing Job Cards are not affected.
+                  {t('estDeleteRecordForPrefix')}{' '}
+                  <strong>{deleteTarget.vehicleNumber}</strong> ({deleteTarget.customerName}).{' '}
+                  {t('estDeleteStockUnaffectedSuffix')}
                 </p>
               </div>
             </div>
@@ -2587,7 +2642,7 @@ export function EstimateView({
                 }}
                 className="min-h-[38px] px-4 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50"
               >
-                {saving ? 'Deleting...' : 'Confirm Delete'}
+                {saving ? t('estDeletingText') : t('estConfirmDeleteBtn')}
               </button>
             </div>
           </div>

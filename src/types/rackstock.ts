@@ -29,6 +29,9 @@ export type NavSection =
   | 'operations'
   | 'vehicleRegister'
   | 'estimate'
+  | 'reorderPo'
+  | 'lubricants'
+  | 'fsnAgeing'
   | 'movements'
   | 'reports'
   | 'excel'
@@ -183,7 +186,13 @@ export interface Part {
   category: string;
   unit: string;
   partMinStock: number;
+  unitPrice?: number;
   sellingRate?: number;
+  lastIssuedDate?: string;
+  supersededBy?: string;
+  replacesPartNo?: string;
+  alternatePartNos?: string[];
+  compatibleModels?: string;
   createdBy: string;
   createdAt: string | null;
   updatedAt: string | null;
@@ -316,6 +325,12 @@ export interface ExcelImportRow {
   rackCode: string;
   targetBalance: number;
   minStock: number;
+  unitPrice?: number;
+  lastIssuedDate?: string;
+  supersededBy?: string;
+  replacesPartNo?: string;
+  alternatePartNos?: string[];
+  compatibleModels?: string;
 }
 
 export type ReconciliationAction =
@@ -593,5 +608,130 @@ export interface EstimateJobCardDraft {
     unitPrice: number;
     rackId: string;
   }>;
+}
+
+export type PoOrderType = 'REGULAR' | 'VOR';
+
+export interface PoDraftItem {
+  partId: string;
+  partNumber: string;
+  description: string;
+  unit: string;
+  currentStock: number;
+  minStock: number;
+  suggestedOrderQty: number;
+  orderQty: number;
+  orderType: PoOrderType;
+  unitPrice?: number;
+  estimatedValue?: number;
+  rackLocations: string;
+}
+
+export interface PoDraftSnapshot {
+  id: string;
+  organizationId: string;
+  poNumber: string;
+  createdAtIso: string;
+  draftDate: string;
+  createdBy: string;
+  supplierNote: string;
+  totalItems: number;
+  totalUnits: number;
+  vorCount: number;
+  totalEstimatedValue?: number;
+  items: PoDraftItem[];
+}
+
+export type LubricantDrumStatus = 'ACTIVE' | 'CLOSED';
+export type LubricantUnitLabel = 'L' | 'Kg';
+export type LubricantVarianceStatus = 'MATCHED' | 'SHORT' | 'EXCESS';
+
+export interface LubricantDispenseLog {
+  id: string;
+  drumId: string;
+  containerId: string;
+  oilGrade: string;
+  date: string;
+  quantityLitres: number;
+  unitLabel: LubricantUnitLabel;
+  unitRate: number;
+  totalValue: number;
+  vehicleOrJobCard: string;
+  technicianRemarks: string;
+  issuedBy: string;
+  createdAtIso: string;
+}
+
+export interface LubricantDrum {
+  id: string;
+  organizationId: string;
+  oilGrade: string;
+  partNumber: string;
+  partId?: string;
+  containerId: string;
+  capacityLitres: number;
+  unitLabel: LubricantUnitLabel;
+  rackLocation: string;
+  openedDate: string;
+  unitRate: number;
+  totalIssuedLitres: number;
+  remainingLitres: number;
+  status: LubricantDrumStatus;
+  dispenseLogs: LubricantDispenseLog[];
+  actualLeftoverLitres?: number;
+  theoreticalRemainingLitres?: number;
+  varianceLitres?: number;
+  varianceStatus?: LubricantVarianceStatus;
+  closedAtIso?: string;
+  closedDate?: string;
+  closedBy?: string;
+  closingRemarks?: string;
+  createdBy: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export type FsnCategory = 'FAST' | 'NORMAL' | 'SLOW' | 'DEAD';
+
+export type FsnFilterMode = 'ALL' | 'FAST' | 'SLOW' | 'DEAD' | 'CRITICAL_DEAD';
+
+export type FsnDateSource =
+  | 'OUT_MOVEMENT'
+  | 'IMPORTED_DATE'
+  | 'FALLBACK_IN'
+  | 'FALLBACK_CREATED';
+
+export interface FsnPartAgeingRecord {
+  partId: string;
+  partNumber: string;
+  description: string;
+  category: string;
+  unit: string;
+  totalStock: number;
+  unitPrice: number;
+  blockedValue: number;
+  rackLocations: string;
+  lastIssuedDateIso: string;
+  neverIssued: boolean;
+  dateSource: FsnDateSource;
+  daysIdle: number;
+  fsnCategory: FsnCategory;
+  isCriticalDead: boolean;
+}
+
+export interface FsnSummaryMetrics {
+  totalParts: number;
+  fastCount: number;
+  fastBlockedValue: number;
+  normalCount: number;
+  normalBlockedValue: number;
+  slowCount: number;
+  slowBlockedValue: number;
+  deadCount: number;
+  deadBlockedValue: number;
+  criticalDeadCount: number;
+  criticalDeadBlockedValue: number;
+  slowAndDeadCount: number;
+  totalBlockedValue: number;
 }
 

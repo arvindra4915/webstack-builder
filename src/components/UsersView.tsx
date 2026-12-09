@@ -111,7 +111,7 @@ export function UsersView({
     setEditError(null);
     const trimmedName = editName.trim();
     if (!trimmedName) {
-      setEditError('Display Name is required.');
+      setEditError(t('userNameRequiredErr'));
       return;
     }
     const editableRoleAndStatus = canManageTarget(editTarget);
@@ -123,7 +123,7 @@ export function UsersView({
       });
       setEditTarget(null);
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Failed to update user account');
+      setEditError(err instanceof Error ? err.message : t('errUpdateUserFailed'));
     }
   };
 
@@ -141,7 +141,7 @@ export function UsersView({
     e.preventDefault();
     setFormError(null);
     if (!emailInput.trim() || !nameInput.trim() || !passwordInput.trim()) {
-      setFormError('Email, Display Name, and Password are required.');
+      setFormError(t('errEmailNamePassReq'));
       return;
     }
     try {
@@ -159,7 +159,7 @@ export function UsersView({
       setRoleInput('STORE_STAFF');
       setModalOpen(false);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to create user account');
+      setFormError(err instanceof Error ? err.message : t('errCreateUserFailed'));
     }
   };
 
@@ -197,7 +197,7 @@ export function UsersView({
           className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
-          <span>Create Staff Account</span>
+          <span>{t('createStaffAccountBtn')}</span>
         </button>
       </div>
 
@@ -370,11 +370,11 @@ export function UsersView({
                           type="button"
                           disabled={saving}
                           onClick={() => openEditUser(u)}
-                          title="Edit User Account"
+                          title={t('editUserTooltip')}
                           className="min-h-[34px] px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 inline-flex items-center gap-1 disabled:opacity-50"
                         >
                           <Pencil className="w-3.5 h-3.5" />
-                          <span>Edit</span>
+                          <span>{t('editUserBtn')}</span>
                         </button>
                       )}
                       {manageable && (
@@ -391,11 +391,11 @@ export function UsersView({
                             type="button"
                             disabled={saving}
                             onClick={() => void onDeleteUser(u)}
-                            title="Delete Account"
+                            title={t('deleteAccountTooltip')}
                             className="min-h-[34px] px-2.5 py-1 rounded-md border border-red-200 dark:border-red-900 text-xs font-medium hover:bg-red-50 dark:hover:bg-red-950/40 text-red-700 dark:text-red-400 inline-flex items-center gap-1 disabled:opacity-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                            <span>Delete</span>
+                            <span>{t('deleteUserBtn')}</span>
                           </button>
                         </>
                       )}
@@ -404,11 +404,11 @@ export function UsersView({
                           type="button"
                           disabled={saving}
                           onClick={() => void onResetUser(u)}
-                          title="Send Password Reset Email & Reset Account"
+                          title={t('passwordResetTooltip')}
                           className="min-h-[34px] px-2.5 py-1 rounded-md border border-amber-200 dark:border-amber-900 text-xs font-medium hover:bg-amber-50 dark:hover:bg-amber-950/40 text-amber-700 dark:text-amber-400 inline-flex items-center gap-1 disabled:opacity-50"
                         >
                           <Key className="w-3.5 h-3.5" />
-                          <span>Password Reset</span>
+                          <span>{t('passwordResetBtn')}</span>
                         </button>
                       )}
                     </td>
@@ -426,11 +426,12 @@ export function UsersView({
           <div className="rs-modal-zoom rs-surface w-full max-w-md rounded-xl p-6 space-y-6">
             <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/80 pb-4">
               <h2 className="text-lg font-display font-bold text-slate-900 dark:text-slate-100">
-                Create Store Staff Account
+                {t('createStoreStaffTitle')}
               </h2>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
+                aria-label={t('close')}
                 className="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -446,14 +447,14 @@ export function UsersView({
             <form onSubmit={handleCreateSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  User Email / ID
+                  {t('userEmailIdLabel')}
                 </label>
                 <input
                   type="email"
                   required
                   value={emailInput}
                   onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="staff@example.com"
+                  placeholder={t('emailPlaceholderEx')}
                   className="w-full min-h-[38px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono"
                 />
               </div>
@@ -461,14 +462,14 @@ export function UsersView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Display Name
+                    {t('displayNameLabel')}
                   </label>
                   <input
                     type="text"
                     required
                     value={nameInput}
                     onChange={(e) => setNameInput(e.target.value)}
-                    placeholder="Staff Name"
+                    placeholder={t('staffNamePlaceholder')}
                     className="w-full min-h-[38px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
                   />
                 </div>
@@ -481,7 +482,7 @@ export function UsersView({
                     maxLength={30}
                     value={mobileInput}
                     onChange={(e) => setMobileInput(e.target.value)}
-                    placeholder="+91 9876543210"
+                    placeholder={t('mobilePlaceholderEx')}
                     className="w-full min-h-[38px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono"
                   />
                 </div>
@@ -489,7 +490,7 @@ export function UsersView({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Create Password
+                  {t('createPasswordLabel')}
                 </label>
                 <div className="relative">
                   <input
@@ -504,6 +505,7 @@ export function UsersView({
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? t('hidePassword') : t('showPassword')}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -513,7 +515,7 @@ export function UsersView({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Role
+                  {t('userRole')}
                 </label>
                 <select
                   value={roleInput}
@@ -554,13 +556,14 @@ export function UsersView({
             <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/80 pb-4">
               <div>
                 <h2 className="text-lg font-display font-bold text-slate-900 dark:text-slate-100">
-                  Edit User Account
+                  {t('editUserAccountTitle')}
                 </h2>
                 <p className="text-xs font-mono text-slate-500 mt-0.5">{editTarget.email}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setEditTarget(null)}
+                aria-label={t('close')}
                 className="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -577,7 +580,7 @@ export function UsersView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Display Name
+                    {t('displayNameLabel')}
                   </label>
                   <input
                     type="text"
@@ -605,7 +608,7 @@ export function UsersView({
                 <>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Role
+                      {t('userRole')}
                     </label>
                     <select
                       value={editRole}
@@ -625,7 +628,7 @@ export function UsersView({
                       onChange={(e) => setEditActive(e.target.checked)}
                       className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    <span>Account Active</span>
+                    <span>{t('accountActiveLabel')}</span>
                   </label>
                 </>
               )}

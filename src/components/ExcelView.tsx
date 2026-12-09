@@ -10,6 +10,7 @@ import {
 } from '../lib/excelUtils.ts';
 import type {
   ExcelReconciliationItem,
+  Language,
   Part,
   Rack,
   StockBalance,
@@ -17,6 +18,7 @@ import type {
 
 interface ExcelViewProps {
   t: (key: TranslationKey) => string;
+  language?: Language;
   parts: Part[];
   racks: Rack[];
   balances: StockBalance[];
@@ -28,6 +30,7 @@ interface ExcelViewProps {
 
 export function ExcelView({
   t,
+  language = 'en',
   parts,
   racks,
   balances,
@@ -61,8 +64,8 @@ export function ExcelView({
     setParseError(null);
     setFileName(file.name);
     try {
-      const rows = await parseExcelFile(file);
-      const items = buildReconciliationPreview(rows, parts, racks, balances);
+      const rows = await parseExcelFile(file, language);
+      const items = buildReconciliationPreview(rows, parts, racks, balances, language);
       setPreview(items);
     } catch (err) {
       setParseError(err instanceof Error ? err.message : t('errorGeneric'));
@@ -202,7 +205,7 @@ export function ExcelView({
               />
               {fileName && (
                 <p className="text-xs font-mono text-slate-600 dark:text-slate-400">
-                  Selected: {fileName}
+                  {t('selectedLabel')} {fileName}
                 </p>
               )}
             </div>

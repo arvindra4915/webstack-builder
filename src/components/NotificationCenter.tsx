@@ -15,6 +15,7 @@ interface NotificationCenterProps {
 }
 
 export function NotificationCenter({
+  t,
   pendingStoresCount,
   pendingApprovalsCount,
   lowStockCount,
@@ -43,8 +44,8 @@ export function NotificationCenter({
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
       if (pendingStoresCount > 0) {
         try {
-          new Notification('RackStock Platform Alert', {
-            body: `${pendingStoresCount} new store registration(s) waiting for your approval.`,
+          new Notification(t('browserNotifPlatformTitle'), {
+            body: `${pendingStoresCount} ${t('notifPendingStoresMsg')}`,
             icon: '/icon.svg',
           });
         } catch {
@@ -52,8 +53,8 @@ export function NotificationCenter({
         }
       } else if (pendingApprovalsCount > 0) {
         try {
-          new Notification('RackStock Store Alert', {
-            body: `${pendingApprovalsCount} new staff account(s) waiting for approval.`,
+          new Notification(t('browserNotifStoreTitle'), {
+            body: `${pendingApprovalsCount} ${t('notifPendingApprovalsMsg')}`,
             icon: '/icon.svg',
           });
         } catch {
@@ -61,14 +62,14 @@ export function NotificationCenter({
         }
       }
     }
-  }, [pendingStoresCount, pendingApprovalsCount, permissionGranted]);
+  }, [pendingStoresCount, pendingApprovalsCount, permissionGranted, t]);
 
   return (
     <div className="relative">
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        aria-label="Notifications"
+        aria-label={t('notificationsTitle')}
         aria-expanded={isOpen}
         className="rs-btn-secondary relative min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-300"
       >
@@ -94,7 +95,7 @@ export function NotificationCenter({
               <div className="flex items-center gap-2">
                 <Bell className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 <h3 className="text-xs font-semibold tracking-tight text-slate-800 dark:text-slate-100">
-                  Notifications &amp; Alerts
+                  {t('notificationsAndAlertsTitle')}
                 </h3>
                 {totalAlerts > 0 && (
                   <span className="text-xs font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-400">
@@ -105,6 +106,7 @@ export function NotificationCenter({
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
+                aria-label={t('close')}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
               >
                 <X className="w-4 h-4" />
@@ -115,7 +117,7 @@ export function NotificationCenter({
               {totalAlerts === 0 ? (
                 <div className="p-7 text-center text-slate-500 dark:text-slate-400">
                   <Bell className="w-8 h-8 mx-auto mb-2 text-slate-300 dark:text-slate-700 stroke-1" />
-                  <p>No new notifications or pending approvals.</p>
+                  <p>{t('noNewNotificationsMsg')}</p>
                 </div>
               ) : (
                 <>
@@ -133,10 +135,10 @@ export function NotificationCenter({
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="font-semibold text-slate-900 dark:text-slate-100">
-                          {pendingStoresCount} Store Registration Request(s)
+                          {pendingStoresCount} {t('notifPlatformReqTitle')}
                         </p>
                         <p className="text-slate-600 dark:text-slate-400 mt-0.5">
-                          New workshop stores are waiting for Platform Owner approval.
+                          {t('notifPlatformReqBody')}
                         </p>
                       </div>
                     </button>
@@ -156,10 +158,10 @@ export function NotificationCenter({
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="font-semibold text-slate-900 dark:text-slate-100">
-                          {pendingApprovalsCount} Staff Account Approval(s)
+                          {pendingApprovalsCount} {t('notifStaffApprovalTitle')}
                         </p>
                         <p className="text-slate-600 dark:text-slate-400 mt-0.5">
-                          New staff members are waiting for your role assignment and activation.
+                          {t('notifStaffApprovalBody')}
                         </p>
                       </div>
                     </button>
@@ -179,10 +181,10 @@ export function NotificationCenter({
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="font-semibold text-slate-900 dark:text-slate-100">
-                          {lowStockCount} Low Stock Alert(s)
+                          {lowStockCount} {t('notifLowStockAlertTitle')}
                         </p>
                         <p className="text-slate-600 dark:text-slate-400 mt-0.5">
-                          Certain spare parts have fallen below minimum stock thresholds.
+                          {t('notifLowStockAlertBody')}
                         </p>
                       </div>
                     </button>

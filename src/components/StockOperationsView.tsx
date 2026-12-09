@@ -1,13 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Camera, Check, Lock, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, Camera, Check, Lock, RefreshCw, Search, Trash2 } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
 import {
   findBalanceForPartAndRack,
   makeIdempotencyKey,
 } from '../lib/inventoryService.ts';
+import {
+  partMatchesSearchQuery,
+  resolvePartByCodeOrCrossRef,
+  resolveSupersessionInfo,
+} from '../lib/partLinkingUtils.ts';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import type {
+  Language,
   Part,
   PendingOfflineOp,
   Rack,
@@ -17,6 +23,7 @@ import type {
 
 interface StockOperationsViewProps {
   t: (key: TranslationKey) => string;
+  language?: Language;
   parts: Part[];
   racks: Rack[];
   balances: StockBalance[];
@@ -39,6 +46,7 @@ type OpType = 'IN' | 'OUT' | 'TRANSFER' | 'ADJUSTMENT';
 
 export function StockOperationsView({
   t,
+  language = 'en',
   parts,
   racks,
   balances,
@@ -81,17 +89,43 @@ export function StockOperationsView({
     }
   }, [selectedPart]);
 
+  const balancesByPart = useMemo(() => {
+    const map = new Map<string, StockBalance[]>();
+    for (const b of balances) {
+      const list = map.get(b.partId);
+      if (list) list.push(b);
+      else map.set(b.partId, [b]);
+    }
+    return map;
+  }, [balances]);
+
   const partSuggestions = useMemo(() => {
-    const q = partInput.trim().toLowerCase();
-    if (!q || (selectedPart && selectedPart.partNumber.toLowerCase() === q)) return [];
+    const q = partInput.trim();
+    if (!q || (selectedPart && selectedPart.partNumber.toLowerCase() === q.toLowerCase())) return [];
     return parts
-      .filter(
-        (p) =>
-          p.partNumber.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q)
-      )
+      .filter((p) => partMatchesSearchQuery(p, q, balancesByPart.get(p.id)))
       .slice(0, 10);
-  }, [parts, partInput, selectedPart]);
+  }, [parts, partInput, selectedPart, balancesByPart]);
+
+  const activeSupersession = useMemo(() => {
+    if (!selectedPart && !partInput.trim()) return null;
+    const info = resolveSupersessionInfo(
+      { part: selectedPart ?? null, query: selectedPart ? selectedPart.partNumber : partInput },
+      parts,
+      balances
+    );
+    if (!info.isSuperseded && info.alternateParts.length === 0) return null;
+    return info;
+  }, [selectedPart, partInput, parts, balances]);
+
+  const switchToLinkedPart = (targetPart: Part, preferredRackId?: string) => {
+    setPartId(targetPart.id);
+    setPartInput(targetPart.partNumber);
+    if (preferredRackId) {
+      setRackId(preferredRackId);
+    }
+    setError(null);
+  };
 
   const srcBalance = useMemo(() => {
     if (!partId || !rackId) return null;
@@ -127,11 +161,13 @@ export function StockOperationsView({
 
     let resolvedPartId = partId;
     if (!resolvedPartId && partInput.trim()) {
-      const typed = partInput.trim().toUpperCase();
-      const found = parts.find((p) => p.partNumber.trim().toUpperCase() === typed);
-      if (found) {
-        resolvedPartId = found.id;
-        setPartId(found.id);
+      const lookup = resolvePartByCodeOrCrossRef(partInput, parts);
+      if (
+        lookup.matchedPart &&
+        (lookup.matchedVia === 'partNumber' || lookup.matchedVia === 'barcode')
+      ) {
+        resolvedPartId = lookup.matchedPart.id;
+        setPartId(lookup.matchedPart.id);
       }
     }
 
@@ -279,14 +315,17 @@ export function StockOperationsView({
                 onChange={(e) => {
                   const val = e.target.value;
                   setPartInput(val);
-                  const match = parts.find((p) => p.partNumber.trim().toUpperCase() === val.trim().toUpperCase());
-                  if (match) {
-                    setPartId(match.id);
+                  const lookup = resolvePartByCodeOrCrossRef(val, parts);
+                  if (
+                    lookup.matchedPart &&
+                    (lookup.matchedVia === 'partNumber' || lookup.matchedVia === 'barcode')
+                  ) {
+                    setPartId(lookup.matchedPart.id);
                   } else {
                     setPartId('');
                   }
                 }}
-                placeholder="Type Part No. or description to search..."
+                placeholder={t('typePartSearchPlaceholder')}
                 className="rs-input w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl text-sm font-mono uppercase"
               />
             </div>
@@ -303,7 +342,7 @@ export function StockOperationsView({
           </div>
 
           {partSuggestions.length > 0 && !selectedPart && (
-            <div className="mt-1.5 rs-surface border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden max-h-48 overflow-y-auto z-10 relative">
+            <div className="mt-1.5 rs-surface border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden max-h-56 overflow-y-auto z-10 relative">
               {partSuggestions.map((p) => (
                 <button
                   key={p.id}
@@ -319,21 +358,38 @@ export function StockOperationsView({
                   </span>
                   <span className="text-slate-600 dark:text-slate-300 truncate flex-1 font-sans">
                     {p.description}
+                    {p.replacesPartNo ? ` · ${t('replacesPrefix')}: ${p.replacesPartNo}` : ''}
+                    {p.compatibleModels ? ` · ${p.compatibleModels}` : ''}
                   </span>
-                  <span className="text-slate-400 text-[11px] shrink-0 font-sans">
-                    {p.unit}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0 font-sans">
+                    {p.supersededBy && (
+                      <span className="px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-semibold">
+                        {t('badgeSuperseded')}
+                      </span>
+                    )}
+                    <span className="text-slate-400 text-[11px]">{p.unit}</span>
+                  </div>
                 </button>
               ))}
             </div>
           )}
 
           {selectedPart && (
-            <div className="mt-1.5 text-xs text-emerald-700 dark:text-emerald-400 font-medium flex items-center justify-between gap-2 font-mono bg-emerald-50 dark:bg-emerald-950/35 px-3.5 py-2.5 rounded-lg border border-emerald-200 dark:border-emerald-900">
-              <span className="inline-flex items-center gap-1.5 min-w-0">
+            <div className="mt-1.5 text-xs text-emerald-700 dark:text-emerald-400 font-medium flex flex-wrap items-center justify-between gap-2 font-mono bg-emerald-50 dark:bg-emerald-950/35 px-3.5 py-2.5 rounded-lg border border-emerald-200 dark:border-emerald-900">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">Selected: {selectedPart.partNumber} — {selectedPart.description} ({selectedPart.unit})</span>
-              </span>
+                <span className="truncate">{t('selectedLabel')} {selectedPart.partNumber} — {selectedPart.description} ({selectedPart.unit})</span>
+                {activeSupersession?.isSuperseded && (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-sans font-semibold">
+                    {t('badgeSuperseded')}
+                  </span>
+                )}
+                {activeSupersession?.hasInStockAlternate && (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-sans font-semibold">
+                    {t('badgeAltAvailable')}
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -342,8 +398,70 @@ export function StockOperationsView({
                 }}
                 className="text-slate-600 hover:text-rose-700 dark:text-slate-400 dark:hover:text-rose-400 underline text-xs shrink-0 font-sans transition-colors duration-150"
               >
-                Change
+                {t('changeBtn')}
               </button>
+            </div>
+          )}
+
+          {activeSupersession?.isSuperseded && (
+            <div className="mt-2 rounded-lg border border-amber-200 dark:border-amber-800/80 bg-amber-50/90 dark:bg-amber-950/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-start gap-2 min-w-0 text-amber-900 dark:text-amber-100">
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <span className="font-semibold">{t('supersededByPrefix')}</span>{' '}
+                  <span className="font-mono font-bold">{activeSupersession.replacementPartNumber}</span>{' '}
+                  —{' '}
+                  {activeSupersession.replacementPart ? (
+                    <span className="font-mono tabular-nums font-medium">
+                      {activeSupersession.replacementStock}{' '}
+                      {activeSupersession.replacementRackText
+                        ? `${t('inStockAtRackPhrase')} ${activeSupersession.replacementRackText}`
+                        : t('noStockAtAnyRack')}
+                    </span>
+                  ) : (
+                    <span>{t('notInCatalogYet')}</span>
+                  )}
+                </div>
+              </div>
+              {activeSupersession.replacementPart && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    switchToLinkedPart(
+                      activeSupersession.replacementPart!,
+                      activeSupersession.replacementBestRackId
+                    )
+                  }
+                  className="rs-btn-primary min-h-[32px] px-3 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{t('switchToReplacementBtn')}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {activeSupersession && activeSupersession.alternateParts.length > 0 && (
+            <div className="mt-2 rounded-lg border border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/30 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-blue-900 dark:text-blue-200">
+                <span className="font-semibold">{t('badgeAlternatePart')}:</span>
+                {activeSupersession.alternateParts.slice(0, 3).map((alt) => (
+                  <button
+                    key={alt.part.id}
+                    type="button"
+                    onClick={() => switchToLinkedPart(alt.part, alt.bestRackId)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 text-blue-800 dark:text-blue-200 hover:bg-blue-100/70 dark:hover:bg-blue-900/50 transition-colors duration-150"
+                  >
+                    <span className="font-mono font-semibold">{alt.part.partNumber}</span>
+                    <span className="font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300">
+                      ({alt.totalStock} {alt.rackSummaryText ? `@ ${alt.rackSummaryText}` : ''})
+                    </span>
+                    <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400">
+                      · {t('useAlternateBtn')}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -571,15 +689,21 @@ export function StockOperationsView({
       <BarcodeScannerModal
         isOpen={scannerOpen}
         t={t}
+        language={language}
         requireDescription={false}
         onClose={() => setScannerOpen(false)}
         onScanSuccess={(scanned) => {
-          // Fill ONLY the Part Number lookup field; preserve Quantity, Rack, Reference, Remarks
+          // Fill Part Number lookup & check direct or cross-reference match; preserve Quantity, Rack, Reference, Remarks
           setPartInput(scanned.partNumber);
-          const match = parts.find(
-            (p) => p.partNumber.trim().toUpperCase() === scanned.partNumber.trim().toUpperCase()
-          );
-          setPartId(match ? match.id : '');
+          const lookup = resolvePartByCodeOrCrossRef(scanned.partNumber, parts);
+          if (
+            lookup.matchedPart &&
+            (lookup.matchedVia === 'partNumber' || lookup.matchedVia === 'barcode')
+          ) {
+            setPartId(lookup.matchedPart.id);
+          } else {
+            setPartId('');
+          }
           setError(null);
         }}
       />

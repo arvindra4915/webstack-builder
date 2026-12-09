@@ -29,7 +29,7 @@ function createFirestoreInstance(): Firestore {
   const isBrowser = typeof window !== 'undefined';
   const transportSettings = isBrowser
     ? {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
       }
     : {};
 
@@ -74,33 +74,51 @@ export {
   sendPasswordResetEmail,
 };
 
-export function formatFirebaseAuthError(error: unknown): string {
+export function formatFirebaseAuthError(
+  error: unknown,
+  language: 'en' | 'hi' = 'en'
+): string {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code ?? '')
       : '';
   const message = error instanceof Error ? error.message : String(error);
+  const isHi = language === 'hi';
 
   if (code === 'auth/operation-not-allowed' || message.includes('auth/operation-not-allowed')) {
-    return 'Email/Password sign-in is disabled in Firebase Authentication for this project (auth/operation-not-allowed). Enable the Email/Password provider in Firebase Console → Authentication → Sign-in method, or sign in with Google.';
+    return isHi
+      ? 'इस प्रोजेक्ट में ईमेल/पासवर्ड साइन-इन बंद है (auth/operation-not-allowed)। कृपया Firebase कंसोल → Authentication → Sign-in method में इसे सक्षम करें, या Google से साइन इन करें।'
+      : 'Email/Password sign-in is disabled in Firebase Authentication for this project (auth/operation-not-allowed). Enable the Email/Password provider in Firebase Console → Authentication → Sign-in method, or sign in with Google.';
   }
   if (code === 'auth/email-already-in-use') {
-    return 'An account with this email already exists.';
+    return isHi
+      ? 'इस ईमेल पते से पहले से एक खाता मौजूद है।'
+      : 'An account with this email already exists.';
   }
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-    return 'Invalid email or password. Please check your credentials and try again.';
+    return isHi
+      ? 'गलत ईमेल या पासवर्ड। कृपया अपनी जानकारी जांचें और पुनः प्रयास करें।'
+      : 'Invalid email or password. Please check your credentials and try again.';
   }
   if (code === 'auth/weak-password') {
-    return 'Password is too weak. Please enter at least 6 characters.';
+    return isHi
+      ? 'पासवर्ड बहुत कमजोर है। कृपया कम से कम 6 अक्षर दर्ज करें।'
+      : 'Password is too weak. Please enter at least 6 characters.';
   }
   if (code === 'auth/invalid-email') {
-    return 'Please enter a valid email address.';
+    return isHi
+      ? 'कृपया एक मान्य ईमेल पता दर्ज करें।'
+      : 'Please enter a valid email address.';
   }
   if (code === 'auth/too-many-requests') {
-    return 'Too many failed attempts. Please wait a moment and try again.';
+    return isHi
+      ? 'बहुत अधिक असफल प्रयास। कृपया कुछ देर प्रतीक्षा करें और पुनः प्रयास करें।'
+      : 'Too many failed attempts. Please wait a moment and try again.';
   }
   if (code === 'auth/popup-closed-by-user') {
-    return 'Sign-in popup was closed before completing.';
+    return isHi
+      ? 'साइन-इन पूरा होने से पहले पॉपअप बंद कर दिया गया।'
+      : 'Sign-in popup was closed before completing.';
   }
   return message;
 }
@@ -189,62 +207,25 @@ export function handleFirestoreError(
 
 async function testConnection(): Promise<void> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    await disableNetwork(db).catch(() => {});
     return;
   }
-  const attemptProbe = async () => {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  };
   try {
-    await attemptProbe();
+    await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const isOfflineError =
-      message.includes('the client is offline') || message.includes('unavailable');
-    if (!isOfflineError) {
-      return;
-    }
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      await disableNetwork(db).catch(() => {});
-      return;
-    }
-    // Retry once after a short backoff to avoid false-positive errors on cold boot or brief proxy blips.
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      await disableNetwork(db).catch(() => {});
-      return;
-    }
-    await enableNetwork(db).catch(() => {});
-    try {
-      await attemptProbe();
-    } catch (retryError) {
-      if (typeof navigator === 'undefined' || navigator.onLine) {
-        const retryMsg = retryError instanceof Error ? retryError.message : String(retryError);
-        if (retryMsg.includes('the client is offline')) {
-          console.warn('Firestore is operating in offline mode while reconnecting to backend.');
-        }
-      }
+    if (message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
     }
   }
 }
 
 if (typeof window !== 'undefined') {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    void disableNetwork(db).catch(() => {});
-  }
   window.addEventListener('offline', () => {
     void disableNetwork(db).catch(() => {});
   });
   window.addEventListener('online', () => {
     void enableNetwork(db).catch(() => {});
   });
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        void enableNetwork(db).catch(() => {});
-      }
-    });
-  }
 }
 
 void testConnection();

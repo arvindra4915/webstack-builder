@@ -1,6 +1,7 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { TRANSLATIONS } from '../i18n/translations.ts';
 
 interface Props {
   children: ReactNode;
@@ -33,7 +34,13 @@ export class ErrorBoundary extends Component<Props, State> {
       return this.props.children;
     }
 
-    let readable = this.state.message;
+    const lang =
+      typeof window !== 'undefined' && window.localStorage.getItem('rackstock_lang') === 'hi'
+        ? 'hi'
+        : 'en';
+    const tr = TRANSLATIONS[lang];
+
+    let readable = this.state.message || tr.unexpectedErrorFallback;
     try {
       const parsed = JSON.parse(this.state.message) as {
         error?: string;
@@ -51,7 +58,7 @@ export class ErrorBoundary extends Component<Props, State> {
       <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
         <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 text-center space-y-4">
           <AlertTriangle className="w-9 h-9 text-red-600 dark:text-red-400 mx-auto" />
-          <h1 className="text-lg font-semibold">RackStock</h1>
+          <h1 className="text-lg font-semibold">{tr.appName}</h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 break-words">
             {readable}
           </p>
@@ -61,7 +68,7 @@ export class ErrorBoundary extends Component<Props, State> {
             className="min-h-[42px] px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium inline-flex items-center gap-2"
           >
             <RefreshCw className="w-4 h-4" aria-hidden="true" />
-            <span>Reload</span>
+            <span>{tr.reloadBtn}</span>
           </button>
         </div>
       </div>
