@@ -82,11 +82,12 @@
 .rs-card-interactive {
   background-color: var(--rs-surface);
   border: 1px solid var(--rs-border);
-  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+  transition: transform 150ms ease-out, border-color 150ms ease-out, background-color 150ms ease-out;
 }
 
 .rs-card-interactive:hover {
   border-color: var(--rs-border-strong);
+  transform: translate3d(0, -1px, 0);
 }
 
 /* Solid Royal Blue (#1d4ed8) Primary Action Button — zero gradients, zero glow */
@@ -94,7 +95,7 @@
   background-color: var(--rs-accent);
   color: #ffffff;
   border: 1px solid transparent;
-  transition: background-color 150ms ease-out, opacity 150ms ease-out;
+  transition: transform 150ms ease-out, background-color 150ms ease-out, opacity 150ms ease-out;
 }
 
 .rs-btn-primary:hover:not(:disabled) {
@@ -103,18 +104,23 @@
 
 .rs-btn-primary:active:not(:disabled) {
   opacity: 0.92;
+  transform: translate3d(0, 0, 0) scale(0.985);
 }
 
 /* Flat Crisp Secondary Button */
 .rs-btn-secondary {
   background-color: var(--rs-surface);
   border: 1px solid var(--rs-border);
-  transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
+  transition: transform 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
 }
 
 .rs-btn-secondary:hover:not(:disabled) {
   border-color: var(--rs-border-strong);
   background-color: #f8fafc;
+}
+
+.rs-btn-secondary:active:not(:disabled) {
+  transform: translate3d(0, 0, 0) scale(0.985);
 }
 
 .dark .rs-btn-secondary:hover:not(:disabled) {
@@ -151,7 +157,7 @@
   background-color: rgba(30, 41, 59, 0.5);
 }
 
-/* Fast, Subtle 150ms Compositor Micro-Interactions */
+/* Fast, Subtle 150ms GPU-Composited Micro-Interactions (Zero Slowdown) */
 @keyframes rsFadeIn {
   from {
     opacity: 0;
@@ -161,7 +167,7 @@
   }
 }
 
-@keyframes rsModalIn {
+@keyframes rsViewIn {
   from {
     opacity: 0;
     transform: translate3d(0, 4px, 0);
@@ -169,6 +175,17 @@
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes rsModalIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -181,16 +198,16 @@
 }
 
 .rs-sheet-slide {
-  animation: rsModalIn 150ms ease-out both;
+  animation: rsViewIn 150ms ease-out both;
 }
 
-/* Zero-latency content availability — no blocking reveal delays */
+/* Fast non-blocking 150ms section reveal with zero stagger delay */
 .rs-reveal,
 .rs-stagger-1,
 .rs-stagger-2,
 .rs-stagger-3,
 .rs-stagger-4 {
-  animation: none;
+  animation: rsViewIn 150ms ease-out both;
 }
 
 /* Minimal Scrollbars */

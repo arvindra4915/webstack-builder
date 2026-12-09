@@ -4,18 +4,16 @@ import { motion } from 'motion/react';
 export const RS_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 export const RS_PAGE_VARIANTS = {
-  initial: { opacity: 0, y: 10, scale: 0.99 },
+  initial: { opacity: 0, y: 4 },
   animate: {
     opacity: 1,
     y: 0,
-    scale: 1,
-    transition: { duration: 0.28, ease: RS_EASE },
+    transition: { duration: 0.15, ease: 'easeOut' as const },
   },
   exit: {
     opacity: 0,
-    y: -6,
-    scale: 0.992,
-    transition: { duration: 0.16, ease: RS_EASE },
+    y: -2,
+    transition: { duration: 0.12, ease: 'easeOut' as const },
   },
 };
 
@@ -24,19 +22,18 @@ export const RS_STAGGER_CONTAINER = {
   show: {
     opacity: 1,
     transition: {
-      staggerChildren: 0.055,
-      delayChildren: 0.02,
+      staggerChildren: 0.015,
+      delayChildren: 0,
     },
   },
 };
 
 export const RS_STAGGER_ITEM = {
-  hidden: { opacity: 0, y: 12, scale: 0.985 },
+  hidden: { opacity: 0, y: 4 },
   show: {
     opacity: 1,
     y: 0,
-    scale: 1,
-    transition: { duration: 0.34, ease: RS_EASE },
+    transition: { duration: 0.15, ease: 'easeOut' as const },
   },
 };
 

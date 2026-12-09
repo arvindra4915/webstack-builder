@@ -102,7 +102,7 @@ export function MovementHistoryView({
               role="tab"
               aria-selected={tab === 'movements'}
               onClick={() => setTab('movements')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-200 ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.98] ${
                 tab === 'movements'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -115,7 +115,7 @@ export function MovementHistoryView({
               role="tab"
               aria-selected={tab === 'audit'}
               onClick={() => setTab('audit')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-200 ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.98] ${
                 tab === 'audit'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -127,7 +127,7 @@ export function MovementHistoryView({
         )}
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
+          <div className="relative flex-1 min-w-[220px]">
             <Search
               className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"

@@ -1383,7 +1383,7 @@ export function VehicleRegisterView({
             key={tab.id}
             type="button"
             onClick={() => setActiveTab(tab.id as ReportTab)}
-            className={`px-3.5 py-2 rounded-xl transition-all duration-150 whitespace-nowrap ${
+            className={`px-3.5 py-2 rounded-xl transition-all duration-150 ease-out active:scale-[0.98] whitespace-nowrap ${
               activeTab === tab.id
                 ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs font-semibold'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -1397,7 +1397,7 @@ export function VehicleRegisterView({
       {/* Filters Bar directly below tabs (specifically for All Records tab, or global across records) */}
       {activeTab === 'ledger' && (
         <div className="rs-reveal rs-stagger-1 rs-surface rounded-2xl p-4 flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[200px] max-w-sm">
+          <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
@@ -1595,7 +1595,7 @@ export function VehicleRegisterView({
 
             {/* Sub-filter Bar */}
             <div className="flex flex-wrap items-center gap-3 pt-2">
-              <div className="relative flex-1 min-w-[220px] max-w-sm">
+              <div className="relative flex-1 min-w-[220px]">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"

@@ -2571,7 +2571,13 @@ export default function App() {
         onLockSession={() => handleLockSession('manual')}
         onOpenUnlockModal={() => setPinModalOpen(true)}
       >
-        <div key={activeSection}>
+        <motion.div
+          key={activeSection}
+          initial={{ opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.15, ease: 'easeOut' }}
+          className="w-full"
+        >
             {activeSection === 'platform' && isPlatformOwner && (
           <PlatformOwnerView
             t={t}
@@ -2812,7 +2818,7 @@ export default function App() {
             onClearLocalCache={handleClearLocalIdbCache}
           />
         )}
-        </div>
+        </motion.div>
       </AppShell>
 
       {/* Session PIN Lock / Unlock Modal */}

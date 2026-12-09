@@ -278,7 +278,7 @@ export function SettingsView({
   };
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="w-full space-y-6">
       <div className="rs-reveal">
         <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
           {t('settingsTitle')}
@@ -305,7 +305,7 @@ export function SettingsView({
             <button
               type="button"
               onClick={() => onChangeLanguage('en')}
-              className={`min-h-[40px] rounded-lg text-sm font-semibold transition-all duration-200 ${
+              className={`min-h-[40px] rounded-lg text-sm font-semibold transition-all duration-150 ease-out active:scale-[0.98] ${
                 language === 'en'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -316,7 +316,7 @@ export function SettingsView({
             <button
               type="button"
               onClick={() => onChangeLanguage('hi')}
-              className={`min-h-[40px] rounded-lg text-sm font-semibold transition-all duration-200 ${
+              className={`min-h-[40px] rounded-lg text-sm font-semibold transition-all duration-150 ease-out active:scale-[0.98] ${
                 language === 'hi'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -352,7 +352,7 @@ export function SettingsView({
                   key={opt.id}
                   type="button"
                   onClick={() => onChangeTheme(opt.id)}
-                  className={`min-h-[40px] px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all duration-200 ${
+                  className={`min-h-[40px] px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all duration-150 ease-out active:scale-[0.98] ${
                     theme === opt.id
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'

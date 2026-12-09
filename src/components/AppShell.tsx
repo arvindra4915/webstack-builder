@@ -200,7 +200,7 @@ export function AppShell({
                           key={item.id}
                           type="button"
                           onClick={() => onSelectSection(item.id)}
-                          className={`w-full min-h-[40px] px-3 py-2 rounded-lg flex items-center gap-3 text-sm font-medium transition-colors duration-150 whitespace-nowrap border ${
+                          className={`w-full min-h-[40px] px-3 py-2 rounded-lg flex items-center gap-3 text-sm font-medium transition-all duration-150 ease-out active:scale-[0.985] whitespace-nowrap border ${
                             active
                               ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300'
                               : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800/70'
@@ -338,7 +338,7 @@ export function AppShell({
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Compact Mobile Sticky Header (48px) */}
-        <header className="lg:hidden sticky top-0 z-30 h-12 px-4 flex items-center justify-between gap-3 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 print:hidden">
+        <header className="lg:hidden sticky top-0 z-30 h-12 px-3 sm:px-5 flex items-center justify-between gap-3 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 print:hidden">
           <div className="flex items-center gap-2 min-w-0">
             {activeSection !== 'dashboard' && (
               <button
@@ -397,7 +397,7 @@ export function AppShell({
         </header>
 
         {/* Desktop Contextual Top Bar */}
-        <header className="hidden lg:flex h-16 px-6 items-center justify-between gap-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20 print:hidden">
+        <header className="hidden lg:flex h-16 px-3 sm:px-5 items-center justify-between gap-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20 print:hidden">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -530,7 +530,7 @@ export function AppShell({
 
         {/* Live Offline Banner */}
         {!isOnline && (
-          <div className="bg-amber-50/90 dark:bg-amber-950/40 border-b border-amber-200/80 dark:border-amber-900 px-4 sm:px-6 lg:px-8 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 print:hidden">
+          <div className="bg-amber-50/90 dark:bg-amber-950/40 border-b border-amber-200/80 dark:border-amber-900 px-3 sm:px-5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 print:hidden">
             <span>{t('offlineBanner')}</span>
             {pendingCount > 0 && (
               <span className="font-mono tabular-nums font-medium whitespace-nowrap shrink-0">
@@ -542,7 +542,7 @@ export function AppShell({
 
         {/* Session Locked (Read-Only) Banner */}
         {isPinLocked && (
-          <div className="bg-blue-50/95 dark:bg-blue-950/60 border-b border-blue-200/80 dark:border-blue-900 px-4 sm:px-6 lg:px-8 py-2.5 text-xs text-blue-950 dark:text-blue-200 flex items-center justify-between gap-3 print:hidden">
+          <div className="bg-blue-50/95 dark:bg-blue-950/60 border-b border-blue-200/80 dark:border-blue-900 px-3 sm:px-5 py-2.5 text-xs text-blue-950 dark:text-blue-200 flex items-center justify-between gap-3 print:hidden">
             <span className="inline-flex items-center gap-2 font-medium">
               <Lock className="w-3.5 h-3.5 shrink-0" />
               <span>Session locked (Read-Only Mode). Re-enter your PIN to edit stock or settings.</span>
@@ -551,7 +551,7 @@ export function AppShell({
               <button
                 type="button"
                 onClick={onOpenUnlockModal}
-                className="px-3 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                className="px-3 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-150 ease-out active:scale-[0.985]"
               >
                 Unlock
               </button>
@@ -561,7 +561,7 @@ export function AppShell({
 
         {/* Non-intrusive Unsaved Changes Backup Reminder Banner */}
         {backupStatus?.hasUnsavedChanges && !backupBannerDismissed && !isPinLocked && (
-          <div className="bg-amber-50/80 dark:bg-amber-950/30 border-b border-amber-200/70 dark:border-amber-900/60 px-4 sm:px-6 lg:px-8 py-2 text-xs text-amber-950 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
+          <div className="bg-amber-50/80 dark:bg-amber-950/30 border-b border-amber-200/70 dark:border-amber-900/60 px-3 sm:px-5 py-2 text-xs text-amber-950 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
             <div className="flex items-center gap-2 min-w-0">
               <DatabaseBackup className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
               <span>
@@ -599,13 +599,13 @@ export function AppShell({
 
         {/* Store Staff Read-Only Notice */}
         {user.role === 'STORE_STAFF' && !isPinLocked && (
-          <div className="bg-slate-100/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800 px-4 sm:px-6 lg:px-8 py-2 text-xs text-slate-600 dark:text-slate-400 print:hidden">
+          <div className="bg-slate-100/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800 px-3 sm:px-5 py-2 text-xs text-slate-600 dark:text-slate-400 print:hidden">
             {t('readOnlyBanner')}
           </div>
         )}
 
         {/* Content Viewport */}
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 pb-24 lg:pb-10 print:p-0 print:max-w-none">
+        <main className="flex-1 w-full px-3 sm:px-5 py-6 lg:py-8 pb-24 lg:pb-10 print:p-0">
           {children}
         </main>
       </div>
@@ -631,14 +631,18 @@ export function AppShell({
                 key={tab.id}
                 type="button"
                 onClick={() => selectMobileDestination(tab.id)}
-                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 ${
+                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-all duration-150 ease-out active:scale-95 ${
                   active
                     ? 'text-blue-700 dark:text-blue-400'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {active && (
-                  <span className="absolute top-0 left-3 right-3 h-0.5 bg-blue-700 dark:bg-blue-400" />
+                  <motion.span
+                    layoutId="rs-mobile-nav-indicator"
+                    transition={{ duration: 0.15, ease: 'easeOut' }}
+                    className="absolute top-0 left-3 right-3 h-0.5 bg-blue-700 dark:bg-blue-400 rounded-full"
+                  />
                 )}
                 <Icon className="w-5 h-5" aria-hidden="true" />
                 <span className="text-[10px] font-medium truncate max-w-full px-0.5">
@@ -651,7 +655,7 @@ export function AppShell({
           <button
             type="button"
             onClick={() => setMobileMoreOpen((prev) => !prev)}
-            className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 ${
+            className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-all duration-150 ease-out active:scale-95 ${
               mobileMoreOpen ||
               !['dashboard', 'inventory', 'operations', 'vehicleRegister'].includes(activeSection)
                 ? 'text-blue-700 dark:text-blue-400'
@@ -662,7 +666,11 @@ export function AppShell({
               !['dashboard', 'inventory', 'operations', 'vehicleRegister'].includes(
                 activeSection
               )) && (
-              <span className="absolute top-0 left-3 right-3 h-0.5 bg-blue-700 dark:bg-blue-400" />
+              <motion.span
+                layoutId="rs-mobile-nav-indicator"
+                transition={{ duration: 0.15, ease: 'easeOut' }}
+                className="absolute top-0 left-3 right-3 h-0.5 bg-blue-700 dark:bg-blue-400 rounded-full"
+              />
             )}
             <Menu className="w-5 h-5" aria-hidden="true" />
             <span className="text-[10px] font-medium">{t('navMore')}</span>
@@ -677,7 +685,7 @@ export function AppShell({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.15, ease: RS_EASE }}
+            transition={{ duration: 0.15, ease: 'easeOut' }}
             className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50"
             role="dialog"
             aria-modal="true"
@@ -689,7 +697,7 @@ export function AppShell({
               initial={{ y: '100%' }}
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
-              transition={{ duration: 0.18, ease: RS_EASE }}
+              transition={{ duration: 0.15, ease: RS_EASE }}
               className="w-full bg-white dark:bg-slate-900 rounded-t-2xl border-t border-slate-200 dark:border-slate-800 max-h-[82vh] flex flex-col"
             >
               <div className="pt-3 pb-1 flex justify-center">

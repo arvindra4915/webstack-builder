@@ -208,7 +208,7 @@ export function StockOperationsView({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full space-y-6">
       <div className="rs-reveal">
         <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
           {t('operationsTitle')}
@@ -242,7 +242,7 @@ export function StockOperationsView({
                 setOperation(tab.id);
                 setError(null);
               }}
-              className={`min-h-[40px] px-3.5 py-2 rounded-md text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors duration-150 ${
+              className={`min-h-[40px] px-3.5 py-2 rounded-md text-xs sm:text-sm font-semibold whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.98] ${
                 active
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -257,7 +257,7 @@ export function StockOperationsView({
       {/* Operation Form */}
       <form
         onSubmit={handleSubmit}
-        className="rs-surface rounded-xl p-5 sm:p-6 space-y-5 max-w-3xl"
+        className="w-full rs-surface rounded-xl p-5 sm:p-6 space-y-5"
       >
         {error && (
           <div className="p-3.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-800 dark:text-rose-300">
@@ -484,7 +484,7 @@ export function StockOperationsView({
               value={rackMinStock}
               onChange={(e) => setRackMinStock(e.target.value)}
               placeholder={String(srcBalance?.rackMinStock ?? 0)}
-              className="rs-input w-full sm:w-56 min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums"
+              className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums"
             />
           </div>
         )}
@@ -515,7 +515,7 @@ export function StockOperationsView({
 
       {/* Offline Pending Sync Queue */}
       {pendingOps.length > 0 && (
-        <section className="rs-surface border-amber-300/80 dark:border-amber-800/80 rounded-2xl overflow-hidden max-w-3xl">
+        <section className="w-full rs-surface border-amber-300/80 dark:border-amber-800/80 rounded-2xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">

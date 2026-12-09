@@ -406,7 +406,7 @@ export function InventoryView({
       {/* Controls Bar */}
       <div className="space-y-3">
         <div className="flex flex-col md:flex-row md:items-center gap-3">
-          <div className="relative flex-1 max-w-lg">
+          <div className="relative flex-1 min-w-0">
             <Search
               className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
@@ -447,7 +447,7 @@ export function InventoryView({
               aria-label={t('filterByRack')}
               value={rackFilter}
               onChange={(e) => setRackFilter(e.target.value)}
-              className="rs-input min-h-[44px] px-3 py-2 rounded-lg text-sm text-slate-700 dark:text-slate-200"
+              className="rs-input flex-1 sm:flex-initial min-h-[44px] px-3 py-2 rounded-lg text-sm text-slate-700 dark:text-slate-200"
             >
               <option value="">{t('filterByRack')}</option>
               {racks.map((r) => (
@@ -462,7 +462,7 @@ export function InventoryView({
               aria-label={t('filterByStatus')}
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'all' | StockStatus)}
-              className="rs-input min-h-[44px] px-3 py-2 rounded-lg text-sm text-slate-700 dark:text-slate-200"
+              className="rs-input flex-1 sm:flex-initial min-h-[44px] px-3 py-2 rounded-lg text-sm text-slate-700 dark:text-slate-200"
             >
               <option value="all">{t('filterByStatus')}</option>
               <option value="in_stock">{t('statusInStock')}</option>
@@ -483,7 +483,7 @@ export function InventoryView({
               role="tab"
               aria-selected={viewMode === 'locator'}
               onClick={() => setViewMode('locator')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-200 ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.98] ${
                 viewMode === 'locator'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -496,7 +496,7 @@ export function InventoryView({
               role="tab"
               aria-selected={viewMode === 'ledger'}
               onClick={() => setViewMode('ledger')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-200 ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.98] ${
                 viewMode === 'ledger'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
