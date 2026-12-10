@@ -62,8 +62,23 @@ test('2. public/_headers, public/robots.txt, and public/manifest.json match stri
     /Content-Security-Policy:\s*default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https:\/\/fonts\.googleapis\.com; font-src 'self' https:\/\/fonts\.gstatic\.com; img-src 'self' data: blob:; connect-src 'self' https:\/\/firestore\.googleapis\.com https:\/\/identitytoolkit\.googleapis\.com https:\/\/securetoken\.googleapis\.com https:\/\/www\.googleapis\.com https:\/\/\*\.firebaseio\.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self';/
   );
 
+  assert.match(headers, /\/sitemap\.xml[\s\S]*Content-Type:\s*application\/xml; charset=utf-8/);
+  assert.match(headers, /\/robots\.txt[\s\S]*Content-Type:\s*text\/plain; charset=utf-8/);
+  assert.match(headers, /\/llms\.txt[\s\S]*Content-Type:\s*text\/plain; charset=utf-8/);
+
   const robots = fs.readFileSync(path.join(ROOT, 'public/robots.txt'), 'utf-8').trim();
-  assert.equal(robots, 'User-agent: *\nAllow: /');
+  assert.equal(
+    robots,
+    'User-agent: *\nAllow: /\nSitemap: https://webstack-builder.arvindrasolanki4915.workers.dev/sitemap.xml'
+  );
+
+  const sitemap = fs.readFileSync(path.join(ROOT, 'public/sitemap.xml'), 'utf-8');
+  assert.match(sitemap, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
+  assert.match(sitemap, /<loc>https:\/\/webstack-builder\.arvindrasolanki4915\.workers\.dev\/<\/loc>/);
+  assert.match(sitemap, /<lastmod>2026-12-10<\/lastmod>/);
+
+  const llms = fs.readFileSync(path.join(ROOT, 'public/llms.txt'), 'utf-8');
+  assert.match(llms, /https:\/\/webstack-builder\.arvindrasolanki4915\.workers\.dev\//);
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/manifest.json'), 'utf-8'));
   assert.equal(manifest.short_name, 'RackStock');

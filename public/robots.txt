@@ -1,2 +1,3 @@
 User-agent: *
 Allow: /
+Sitemap: https://webstack-builder.arvindrasolanki4915.workers.dev/sitemap.xml

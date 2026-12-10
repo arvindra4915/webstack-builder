@@ -45,6 +45,16 @@ export default defineConfig(() => {
                 return;
               }
             }
+            if (url === '/llms.txt') {
+              const llmsPath = path.resolve(__dirname, 'public/llms.txt');
+              if (fs.existsSync(llmsPath)) {
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+                res.setHeader('Cache-Control', 'public, max-age=3600');
+                res.end(fs.readFileSync(llmsPath, 'utf-8'));
+                return;
+              }
+            }
             next();
           });
         },
@@ -68,8 +78,11 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [
             /^\/__\//,
             /^\/api\//,
-            /^\/sitemap\.xml$/i,
-            /^\/robots\.txt$/i,
+            /^\/sitemap\.xml$/,
+            /^\/robots\.txt$/,
+            /^\/llms\.txt$/,
+            /\.xml$/i,
+            /\.txt$/i,
             /^\/manifest\.json$/i,
           ],
           runtimeCaching: [
