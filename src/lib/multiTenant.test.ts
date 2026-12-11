@@ -185,5 +185,10 @@ test('firestore.rules enforces multi-tenant isolation, suspension gate, and cust
       /hasAuthorizedSupportAccess/,
       `/${col} must gate Platform Owner support reads via hasAuthorizedSupportAccess`
     );
+    assert.match(
+      sectionMatch[0],
+      /allow get:[\s\S]*?resource\s*==\s*null/,
+      `/${col} allow get must guard resource == null for transaction existence checks`
+    );
   }
 });

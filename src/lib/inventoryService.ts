@@ -354,7 +354,7 @@ export async function writeAuditLog(
       entityId: entityId.slice(0, 128),
       summary: summary.slice(0, 300),
       actorUid: actor.uid,
-      actorName: actor.displayName.slice(0, 120),
+      actorName: (actor.displayName.trim() || actor.email || 'User').slice(0, 120),
       actorRole: actor.role,
       createdAt: serverTimestamp(),
     });
@@ -420,6 +420,9 @@ export async function savePart(
   const unit = sanitizeTextInput(input.unit, { maxLength: 30 }) || 'PCS';
   if (!partNumber) {
     throw new BusinessRuleError('INVALID_INPUT', 'Part Number is required.');
+  }
+  if (!description) {
+    throw new BusinessRuleError('INVALID_INPUT', 'Part Description is required.');
   }
   const normalizedOwnCode = normalizePartCode(partNumber);
   const rawSuperseded = normalizePartCode(input.supersededBy ?? '');
@@ -608,7 +611,7 @@ export async function savePart(
               referenceNo: 'OPENING-STOCK',
               remarks: `Added stock to Rack ${rackCode}`.slice(0, 300),
               performedByUid: actor.uid,
-              performedByName: actor.displayName.slice(0, 120),
+              performedByName: (actor.displayName.trim() || actor.email || 'User').slice(0, 120),
               createdAt: serverTimestamp(),
             });
           }
@@ -650,7 +653,7 @@ export async function savePart(
               referenceNo: 'OPENING-STOCK',
               remarks: `Opening stock in Rack ${rackCode}`.slice(0, 300),
               performedByUid: actor.uid,
-              performedByName: actor.displayName.slice(0, 120),
+              performedByName: (actor.displayName.trim() || actor.email || 'User').slice(0, 120),
               createdAt: serverTimestamp(),
             });
           }

@@ -668,6 +668,7 @@ service cloud.firestore {
           request.auth.uid == userId ||
           isPlatformOwner() ||
           (
+            resource != null &&
             isValidOrgId(docOrgId(existing())) &&
             isOrgAdmin(docOrgId(existing()))
           )
@@ -761,8 +762,14 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
         isValidId(partId) &&
         (
-          isActiveOrgMember(docOrgId(existing())) ||
-          hasAuthorizedSupportAccess(docOrgId(existing()))
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
         );
       allow list: if isSignedIn() &&
         (
@@ -795,8 +802,14 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
         isValidId(rackId) &&
         (
-          isActiveOrgMember(docOrgId(existing())) ||
-          hasAuthorizedSupportAccess(docOrgId(existing()))
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
         );
       allow list: if isSignedIn() &&
         (
@@ -829,8 +842,14 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
         isValidId(balanceId) &&
         (
-          isActiveOrgMember(docOrgId(existing())) ||
-          hasAuthorizedSupportAccess(docOrgId(existing()))
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
         );
       allow list: if isSignedIn() &&
         (
@@ -865,8 +884,14 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
         isValidId(movementId) &&
         (
-          isActiveOrgMember(docOrgId(existing())) ||
-          hasAuthorizedSupportAccess(docOrgId(existing()))
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
         );
       allow list: if isSignedIn() &&
         (
@@ -891,8 +916,14 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
         isValidId(logId) &&
         (
-          isOrgOperator(docOrgId(existing())) ||
-          hasAuthorizedSupportAccess(docOrgId(existing()))
+          (resource == null && isOrgOperator(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isOrgOperator(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
         );
       allow list: if isSignedIn() &&
         (
@@ -914,8 +945,14 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
         isValidId(settingId) &&
         (
-          isActiveOrgMember(docOrgId(existing())) ||
-          hasAuthorizedSupportAccess(docOrgId(existing()))
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
         );
       allow list: if isSignedIn() &&
         (
@@ -956,11 +993,17 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
         isValidId(entryId) &&
         (
+          (resource == null && isOrgOperator(callerOrgId())) ||
           (
-            isActiveOrgMember(docOrgId(existing())) &&
-            (isOrgOperator(docOrgId(existing())) || existing().createdByUid == request.auth.uid)
-          ) ||
-          hasAuthorizedSupportAccess(docOrgId(existing()))
+            resource != null &&
+            (
+              (
+                isActiveOrgMember(docOrgId(existing())) &&
+                (isOrgOperator(docOrgId(existing())) || existing().createdByUid == request.auth.uid)
+              ) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
         );
       allow list: if isSignedIn() &&
         (
@@ -997,8 +1040,14 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
         isValidId(estimateId) &&
         (
-          isActiveOrgMember(docOrgId(existing())) ||
-          hasAuthorizedSupportAccess(docOrgId(existing()))
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
         );
       allow list: if isSignedIn() &&
         (
