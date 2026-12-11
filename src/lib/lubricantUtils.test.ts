@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  addStockToDrum,
   buildLubricantExcelSheets,
   closeDrumWithReconciliation,
   collectMonthlyDispenseLogs,
   computeDrumMetrics,
   createLubricantDrumRecord,
+  deleteDispenseLogEntry,
   dispenseFromDrum,
   getDisplayOilGrade,
   previewDrumClosingVariance,
+  reopenLubricantDrum,
   roundLubricantQty,
   suggestContainerId,
+  updateDispenseLogEntry,
+  updateLubricantDrumDetails,
 } from './lubricantUtils.ts';
 
 test('roundLubricantQty normalizes binary float drift cleanly', () => {
@@ -228,4 +233,130 @@ test('collectMonthlyDispenseLogs and buildLubricantExcelSheets localize strictly
     getDisplayOilGrade('15W40 CI4+ Engine Oil', 'hi')
   );
   assert.equal(hiPayload.drumRows[0]?.['ड्रम स्थिति'], 'सक्रिय ड्रम');
+});
+
+test('addStockToDrum and updateLubricantDrumDetails support full drum editing and top-ups', () => {
+  let drum = createLubricantDrumRecord({
+    organizationId: 'org-1',
+    oilGrade: 'TMGOPROFE80W90LL',
+    partNumber: 'CROWN OIL BS6 PH2',
+    containerId: 'DRM-PROFE80W90LL',
+    capacityLitres: 210,
+    unitLabel: 'L',
+    rackLocation: 'OIL-ROOM',
+    openedDate: '2026-12-11',
+    unitRate: 778,
+    createdBy: 'Arvind',
+  });
+
+  drum = dispenseFromDrum(drum, {
+    quantityLitres: 10.5,
+    date: '2026-12-11',
+    vehicleOrJobCard: 'RJ14-GC-1122',
+    issuedBy: 'Arvind',
+  });
+
+  // Top-up 20 L and update rate to 790
+  drum = addStockToDrum(drum, {
+    addedLitres: 20,
+    date: '2026-12-12',
+    unitRate: 790,
+    remarks: 'Fresh top-up from bulk tank',
+    addedBy: 'Arvind',
+  });
+
+  assert.equal(drum.capacityLitres, 230);
+  assert.equal(drum.remainingLitres, 219.5);
+  assert.equal(drum.unitRate, 790);
+  assert.equal(drum.topUpLogs?.length, 1);
+
+  // Full edit: rename containerId, grade, rack, partNumber, unit, rate, capacity
+  drum = updateLubricantDrumDetails(drum, {
+    oilGrade: '80W90 Gear Oil Pro',
+    containerId: 'DRM-GEAR-99',
+    partNumber: '570291000101',
+    capacityLitres: 250,
+    unitLabel: 'Kg',
+    rackLocation: 'h1',
+    openedDate: '2026-12-10',
+    unitRate: 800,
+  });
+
+  assert.equal(drum.containerId, 'DRM-GEAR-99');
+  assert.equal(drum.oilGrade, '80W90 Gear Oil Pro');
+  assert.equal(drum.partNumber, '570291000101');
+  assert.equal(drum.rackLocation, 'H1');
+  assert.equal(drum.unitLabel, 'Kg');
+  assert.equal(drum.capacityLitres, 250);
+  assert.equal(drum.remainingLitres, 239.5);
+  assert.equal(drum.dispenseLogs[0]?.containerId, 'DRM-GEAR-99');
+  assert.equal(drum.dispenseLogs[0]?.unitLabel, 'Kg');
+
+  // Cannot reduce capacity below already issued quantity
+  assert.throws(() => {
+    updateLubricantDrumDetails(drum, {
+      oilGrade: drum.oilGrade,
+      containerId: drum.containerId,
+      capacityLitres: 5,
+      unitLabel: 'Kg',
+      rackLocation: 'H1',
+      openedDate: '2026-12-10',
+      unitRate: 800,
+    });
+  }, /cannot be less than total issued/);
+});
+
+test('updateDispenseLogEntry, deleteDispenseLogEntry, and reopenLubricantDrum recalculate balances accurately', () => {
+  let drum = createLubricantDrumRecord({
+    organizationId: 'org-1',
+    oilGrade: 'Coolant',
+    containerId: 'DRM-COOL-02',
+    capacityLitres: 50,
+    unitLabel: 'L',
+    rackLocation: 'OIL-BAY-1',
+    openedDate: '2026-12-01',
+    unitRate: 200,
+    createdBy: 'Admin',
+  });
+
+  drum = dispenseFromDrum(drum, {
+    quantityLitres: 10,
+    date: '2026-12-02',
+    vehicleOrJobCard: 'JC-101',
+    issuedBy: 'Admin',
+  });
+
+  const logId = drum.dispenseLogs[0]!.id;
+  drum = updateDispenseLogEntry(drum, logId, {
+    quantityLitres: 12.5,
+    date: '2026-12-03',
+    unitRate: 220,
+    vehicleOrJobCard: 'JC-102-REV',
+    technicianRemarks: 'Corrected meter reading',
+  });
+
+  assert.equal(drum.totalIssuedLitres, 12.5);
+  assert.equal(drum.remainingLitres, 37.5);
+  assert.equal(drum.dispenseLogs[0]?.totalValue, 2750);
+  assert.equal(drum.dispenseLogs[0]?.vehicleOrJobCard, 'JC-102-REV');
+
+  // Close & reopen
+  drum = closeDrumWithReconciliation(drum, {
+    actualLeftoverLitres: 36,
+    closedBy: 'Admin',
+    closedDate: '2026-12-05',
+  });
+  assert.equal(drum.status, 'CLOSED');
+  assert.equal(drum.varianceLitres, -1.5);
+
+  drum = reopenLubricantDrum(drum);
+  assert.equal(drum.status, 'ACTIVE');
+  assert.equal(drum.remainingLitres, 37.5);
+  assert.equal(drum.varianceLitres, undefined);
+
+  // Delete pour log
+  drum = deleteDispenseLogEntry(drum, logId);
+  assert.equal(drum.totalIssuedLitres, 0);
+  assert.equal(drum.remainingLitres, 50);
+  assert.equal(drum.dispenseLogs.length, 0);
 });

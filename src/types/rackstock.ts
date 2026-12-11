@@ -664,6 +664,19 @@ export interface LubricantDispenseLog {
   createdAtIso: string;
 }
 
+export interface LubricantTopUpLog {
+  id: string;
+  drumId: string;
+  containerId: string;
+  date: string;
+  addedLitres: number;
+  unitLabel: LubricantUnitLabel;
+  unitRate: number;
+  remarks: string;
+  addedBy: string;
+  createdAtIso: string;
+}
+
 export interface LubricantDrum {
   id: string;
   organizationId: string;
@@ -680,6 +693,7 @@ export interface LubricantDrum {
   remainingLitres: number;
   status: LubricantDrumStatus;
   dispenseLogs: LubricantDispenseLog[];
+  topUpLogs?: LubricantTopUpLog[];
   actualLeftoverLitres?: number;
   theoreticalRemainingLitres?: number;
   varianceLitres?: number;

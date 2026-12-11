@@ -3,6 +3,7 @@ import type {
   Language,
   LubricantDispenseLog,
   LubricantDrum,
+  LubricantTopUpLog,
   LubricantUnitLabel,
   LubricantVarianceStatus,
 } from '../types/rackstock.ts';
@@ -371,6 +372,354 @@ export function closeDrumWithReconciliation(
     closedDate,
     closedBy,
     closingRemarks,
+    updatedAtIso: nowIso,
+  };
+}
+
+export interface AddDrumStockInput {
+  addedLitres: number;
+  date?: string;
+  unitRate?: number;
+  remarks?: string;
+  addedBy: string;
+}
+
+export function addStockToDrum(
+  drum: LubricantDrum,
+  input: AddDrumStockInput
+): LubricantDrum {
+  if (drum.status !== 'ACTIVE') {
+    throw new Error('Reopen a closed drum before adding more stock.');
+  }
+
+  const addedQty = roundLubricantQty(Number(input.addedLitres) || 0);
+  if (!Number.isFinite(addedQty) || addedQty <= 0) {
+    throw new Error('Added quantity must be greater than 0.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const date = (input.date || nowIso.slice(0, 10)).slice(0, 10);
+  const nextUnitRate =
+    input.unitRate !== undefined && Number.isFinite(Number(input.unitRate)) && Number(input.unitRate) >= 0
+      ? roundCurrency(Number(input.unitRate))
+      : Math.max(0, roundCurrency(drum.unitRate));
+  const remarks = sanitizeTextInput(input.remarks ?? '', {
+    maxLength: 200,
+    multiline: false,
+  });
+  const addedBy =
+    sanitizeTextInput(input.addedBy, { maxLength: 80, multiline: false }) || 'Operator';
+
+  const nextCapacity = roundLubricantQty((Number(drum.capacityLitres) || 0) + addedQty);
+  const totalIssued = roundLubricantQty(
+    (drum.dispenseLogs ?? []).reduce((sum, l) => sum + Math.max(0, Number(l.quantityLitres) || 0), 0)
+  );
+  const nextRemaining = Math.max(0, roundLubricantQty(nextCapacity - totalIssued));
+
+  const logEntry: LubricantTopUpLog = {
+    id: `topup_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    drumId: drum.id,
+    containerId: drum.containerId,
+    date,
+    addedLitres: addedQty,
+    unitLabel: drum.unitLabel || 'L',
+    unitRate: nextUnitRate,
+    remarks,
+    addedBy,
+    createdAtIso: nowIso,
+  };
+
+  return {
+    ...drum,
+    capacityLitres: nextCapacity,
+    unitRate: nextUnitRate,
+    totalIssuedLitres: totalIssued,
+    remainingLitres: nextRemaining,
+    topUpLogs: [logEntry, ...(drum.topUpLogs ?? [])],
+    updatedAtIso: nowIso,
+  };
+}
+
+export interface UpdateDrumDetailsInput {
+  oilGrade: string;
+  containerId: string;
+  partNumber?: string;
+  partId?: string;
+  capacityLitres: number;
+  unitLabel?: LubricantUnitLabel;
+  rackLocation: string;
+  openedDate: string;
+  unitRate: number;
+  actualLeftoverLitres?: number;
+  closedDate?: string;
+  closingRemarks?: string;
+}
+
+export function updateLubricantDrumDetails(
+  drum: LubricantDrum,
+  input: UpdateDrumDetailsInput
+): LubricantDrum {
+  const nowIso = new Date().toISOString();
+  const oilGrade = sanitizeTextInput(input.oilGrade, { maxLength: 100, multiline: false });
+  const containerId = sanitizePartNumber(input.containerId).toUpperCase();
+  const partNumber = input.partNumber ? sanitizePartNumber(input.partNumber).toUpperCase() : '';
+  const rackLocation = sanitizeRackCode(input.rackLocation || drum.rackLocation || 'OIL-BAY-1') || 'OIL-BAY-1';
+  const openedDate = (input.openedDate || drum.openedDate || nowIso.slice(0, 10)).slice(0, 10);
+  const unitLabel: LubricantUnitLabel = input.unitLabel === 'Kg' ? 'Kg' : 'L';
+  const capacityLitres = roundLubricantQty(Number(input.capacityLitres) || 0);
+  const unitRate = Math.max(0, roundCurrency(Number(input.unitRate) || 0));
+
+  if (!oilGrade) {
+    throw new Error('Oil / Fluid Grade is required.');
+  }
+  if (!containerId) {
+    throw new Error('Container / Drum ID is required.');
+  }
+  if (!Number.isFinite(capacityLitres) || capacityLitres <= 0) {
+    throw new Error('Pack Capacity must be greater than 0.');
+  }
+
+  const existingLogs = Array.isArray(drum.dispenseLogs) ? drum.dispenseLogs : [];
+  const totalIssued = roundLubricantQty(
+    existingLogs.reduce((sum, l) => sum + Math.max(0, Number(l.quantityLitres) || 0), 0)
+  );
+
+  if (drum.status === 'ACTIVE' && capacityLitres + 0.001 < totalIssued) {
+    throw new Error(
+      `Pack Capacity (${capacityLitres}) cannot be less than total issued quantity (${totalIssued}).`
+    );
+  }
+
+  const updatedDispenseLogs: LubricantDispenseLog[] = existingLogs.map((log) => ({
+    ...log,
+    containerId,
+    oilGrade,
+    unitLabel,
+  }));
+
+  const updatedTopUpLogs: LubricantTopUpLog[] | undefined = drum.topUpLogs?.map((tLog) => ({
+    ...tLog,
+    containerId,
+    unitLabel,
+  }));
+
+  const theoreticalRemaining = roundLubricantQty(capacityLitres - totalIssued);
+
+  if (drum.status === 'CLOSED') {
+    const leftover = Math.max(
+      0,
+      roundLubricantQty(
+        input.actualLeftoverLitres !== undefined
+          ? Number(input.actualLeftoverLitres) || 0
+          : drum.actualLeftoverLitres ?? 0
+      )
+    );
+    const varianceLitres = roundLubricantQty(leftover - theoreticalRemaining);
+    const varianceStatus: LubricantVarianceStatus =
+      varianceLitres === 0 ? 'MATCHED' : varianceLitres < 0 ? 'SHORT' : 'EXCESS';
+    const closedDate = (input.closedDate ?? drum.closedDate ?? nowIso.slice(0, 10)).slice(0, 10);
+    const closingRemarks = sanitizeTextInput(
+      input.closingRemarks !== undefined ? input.closingRemarks : drum.closingRemarks ?? '',
+      { maxLength: 240, multiline: false }
+    );
+
+    return {
+      ...drum,
+      oilGrade,
+      containerId,
+      partNumber,
+      partId: input.partId || undefined,
+      capacityLitres,
+      unitLabel,
+      rackLocation,
+      openedDate,
+      unitRate,
+      totalIssuedLitres: totalIssued,
+      theoreticalRemainingLitres: theoreticalRemaining,
+      actualLeftoverLitres: leftover,
+      remainingLitres: leftover,
+      varianceLitres,
+      varianceStatus,
+      closedDate,
+      closingRemarks,
+      dispenseLogs: updatedDispenseLogs,
+      topUpLogs: updatedTopUpLogs,
+      updatedAtIso: nowIso,
+    };
+  }
+
+  return {
+    ...drum,
+    oilGrade,
+    containerId,
+    partNumber,
+    partId: input.partId || undefined,
+    capacityLitres,
+    unitLabel,
+    rackLocation,
+    openedDate,
+    unitRate,
+    totalIssuedLitres: totalIssued,
+    remainingLitres: Math.max(0, theoreticalRemaining),
+    dispenseLogs: updatedDispenseLogs,
+    topUpLogs: updatedTopUpLogs,
+    updatedAtIso: nowIso,
+  };
+}
+
+export function reopenLubricantDrum(drum: LubricantDrum): LubricantDrum {
+  const nowIso = new Date().toISOString();
+  const totalIssued = roundLubricantQty(
+    (drum.dispenseLogs ?? []).reduce((sum, l) => sum + Math.max(0, Number(l.quantityLitres) || 0), 0)
+  );
+  const nextRemaining = Math.max(0, roundLubricantQty((Number(drum.capacityLitres) || 0) - totalIssued));
+
+  const next: LubricantDrum = {
+    ...drum,
+    status: 'ACTIVE',
+    totalIssuedLitres: totalIssued,
+    remainingLitres: nextRemaining,
+    updatedAtIso: nowIso,
+  };
+  delete next.actualLeftoverLitres;
+  delete next.theoreticalRemainingLitres;
+  delete next.varianceLitres;
+  delete next.varianceStatus;
+  delete next.closedAtIso;
+  delete next.closedDate;
+  delete next.closedBy;
+  delete next.closingRemarks;
+  return next;
+}
+
+export interface UpdateDispenseLogInput {
+  quantityLitres: number;
+  date: string;
+  unitRate?: number;
+  vehicleOrJobCard: string;
+  technicianRemarks?: string;
+}
+
+export function updateDispenseLogEntry(
+  drum: LubricantDrum,
+  logId: string,
+  input: UpdateDispenseLogInput
+): LubricantDrum {
+  const existingLogs = Array.isArray(drum.dispenseLogs) ? drum.dispenseLogs : [];
+  const target = existingLogs.find((l) => l.id === logId);
+  if (!target) {
+    throw new Error('Dispensing entry not found.');
+  }
+
+  const qty = roundLubricantQty(Number(input.quantityLitres) || 0);
+  if (!Number.isFinite(qty) || qty <= 0) {
+    throw new Error('Dispense quantity must be greater than 0.');
+  }
+
+  const vehicleOrJobCard = sanitizeTextInput(input.vehicleOrJobCard, {
+    maxLength: 80,
+    multiline: false,
+  });
+  if (!vehicleOrJobCard) {
+    throw new Error('Vehicle Number / Job Card No is required.');
+  }
+
+  const otherIssued = roundLubricantQty(
+    existingLogs
+      .filter((l) => l.id !== logId)
+      .reduce((sum, l) => sum + Math.max(0, Number(l.quantityLitres) || 0), 0)
+  );
+  const nextTotalIssued = roundLubricantQty(otherIssued + qty);
+  if (drum.status === 'ACTIVE' && nextTotalIssued > drum.capacityLitres + 0.001) {
+    throw new Error(
+      `Total issued (${nextTotalIssued}) exceeds drum capacity (${drum.capacityLitres}).`
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const unitRate =
+    input.unitRate !== undefined && Number.isFinite(Number(input.unitRate)) && Number(input.unitRate) >= 0
+      ? roundCurrency(Number(input.unitRate))
+      : Math.max(0, roundCurrency(target.unitRate));
+  const date = (input.date || target.date || nowIso.slice(0, 10)).slice(0, 10);
+  const technicianRemarks = sanitizeTextInput(input.technicianRemarks ?? '', {
+    maxLength: 200,
+    multiline: false,
+  });
+
+  const nextLogs = existingLogs.map((log) =>
+    log.id === logId
+      ? {
+          ...log,
+          date,
+          quantityLitres: qty,
+          unitRate,
+          totalValue: roundCurrency(qty * unitRate),
+          vehicleOrJobCard,
+          technicianRemarks,
+        }
+      : log
+  );
+
+  const theoreticalRemaining = roundLubricantQty(drum.capacityLitres - nextTotalIssued);
+  if (drum.status === 'CLOSED') {
+    const leftover = Math.max(0, roundLubricantQty(drum.actualLeftoverLitres ?? 0));
+    const varianceLitres = roundLubricantQty(leftover - theoreticalRemaining);
+    const varianceStatus: LubricantVarianceStatus =
+      varianceLitres === 0 ? 'MATCHED' : varianceLitres < 0 ? 'SHORT' : 'EXCESS';
+    return {
+      ...drum,
+      dispenseLogs: nextLogs,
+      totalIssuedLitres: nextTotalIssued,
+      theoreticalRemainingLitres: theoreticalRemaining,
+      varianceLitres,
+      varianceStatus,
+      updatedAtIso: nowIso,
+    };
+  }
+
+  return {
+    ...drum,
+    dispenseLogs: nextLogs,
+    totalIssuedLitres: nextTotalIssued,
+    remainingLitres: Math.max(0, theoreticalRemaining),
+    updatedAtIso: nowIso,
+  };
+}
+
+export function deleteDispenseLogEntry(
+  drum: LubricantDrum,
+  logId: string
+): LubricantDrum {
+  const existingLogs = Array.isArray(drum.dispenseLogs) ? drum.dispenseLogs : [];
+  const nextLogs = existingLogs.filter((l) => l.id !== logId);
+  const nowIso = new Date().toISOString();
+  const nextTotalIssued = roundLubricantQty(
+    nextLogs.reduce((sum, l) => sum + Math.max(0, Number(l.quantityLitres) || 0), 0)
+  );
+  const theoreticalRemaining = roundLubricantQty(drum.capacityLitres - nextTotalIssued);
+
+  if (drum.status === 'CLOSED') {
+    const leftover = Math.max(0, roundLubricantQty(drum.actualLeftoverLitres ?? 0));
+    const varianceLitres = roundLubricantQty(leftover - theoreticalRemaining);
+    const varianceStatus: LubricantVarianceStatus =
+      varianceLitres === 0 ? 'MATCHED' : varianceLitres < 0 ? 'SHORT' : 'EXCESS';
+    return {
+      ...drum,
+      dispenseLogs: nextLogs,
+      totalIssuedLitres: nextTotalIssued,
+      theoreticalRemainingLitres: theoreticalRemaining,
+      varianceLitres,
+      varianceStatus,
+      updatedAtIso: nowIso,
+    };
+  }
+
+  return {
+    ...drum,
+    dispenseLogs: nextLogs,
+    totalIssuedLitres: nextTotalIssued,
+    remainingLitres: Math.max(0, theoreticalRemaining),
     updatedAtIso: nowIso,
   };
 }

@@ -7,7 +7,9 @@ import {
   FileSpreadsheet,
   History,
   Lock,
+  Pencil,
   Plus,
+  RotateCcw,
   Search,
   Trash2,
   X,
@@ -22,25 +24,34 @@ import {
   LUBRICANT_GRADE_PRESETS,
   PACK_CAPACITY_PRESETS,
   QUICK_DISPENSE_STEPS,
+  addStockToDrum,
   closeDrumWithReconciliation,
   collectMonthlyDispenseLogs,
   computeDrumMetrics,
   createLubricantDrumRecord,
+  deleteDispenseLogEntry,
   dispenseFromDrum,
   exportLubricantAuditToExcel,
   getDisplayOilGrade,
   previewDrumClosingVariance,
+  reopenLubricantDrum,
   roundLubricantQty,
   suggestContainerId,
+  updateDispenseLogEntry,
+  updateLubricantDrumDetails,
 } from '../lib/lubricantUtils.ts';
+import { sanitizeRackCode } from '../lib/inputSanitizer.ts';
+import { resolveRackSelection } from '../lib/rackSelectionUtils.ts';
 import type {
   Language,
+  LubricantDispenseLog,
   LubricantDrum,
   LubricantUnitLabel,
   Part,
   Rack,
   UserProfile,
 } from '../types/rackstock.ts';
+import { RackComboInput } from './RackComboInput.tsx';
 
 type LubricantTab = 'ACTIVE' | 'CLOSED' | 'LOGS';
 
@@ -81,17 +92,33 @@ export function LubricantsView({
   const [monthFilter, setMonthFilter] = useState<string>(() => currentMonthIso());
   const [saving, setSaving] = useState(false);
 
-  // Open / Register Drum Modal State
+  // Open / Edit Drum Modal State
   const [openModalVisible, setOpenModalVisible] = useState(false);
+  const [editingDrum, setEditingDrum] = useState<LubricantDrum | null>(null);
   const [oilGrade, setOilGrade] = useState<string>(LUBRICANT_GRADE_PRESETS[0].value);
   const [containerId, setContainerId] = useState('');
   const [partNumberInput, setPartNumberInput] = useState('');
+  const [capacityEditMode, setCapacityEditMode] = useState<'CAPACITY' | 'REMAINING'>('CAPACITY');
   const [capacityInput, setCapacityInput] = useState('210');
+  const [remainingTargetInput, setRemainingTargetInput] = useState('210');
   const [unitLabel, setUnitLabel] = useState<LubricantUnitLabel>('L');
   const [rackLocation, setRackLocation] = useState('OIL-BAY-1');
+  const [selectedRackId, setSelectedRackId] = useState('');
   const [openedDate, setOpenedDate] = useState(() => todayIso());
-  const [unitRateInput, setUnitRateInput] = useState('0');
+  const [unitRateInput, setUnitRateInput] = useState('');
+  const [editActualLeftoverInput, setEditActualLeftoverInput] = useState('0');
+  const [editClosedDate, setEditClosedDate] = useState('');
+  const [editClosingRemarks, setEditClosingRemarks] = useState('');
+  const [duplicateExistingDrum, setDuplicateExistingDrum] = useState<LubricantDrum | null>(null);
   const [openFormError, setOpenFormError] = useState<string | null>(null);
+
+  // Add Stock / Top-Up Modal State
+  const [addStockTarget, setAddStockTarget] = useState<LubricantDrum | null>(null);
+  const [addQtyInput, setAddQtyInput] = useState('20');
+  const [addStockDate, setAddStockDate] = useState(() => todayIso());
+  const [addStockRateInput, setAddStockRateInput] = useState('');
+  const [addStockRemarks, setAddStockRemarks] = useState('');
+  const [addStockError, setAddStockError] = useState<string | null>(null);
 
   // Dispense Loose-Litre Modal State
   const [dispenseTarget, setDispenseTarget] = useState<LubricantDrum | null>(null);
@@ -100,6 +127,19 @@ export function LubricantsView({
   const [vehicleOrJobCard, setVehicleOrJobCard] = useState('');
   const [technicianRemarks, setTechnicianRemarks] = useState('');
   const [dispenseError, setDispenseError] = useState<string | null>(null);
+
+  // Edit Dispense Log Modal State
+  const [editLogTarget, setEditLogTarget] = useState<{
+    drum: LubricantDrum;
+    log: LubricantDispenseLog;
+  } | null>(null);
+  const [editLogQtyInput, setEditLogQtyInput] = useState('');
+  const [editLogDate, setEditLogDate] = useState('');
+  const [editLogRateInput, setEditLogRateInput] = useState('');
+  const [editLogVehicle, setEditLogVehicle] = useState('');
+  const [editLogRemarks, setEditLogRemarks] = useState('');
+  const [editLogError, setEditLogError] = useState<string | null>(null);
+  const [confirmDeleteLogKey, setConfirmDeleteLogKey] = useState<string | null>(null);
 
   // Close / Empty Drum Reconciliation Modal State
   const [closeTarget, setCloseTarget] = useState<LubricantDrum | null>(null);
@@ -229,16 +269,87 @@ export function LubricantsView({
       .slice(0, 6);
   }, [partNumberInput, parts, matchedMasterPart]);
 
+  const bayRackOptions = useMemo(() => {
+    const existingCodes = new Set(racks.map((r) => r.code.trim().toUpperCase()));
+    const presetBays = ['OIL-BAY-1', 'OIL-BAY-2', 'OIL-ROOM']
+      .filter((code) => !existingCodes.has(code))
+      .map(
+        (code): Rack => ({
+          id: `bay_${code}`,
+          workspaceId: organizationId,
+          organizationId,
+          code,
+          name: code,
+          zone: 'Lubricants',
+          notes: '',
+          active: true,
+          createdBy: 'system',
+          createdAt: null,
+          updatedAt: null,
+        })
+      );
+    return [...presetBays, ...racks];
+  }, [racks, organizationId]);
+
+  const drumById = useMemo(() => {
+    const map = new Map<string, LubricantDrum>();
+    for (const d of drums) map.set(d.id, d);
+    return map;
+  }, [drums]);
+
   const handleOpenCreateModal = () => {
     const defaultPreset = LUBRICANT_GRADE_PRESETS[0];
+    const defaultBay = 'OIL-BAY-1';
+    const matchedRack = resolveRackSelection({
+      inputText: defaultBay,
+      racks: bayRackOptions,
+      allowCreate: true,
+    })?.matchedRack;
+
+    setEditingDrum(null);
     setOilGrade(defaultPreset.value);
     setUnitLabel(defaultPreset.defaultUnit);
     setContainerId(suggestContainerId(defaultPreset.value, drums));
     setPartNumberInput('');
+    setCapacityEditMode('CAPACITY');
     setCapacityInput('210');
-    setRackLocation('OIL-BAY-1');
+    setRemainingTargetInput('210');
+    setRackLocation(defaultBay);
+    setSelectedRackId(matchedRack?.id ?? '');
     setOpenedDate(todayIso());
-    setUnitRateInput('0');
+    setUnitRateInput('');
+    setEditActualLeftoverInput('0');
+    setEditClosedDate('');
+    setEditClosingRemarks('');
+    setDuplicateExistingDrum(null);
+    setOpenFormError(null);
+    setOpenModalVisible(true);
+  };
+
+  const handleOpenEditDrumModal = (drum: LubricantDrum) => {
+    const metrics = computeDrumMetrics(drum);
+    const matchedRack = resolveRackSelection({
+      inputText: drum.rackLocation,
+      racks: bayRackOptions,
+      allowCreate: true,
+    })?.matchedRack;
+
+    setEditingDrum(drum);
+    setOilGrade(drum.oilGrade);
+    setUnitLabel(drum.unitLabel || 'L');
+    setContainerId(drum.containerId);
+    setPartNumberInput(drum.partNumber || '');
+    setCapacityEditMode('CAPACITY');
+    setCapacityInput(String(drum.capacityLitres));
+    setRemainingTargetInput(String(metrics.displayRemainingLitres));
+    setRackLocation(drum.rackLocation || 'OIL-BAY-1');
+    setSelectedRackId(matchedRack?.id ?? '');
+    setOpenedDate(drum.openedDate || todayIso());
+    setUnitRateInput(drum.unitRate > 0 ? String(drum.unitRate) : '0');
+    setEditActualLeftoverInput(String(drum.actualLeftoverLitres ?? 0));
+    setEditClosedDate(drum.closedDate || todayIso());
+    setEditClosingRemarks(drum.closingRemarks || '');
+    setDuplicateExistingDrum(null);
     setOpenFormError(null);
     setOpenModalVisible(true);
   };
@@ -246,49 +357,228 @@ export function LubricantsView({
   const handleSubmitOpenDrum = async (e: FormEvent) => {
     e.preventDefault();
     setOpenFormError(null);
+    setDuplicateExistingDrum(null);
 
     const cleanContainer = containerId.trim().toUpperCase();
-    const cap = Number(capacityInput);
-    const rate = Number(unitRateInput) || 0;
+    const rate = Math.max(0, Number(unitRateInput) || 0);
+    const cleanRack = sanitizeRackCode(rackLocation) || 'OIL-BAY-1';
+
+    let cap = Number(capacityInput);
+    if (editingDrum && capacityEditMode === 'REMAINING') {
+      const targetRem = Number(remainingTargetInput);
+      if (!Number.isFinite(targetRem) || targetRem < 0) {
+        setOpenFormError(t('lubErrInvalidCapacity'));
+        return;
+      }
+      const alreadyIssued = computeDrumMetrics(editingDrum).totalIssuedLitres;
+      cap = roundLubricantQty(alreadyIssued + targetRem);
+    }
 
     if (!Number.isFinite(cap) || cap <= 0) {
       setOpenFormError(t('lubErrInvalidCapacity'));
       return;
     }
 
-    if (
-      activeDrums.some(
-        (d) => d.containerId.trim().toUpperCase() === cleanContainer
-      )
-    ) {
+    const conflictingActive = activeDrums.find(
+      (d) =>
+        d.id !== editingDrum?.id &&
+        d.containerId.trim().toUpperCase() === cleanContainer
+    );
+    if (conflictingActive) {
+      setDuplicateExistingDrum(conflictingActive);
       setOpenFormError(t('lubErrDuplicateContainer'));
       return;
     }
 
     setSaving(true);
     try {
-      const record = createLubricantDrumRecord({
-        organizationId,
-        oilGrade,
-        partNumber: partNumberInput.trim(),
-        partId: matchedMasterPart?.id,
-        containerId: cleanContainer,
-        capacityLitres: cap,
-        unitLabel,
-        rackLocation,
-        openedDate,
-        unitRate: rate,
-        createdBy: currentUser.displayName || currentUser.email,
-      });
+      if (editingDrum) {
+        const updatedRecord = updateLubricantDrumDetails(editingDrum, {
+          oilGrade,
+          containerId: cleanContainer,
+          partNumber: partNumberInput.trim(),
+          partId: matchedMasterPart?.id,
+          capacityLitres: cap,
+          unitLabel,
+          rackLocation: cleanRack,
+          openedDate,
+          unitRate: rate,
+          ...(editingDrum.status === 'CLOSED'
+            ? {
+                actualLeftoverLitres: Math.max(0, Number(editActualLeftoverInput) || 0),
+                closedDate: editClosedDate,
+                closingRemarks: editClosingRemarks,
+              }
+            : {}),
+        });
+        const updatedList = await saveLubricantDrumToIdb(organizationId, updatedRecord);
+        setDrums(updatedList);
+        notifyParentCounts(updatedList);
+        setOpenModalVisible(false);
+        setEditingDrum(null);
+        onShowToast?.(`${t('lubToastDrumUpdated')} ${updatedRecord.containerId}`, 'success');
+      } else {
+        const record = createLubricantDrumRecord({
+          organizationId,
+          oilGrade,
+          partNumber: partNumberInput.trim(),
+          partId: matchedMasterPart?.id,
+          containerId: cleanContainer,
+          capacityLitres: cap,
+          unitLabel,
+          rackLocation: cleanRack,
+          openedDate,
+          unitRate: rate,
+          createdBy: currentUser.displayName || currentUser.email,
+        });
 
-      const updated = await saveLubricantDrumToIdb(organizationId, record);
-      setDrums(updated);
-      notifyParentCounts(updated);
-      setOpenModalVisible(false);
-      setActiveTab('ACTIVE');
-      onShowToast?.(`${t('lubToastDrumOpened')} ${record.containerId}`, 'success');
+        const updated = await saveLubricantDrumToIdb(organizationId, record);
+        setDrums(updated);
+        notifyParentCounts(updated);
+        setOpenModalVisible(false);
+        setActiveTab('ACTIVE');
+        onShowToast?.(`${t('lubToastDrumOpened')} ${record.containerId}`, 'success');
+      }
     } catch (err) {
       setOpenFormError(err instanceof Error ? err.message : t('errorGeneric'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openAddStockModal = (drum: LubricantDrum) => {
+    setAddStockTarget(drum);
+    setAddQtyInput('20');
+    setAddStockDate(todayIso());
+    setAddStockRateInput(drum.unitRate > 0 ? String(drum.unitRate) : '');
+    setAddStockRemarks('');
+    setAddStockError(null);
+  };
+
+  const handleQuickAddTopUpQty = (step: number) => {
+    const current = Number(addQtyInput);
+    const base = Number.isFinite(current) && current > 0 ? current : 0;
+    setAddQtyInput(String(roundLubricantQty(base + step)));
+    setAddStockError(null);
+  };
+
+  const handleSubmitAddStock = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!addStockTarget) return;
+    setAddStockError(null);
+
+    const qty = roundLubricantQty(Number(addQtyInput));
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setAddStockError(t('lubErrInvalidAddQty'));
+      return;
+    }
+
+    const parsedRate =
+      addStockRateInput.trim() === '' ? addStockTarget.unitRate : Number(addStockRateInput);
+
+    setSaving(true);
+    try {
+      const updatedDrum = addStockToDrum(addStockTarget, {
+        addedLitres: qty,
+        date: addStockDate,
+        unitRate: Number.isFinite(parsedRate) && parsedRate >= 0 ? parsedRate : addStockTarget.unitRate,
+        remarks: addStockRemarks,
+        addedBy: currentUser.displayName || currentUser.email,
+      });
+
+      const updatedList = await saveLubricantDrumToIdb(organizationId, updatedDrum);
+      setDrums(updatedList);
+      notifyParentCounts(updatedList);
+      setAddStockTarget(null);
+      onShowToast?.(
+        `${t('lubToastStockAdded')} +${qty} ${unitText(updatedDrum.unitLabel)} (${updatedDrum.containerId})`,
+        'success'
+      );
+    } catch (err) {
+      setAddStockError(err instanceof Error ? err.message : t('errorGeneric'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReopenDrum = async (drum: LubricantDrum) => {
+    setSaving(true);
+    try {
+      const reopened = reopenLubricantDrum(drum);
+      const updatedList = await saveLubricantDrumToIdb(organizationId, reopened);
+      setDrums(updatedList);
+      notifyParentCounts(updatedList);
+      setActiveTab('ACTIVE');
+      onShowToast?.(`${t('lubToastDrumReopened')} ${reopened.containerId}`, 'success');
+    } catch (err) {
+      onShowToast?.(err instanceof Error ? err.message : t('errorGeneric'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openEditLogModal = (drum: LubricantDrum, log: LubricantDispenseLog) => {
+    setEditLogTarget({ drum, log });
+    setEditLogQtyInput(String(log.quantityLitres));
+    setEditLogDate(log.date);
+    setEditLogRateInput(String(log.unitRate));
+    setEditLogVehicle(log.vehicleOrJobCard);
+    setEditLogRemarks(log.technicianRemarks || '');
+    setEditLogError(null);
+  };
+
+  const handleSubmitEditLog = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editLogTarget) return;
+    setEditLogError(null);
+
+    const qty = roundLubricantQty(Number(editLogQtyInput));
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setEditLogError(t('lubErrInvalidDispenseQty'));
+      return;
+    }
+    if (!editLogVehicle.trim()) {
+      setEditLogError(t('lubErrVehicleRequired'));
+      return;
+    }
+
+    const rate =
+      editLogRateInput.trim() === ''
+        ? editLogTarget.log.unitRate
+        : Math.max(0, Number(editLogRateInput) || 0);
+
+    setSaving(true);
+    try {
+      const updatedDrum = updateDispenseLogEntry(editLogTarget.drum, editLogTarget.log.id, {
+        quantityLitres: qty,
+        date: editLogDate,
+        unitRate: rate,
+        vehicleOrJobCard: editLogVehicle,
+        technicianRemarks: editLogRemarks,
+      });
+      const updatedList = await saveLubricantDrumToIdb(organizationId, updatedDrum);
+      setDrums(updatedList);
+      notifyParentCounts(updatedList);
+      setEditLogTarget(null);
+      onShowToast?.(t('lubToastLogUpdated'), 'success');
+    } catch (err) {
+      setEditLogError(err instanceof Error ? err.message : t('errorGeneric'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteDispenseLog = async (drum: LubricantDrum, logId: string) => {
+    setSaving(true);
+    try {
+      const updatedDrum = deleteDispenseLogEntry(drum, logId);
+      const updatedList = await saveLubricantDrumToIdb(organizationId, updatedDrum);
+      setDrums(updatedList);
+      notifyParentCounts(updatedList);
+      setConfirmDeleteLogKey(null);
+      onShowToast?.(t('lubToastLogDeleted'), 'info');
+    } catch (err) {
+      onShowToast?.(err instanceof Error ? err.message : t('errorGeneric'), 'error');
     } finally {
       setSaving(false);
     }
@@ -707,7 +997,7 @@ export function LubricantsView({
                       </div>
 
                       {canOperate && (
-                        <div className="shrink-0">
+                        <div className="shrink-0 flex items-center gap-1">
                           {confirmDeleteId === drum.id ? (
                             <div className="flex items-center gap-1.5">
                               <button
@@ -726,15 +1016,26 @@ export function LubricantsView({
                               </button>
                             </div>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(drum.id)}
-                              aria-label={t('delete')}
-                              title={t('delete')}
-                              className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditDrumModal(drum)}
+                                aria-label={t('lubEditDrumBtn')}
+                                title={t('lubEditDrumBtn')}
+                                className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-50 dark:text-slate-400 dark:hover:text-blue-400 dark:hover:bg-blue-950/40 transition-colors"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(drum.id)}
+                                aria-label={t('delete')}
+                                title={t('delete')}
+                                className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </>
                           )}
                         </div>
                       )}
@@ -783,9 +1084,18 @@ export function LubricantsView({
                       </div>
 
                       <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        <span>
+                        <button
+                          type="button"
+                          disabled={(drum.dispenseLogs ?? []).length === 0}
+                          onClick={() => {
+                            setSearchQuery(drum.containerId);
+                            setMonthFilter('');
+                            setActiveTab('LOGS');
+                          }}
+                          className="hover:text-blue-700 dark:hover:text-blue-400 disabled:hover:text-slate-500 underline-offset-2 hover:underline disabled:no-underline"
+                        >
                           {(drum.dispenseLogs ?? []).length} {t('lubPoursCountSuffix')}
-                        </span>
+                        </button>
                         {drum.dispenseLogs?.[0] && (
                           <span className="truncate max-w-[65%]">
                             {drum.dispenseLogs[0].date} · {drum.dispenseLogs[0].vehicleOrJobCard} ({drum.dispenseLogs[0].quantityLitres} {u})
@@ -825,23 +1135,62 @@ export function LubricantsView({
 
                     {/* Action Buttons for Active Drum */}
                     {drum.status === 'ACTIVE' && canOperate && (
-                      <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                      <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 pt-1">
                         <button
                           type="button"
                           disabled={metrics.displayRemainingLitres <= 0}
                           onClick={() => openDispenseModal(drum)}
-                          className="rs-btn-primary flex-1 min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
+                          className="col-span-2 sm:flex-1 rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
                         >
                           <Droplets className="w-4 h-4" aria-hidden="true" />
                           <span>{t('lubIssueLooseBtn')}</span>
                         </button>
                         <button
                           type="button"
+                          onClick={() => openAddStockModal(drum)}
+                          className="min-h-[42px] px-3.5 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                        >
+                          <Plus className="w-4 h-4" aria-hidden="true" />
+                          <span>{t('lubAddStockBtn')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditDrumModal(drum)}
+                          className="rs-btn-secondary min-h-[42px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                          <span>{t('lubEditDrumBtn')}</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => openCloseDrumModal(drum)}
-                          className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                          className="col-span-2 sm:col-span-1 rs-btn-secondary min-h-[42px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                         >
                           <CheckCircle2 className="w-4 h-4 text-slate-500" aria-hidden="true" />
                           <span>{t('lubCloseDrumBtn')}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Action Buttons for Closed Drum */}
+                    {drum.status === 'CLOSED' && canOperate && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditDrumModal(drum)}
+                          className="rs-btn-secondary flex-1 min-h-[40px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                          <span>{t('lubEditDrumBtn')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void handleReopenDrum(drum)}
+                          className="rs-btn-secondary flex-1 min-h-[40px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-blue-700 dark:text-blue-300 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{t('lubReopenDrumBtn')}</span>
                         </button>
                       </div>
                     )}
@@ -887,42 +1236,93 @@ export function LubricantsView({
                     <th className="py-3 px-3 text-right whitespace-nowrap">{t('lubLogColValue')}</th>
                     <th className="py-3 px-3">{t('lubLogColRemarks')}</th>
                     <th className="py-3 pl-3 pr-5 whitespace-nowrap">{t('lubLogColIssuedBy')}</th>
+                    {canOperate && (
+                      <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap">{t('lubLogColActions')}</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {monthlyLogs.map((row) => (
-                    <tr key={row.id} className="rs-table-row">
-                      <td className="py-3 pl-5 pr-3 font-mono text-xs whitespace-nowrap text-slate-600 dark:text-slate-400">
-                        {row.date}
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <div className="font-mono text-xs font-bold text-blue-700 dark:text-blue-400">
-                          {row.containerId}
-                        </div>
-                        <div className="text-xs text-slate-700 dark:text-slate-300">
-                          {getDisplayOilGrade(row.oilGrade, language)}
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                        {row.vehicleOrJobCard}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono text-xs font-bold tabular-nums text-blue-700 dark:text-blue-400 whitespace-nowrap">
-                        {row.quantityLitres.toFixed(2)} {unitText(row.unitLabel)}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                        ₹{row.unitRate.toFixed(2)}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                        ₹{row.totalValue.toFixed(2)}
-                      </td>
-                      <td className="py-3 px-3 text-xs text-slate-600 dark:text-slate-400 max-w-[220px] truncate">
-                        {row.technicianRemarks || '—'}
-                      </td>
-                      <td className="py-3 pl-3 pr-5 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                        {row.issuedBy}
-                      </td>
-                    </tr>
-                  ))}
+                  {monthlyLogs.map((row) => {
+                    const parentDrum = drumById.get(row.drumId);
+                    return (
+                      <tr key={row.id} className="rs-table-row">
+                        <td className="py-3 pl-5 pr-3 font-mono text-xs whitespace-nowrap text-slate-600 dark:text-slate-400">
+                          {row.date}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <div className="font-mono text-xs font-bold text-blue-700 dark:text-blue-400">
+                            {row.containerId}
+                          </div>
+                          <div className="text-xs text-slate-700 dark:text-slate-300">
+                            {getDisplayOilGrade(row.oilGrade, language)}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                          {row.vehicleOrJobCard}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs font-bold tabular-nums text-blue-700 dark:text-blue-400 whitespace-nowrap">
+                          {row.quantityLitres.toFixed(2)} {unitText(row.unitLabel)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                          ₹{row.unitRate.toFixed(2)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                          ₹{row.totalValue.toFixed(2)}
+                        </td>
+                        <td className="py-3 px-3 text-xs text-slate-600 dark:text-slate-400 max-w-[220px] truncate">
+                          {row.technicianRemarks || '—'}
+                        </td>
+                        <td className="py-3 pl-3 pr-5 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                          {row.issuedBy}
+                        </td>
+                        {canOperate && (
+                          <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                            {parentDrum && (
+                              confirmDeleteLogKey === row.id ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteDispenseLog(parentDrum, row.id)}
+                                    className="px-2 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold"
+                                  >
+                                    {t('confirm')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteLogKey(null)}
+                                    className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px]"
+                                  >
+                                    {t('cancel')}
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditLogModal(parentDrum, row)}
+                                    aria-label={t('edit')}
+                                    title={t('edit')}
+                                    className="min-h-[32px] min-w-[32px] rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-50 dark:hover:bg-blue-950/40"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteLogKey(row.id)}
+                                    aria-label={t('delete')}
+                                    title={t('delete')}
+                                    className="min-h-[32px] min-w-[32px] rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -930,24 +1330,30 @@ export function LubricantsView({
         </section>
       )}
 
-      {/* Modal 1: Open / Register New Bulk Drum */}
+      {/* Modal 1: Open / Edit Bulk Drum */}
       {openModalVisible && (
         <div
           className="rs-modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/50"
           role="dialog"
           aria-modal="true"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !saving) setOpenModalVisible(false);
+            if (e.target === e.currentTarget && !saving) {
+              setOpenModalVisible(false);
+              setEditingDrum(null);
+            }
           }}
         >
           <div className="rs-modal-zoom rs-surface w-full sm:max-w-xl rounded-t-2xl sm:rounded-xl overflow-hidden max-h-[92vh] flex flex-col">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
-                {t('lubModalOpenTitle')}
+                {editingDrum ? t('lubModalEditTitle') : t('lubModalOpenTitle')}
               </h2>
               <button
                 type="button"
-                onClick={() => setOpenModalVisible(false)}
+                onClick={() => {
+                  setOpenModalVisible(false);
+                  setEditingDrum(null);
+                }}
                 aria-label={t('close')}
                 className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
               >
@@ -957,8 +1363,22 @@ export function LubricantsView({
 
             <form onSubmit={handleSubmitOpenDrum} className="p-5 space-y-4 overflow-y-auto">
               {openFormError && (
-                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
-                  {openFormError}
+                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300 space-y-2">
+                  <p>{openFormError}</p>
+                  {duplicateExistingDrum && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = duplicateExistingDrum;
+                        setOpenModalVisible(false);
+                        handleOpenEditDrumModal(target);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>{t('lubSwitchToExistingDrumBtn')}</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -976,7 +1396,9 @@ export function LubricantsView({
                         onClick={() => {
                           setOilGrade(preset.value);
                           setUnitLabel(preset.defaultUnit);
-                          setContainerId(suggestContainerId(preset.value, drums));
+                          if (!editingDrum) {
+                            setContainerId(suggestContainerId(preset.value, drums));
+                          }
                         }}
                         className={`px-2.5 py-1 rounded-md border text-xs font-medium transition-all duration-150 ${
                           selected
@@ -1023,9 +1445,20 @@ export function LubricantsView({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  {t('lubOptionalPartLabel')}
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t('lubOptionalPartLabel')}
+                  </label>
+                  {partNumberInput.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setPartNumberInput('')}
+                      className="text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    >
+                      {t('reset')}
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   maxLength={80}
@@ -1034,13 +1467,30 @@ export function LubricantsView({
                   placeholder={t('lubOptionalPartPlaceholder')}
                   className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm font-mono uppercase"
                 />
+                {matchedMasterPart && (
+                  <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+                    {matchedMasterPart.description}
+                    {typeof matchedMasterPart.unitPrice === 'number' && matchedMasterPart.unitPrice > 0
+                      ? ` · ₹${matchedMasterPart.unitPrice}`
+                      : ''}
+                  </p>
+                )}
                 {partSuggestions.length > 0 && (
                   <div className="mt-1 rs-surface rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden max-h-36 overflow-y-auto">
                     {partSuggestions.map((p) => (
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => setPartNumberInput(p.partNumber)}
+                        onClick={() => {
+                          setPartNumberInput(p.partNumber);
+                          if (
+                            typeof p.unitPrice === 'number' &&
+                            p.unitPrice > 0 &&
+                            (!unitRateInput || unitRateInput === '0')
+                          ) {
+                            setUnitRateInput(String(p.unitPrice));
+                          }
+                        }}
                         className="w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 border-b last:border-b-0 border-slate-100 dark:border-slate-800"
                       >
                         <span className="font-mono font-semibold text-blue-700 dark:text-blue-400">
@@ -1055,41 +1505,112 @@ export function LubricantsView({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end">
-                <div className="sm:col-span-2 space-y-1.5">
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {t('lubCapacityPresetsLabel')} *
-                  </label>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {PACK_CAPACITY_PRESETS.map((presetCap) => {
-                      const activeCap = Number(capacityInput) === presetCap;
-                      return (
-                        <button
-                          key={presetCap}
-                          type="button"
-                          onClick={() => setCapacityInput(String(presetCap))}
-                          className={`min-h-[36px] px-3 py-1 rounded-md border font-mono text-xs font-semibold transition-all duration-150 ${
-                            activeCap
-                              ? 'bg-blue-700 border-blue-700 text-white'
-                              : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          {presetCap} {unitText(unitLabel)}
-                        </button>
+              {editingDrum && (
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setCapacityEditMode('CAPACITY')}
+                    className={`min-h-[34px] px-2.5 rounded text-xs font-semibold transition-colors ${
+                      capacityEditMode === 'CAPACITY'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {t('lubEditByCapacityLabel')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const alreadyIssued = computeDrumMetrics(editingDrum).totalIssuedLitres;
+                      const currentCap = Number(capacityInput) || editingDrum.capacityLitres;
+                      setRemainingTargetInput(
+                        String(Math.max(0, roundLubricantQty(currentCap - alreadyIssued)))
                       );
-                    })}
+                      setCapacityEditMode('REMAINING');
+                    }}
+                    className={`min-h-[34px] px-2.5 rounded text-xs font-semibold transition-colors ${
+                      capacityEditMode === 'REMAINING'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {t('lubEditByRemainingLabel')}
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end">
+                {editingDrum && capacityEditMode === 'REMAINING' ? (
+                  <div className="sm:col-span-2 space-y-1.5">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      {t('lubRemainingTargetLabel')} ({unitText(unitLabel)}) *
+                    </label>
                     <input
                       type="number"
                       required
-                      min={0.1}
-                      step="0.1"
-                      value={capacityInput}
-                      onChange={(e) => setCapacityInput(e.target.value)}
-                      placeholder={t('lubCustomCapacityPlaceholder')}
-                      className="rs-input flex-1 min-w-[90px] min-h-[36px] px-2.5 py-1 rounded-md text-xs font-mono tabular-nums"
+                      min={0}
+                      step="any"
+                      value={remainingTargetInput}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setRemainingTargetInput(val);
+                        const num = Number(val);
+                        if (Number.isFinite(num) && num >= 0) {
+                          const issued = computeDrumMetrics(editingDrum).totalIssuedLitres;
+                          setCapacityInput(String(roundLubricantQty(issued + num)));
+                        }
+                      }}
+                      className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm font-mono tabular-nums"
                     />
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      {t('lubCurrentIssuedNotePrefix')}{' '}
+                      {computeDrumMetrics(editingDrum).totalIssuedLitres.toFixed(2)} {unitText(unitLabel)} ·{' '}
+                      {t('lubNewCapacityPreview')}:{' '}
+                      <strong>
+                        {roundLubricantQty(
+                          computeDrumMetrics(editingDrum).totalIssuedLitres +
+                            Math.max(0, Number(remainingTargetInput) || 0)
+                        ).toFixed(2)}{' '}
+                        {unitText(unitLabel)}
+                      </strong>
+                    </p>
                   </div>
-                </div>
+                ) : (
+                  <div className="sm:col-span-2 space-y-1.5">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      {t('lubCapacityPresetsLabel')} *
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {PACK_CAPACITY_PRESETS.map((presetCap) => {
+                        const activeCap = Number(capacityInput) === presetCap;
+                        return (
+                          <button
+                            key={presetCap}
+                            type="button"
+                            onClick={() => setCapacityInput(String(presetCap))}
+                            className={`min-h-[36px] px-3 py-1 rounded-md border font-mono text-xs font-semibold transition-all duration-150 ${
+                              activeCap
+                                ? 'bg-blue-700 border-blue-700 text-white'
+                                : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            {presetCap} {unitText(unitLabel)}
+                          </button>
+                        );
+                      })}
+                      <input
+                        type="number"
+                        required
+                        min={0.01}
+                        step="any"
+                        value={capacityInput}
+                        onChange={(e) => setCapacityInput(e.target.value)}
+                        placeholder={t('lubCustomCapacityPlaceholder')}
+                        className="rs-input flex-1 min-w-[90px] min-h-[36px] px-2.5 py-1 rounded-md text-xs font-mono tabular-nums"
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
@@ -1119,23 +1640,21 @@ export function LubricantsView({
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                     {t('lubRackBayLabel')} *
                   </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={40}
-                    list="lubricant-bay-suggestions"
-                    value={rackLocation}
-                    onChange={(e) => setRackLocation(e.target.value.toUpperCase())}
+                  <RackComboInput
+                    t={t}
+                    racks={bayRackOptions}
+                    selectedRackId={selectedRackId}
+                    rackText={rackLocation}
+                    onChange={({ rackId, rackText }) => {
+                      setSelectedRackId(rackId);
+                      setRackLocation(rackText);
+                    }}
+                    allowCreate={true}
+                    allowEmpty={false}
+                    required={true}
                     placeholder={t('lubRackBayPlaceholder')}
-                    className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm font-mono uppercase"
+                    ariaLabel={t('lubRackBayLabel')}
                   />
-                  <datalist id="lubricant-bay-suggestions">
-                    <option value="OIL-BAY-1" />
-                    <option value="OIL-BAY-2" />
-                    {racks.map((r) => (
-                      <option key={r.id} value={r.code} />
-                    ))}
-                  </datalist>
                 </div>
 
                 <div>
@@ -1158,18 +1677,72 @@ export function LubricantsView({
                   <input
                     type="number"
                     min={0}
-                    step="0.01"
+                    step="any"
                     value={unitRateInput}
                     onChange={(e) => setUnitRateInput(e.target.value)}
+                    placeholder="0"
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm font-mono tabular-nums"
                   />
                 </div>
               </div>
 
+              {editingDrum?.status === 'CLOSED' && (
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('lubActualLeftoverLabel')} ({unitText(unitLabel)})
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={editActualLeftoverInput}
+                        onChange={(e) => setEditActualLeftoverInput(e.target.value)}
+                        className="rs-input w-full min-h-[40px] px-3 py-2 rounded-lg text-sm font-mono tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('lubClosedDateLabel')}
+                      </label>
+                      <input
+                        type="date"
+                        value={editClosedDate}
+                        onChange={(e) => setEditClosedDate(e.target.value)}
+                        className="rs-input w-full min-h-[40px] px-3 py-2 rounded-lg text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      {t('lubClosingRemarksLabel')}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={240}
+                      value={editClosingRemarks}
+                      onChange={(e) => setEditClosingRemarks(e.target.value)}
+                      placeholder={t('lubClosingRemarksPlaceholder')}
+                      className="rs-input w-full min-h-[40px] px-3 py-2 rounded-lg text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {openFormError && (
+                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
+                  {openFormError}
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setOpenModalVisible(false)}
+                  onClick={() => {
+                    setOpenModalVisible(false);
+                    setEditingDrum(null);
+                  }}
                   className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium"
                 >
                   {t('cancel')}
@@ -1179,7 +1752,11 @@ export function LubricantsView({
                   disabled={saving}
                   className="rs-btn-primary min-h-[42px] px-5 py-2 rounded-xl text-xs sm:text-sm font-semibold disabled:opacity-50"
                 >
-                  {saving ? t('saving') : t('lubRegisterDrumSubmitBtn')}
+                  {saving
+                    ? t('saving')
+                    : editingDrum
+                      ? t('lubSaveDrumChangesBtn')
+                      : t('lubRegisterDrumSubmitBtn')}
                 </button>
               </div>
             </form>
@@ -1254,8 +1831,7 @@ export function LubricantsView({
                           type="number"
                           required
                           min={0.01}
-                          max={m.displayRemainingLitres}
-                          step="0.01"
+                          step="any"
                           value={dispenseQtyInput}
                           onChange={(e) => setDispenseQtyInput(e.target.value)}
                           className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm font-mono font-semibold tabular-nums"
@@ -1447,7 +2023,7 @@ export function LubricantsView({
                         type="number"
                         required
                         min={0}
-                        step="0.01"
+                        step="any"
                         value={actualLeftoverInput}
                         onChange={(e) => setActualLeftoverInput(e.target.value)}
                         className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm font-mono font-semibold tabular-nums"
@@ -1503,6 +2079,302 @@ export function LubricantsView({
                   </>
                 );
               })()}
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 4: Add Stock / Refill Active Drum */}
+      {addStockTarget && (
+        <div
+          className="rs-modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/50"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !saving) setAddStockTarget(null);
+          }}
+        >
+          <div className="rs-modal-zoom rs-surface w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+                  {t('lubModalAddStockTitle')}
+                </h2>
+                <p className="text-xs font-mono text-blue-700 dark:text-blue-400">
+                  {addStockTarget.containerId} · {getDisplayOilGrade(addStockTarget.oilGrade, language)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddStockTarget(null)}
+                aria-label={t('close')}
+                className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {(() => {
+              const m = computeDrumMetrics(addStockTarget);
+              const u = unitText(addStockTarget.unitLabel || 'L');
+              const parsedAdd = Math.max(0, roundLubricantQty(Number(addQtyInput) || 0));
+              const nextCap = roundLubricantQty(m.capacityLitres + parsedAdd);
+              const nextRem = roundLubricantQty(m.displayRemainingLitres + parsedAdd);
+
+              return (
+                <form onSubmit={handleSubmitAddStock} className="p-5 space-y-4 overflow-y-auto">
+                  {addStockError && (
+                    <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
+                      {addStockError}
+                    </div>
+                  )}
+
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs">
+                    <span className="text-slate-600 dark:text-slate-400">
+                      {t('lubRemainingLabel')}
+                    </span>
+                    <span className="font-mono font-bold tabular-nums text-blue-700 dark:text-blue-400">
+                      {m.displayRemainingLitres.toFixed(2)} / {m.capacityLitres.toFixed(2)} {u}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          {t('lubAddQtyLabel')} ({u}) *
+                        </label>
+                        <input
+                          type="number"
+                          required
+                          min={0.01}
+                          step="any"
+                          value={addQtyInput}
+                          onChange={(e) => setAddQtyInput(e.target.value)}
+                          className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm font-mono font-semibold tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          {t('date')} *
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={addStockDate}
+                          onChange={(e) => setAddStockDate(e.target.value)}
+                          className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[1, 5, 10, 20, 50, 210].map((step) => (
+                        <button
+                          key={step}
+                          type="button"
+                          onClick={() => handleQuickAddTopUpQty(step)}
+                          className="min-h-[34px] px-3 py-1 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 font-mono text-xs font-semibold transition-all duration-150 active:scale-95"
+                        >
+                          +{step} {u}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setAddQtyInput('0')}
+                        className="min-h-[34px] px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                      >
+                        {t('reset')}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('lubUnitRateInputLabel')}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={addStockRateInput}
+                        onChange={(e) => setAddStockRateInput(e.target.value)}
+                        placeholder={String(addStockTarget.unitRate || 0)}
+                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm font-mono tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {t('lubAddRemarksLabel')}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={200}
+                        value={addStockRemarks}
+                        onChange={(e) => setAddStockRemarks(e.target.value)}
+                        placeholder={t('lubAddRemarksPlaceholder')}
+                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
+                    <span>
+                      {t('lubNewCapacityPreview')}: <strong>{nextCap.toFixed(2)} {u}</strong>
+                    </span>
+                    <span>
+                      {t('lubNewRemainingPreview')}: <strong className="text-emerald-700 dark:text-emerald-400">{nextRem.toFixed(2)} {u}</strong>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setAddStockTarget(null)}
+                      className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium"
+                    >
+                      {t('cancel')}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="rs-btn-primary min-h-[42px] px-5 py-2 rounded-xl text-xs sm:text-sm font-semibold disabled:opacity-50"
+                    >
+                      {saving ? t('saving') : t('lubAddStockSubmitBtn')}
+                    </button>
+                  </div>
+                </form>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Modal 5: Edit Dispensing Entry */}
+      {editLogTarget && (
+        <div
+          className="rs-modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-slate-950/50"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !saving) setEditLogTarget(null);
+          }}
+        >
+          <div className="rs-modal-zoom rs-surface w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+                  {t('lubModalEditLogTitle')}
+                </h2>
+                <p className="text-xs font-mono text-blue-700 dark:text-blue-400">
+                  {editLogTarget.drum.containerId} · {getDisplayOilGrade(editLogTarget.drum.oilGrade, language)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditLogTarget(null)}
+                aria-label={t('close')}
+                className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitEditLog} className="p-5 space-y-4 overflow-y-auto">
+              {editLogError && (
+                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
+                  {editLogError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    {t('lubDispenseQtyLabel')} ({unitText(editLogTarget.log.unitLabel || 'L')}) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={0.01}
+                    step="any"
+                    value={editLogQtyInput}
+                    onChange={(e) => setEditLogQtyInput(e.target.value)}
+                    className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm font-mono font-semibold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    {t('date')} *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={editLogDate}
+                    onChange={(e) => setEditLogDate(e.target.value)}
+                    className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    {t('lubUnitRateInputLabel')}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={editLogRateInput}
+                    onChange={(e) => setEditLogRateInput(e.target.value)}
+                    className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm font-mono tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  {t('lubVehicleJcLabel')} *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  value={editLogVehicle}
+                  onChange={(e) => setEditLogVehicle(e.target.value.toUpperCase())}
+                  placeholder={t('lubVehicleJcPlaceholder')}
+                  className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm font-mono uppercase"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  {t('lubTechRemarksLabel')}
+                </label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={editLogRemarks}
+                  onChange={(e) => setEditLogRemarks(e.target.value)}
+                  placeholder={t('lubTechRemarksPlaceholder')}
+                  className="rs-input w-full min-h-[42px] px-3 py-2 rounded-lg text-sm"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEditLogTarget(null)}
+                  className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium"
+                >
+                  {t('cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rs-btn-primary min-h-[42px] px-5 py-2 rounded-xl text-xs sm:text-sm font-semibold disabled:opacity-50"
+                >
+                  {saving ? t('saving') : t('lubSaveDrumChangesBtn')}
+                </button>
+              </div>
             </form>
           </div>
         </div>
