@@ -1610,6 +1610,12 @@ export function InventoryView({
               })()}
             </form>
 
+            {formError && (
+              <div className="mx-5 mb-2 p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 break-words">
+                {formError}
+              </div>
+            )}
+
             <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 pb-safe flex justify-end gap-2.5">
               <button
                 type="button"

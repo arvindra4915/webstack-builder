@@ -415,6 +415,7 @@ export async function savePart(
   }
 ): Promise<string> {
   const orgId = resolveActorOrgId(actor);
+  const actorUid = auth.currentUser?.uid ?? actor.uid;
   const partNumber = sanitizePartNumber(input.partNumber);
   const description = sanitizeTextInput(input.description, { maxLength: 300 });
   const barcode = sanitizeTextInput(input.barcode, { maxLength: 120 });
@@ -548,6 +549,7 @@ export async function savePart(
           alternatePartNos,
           compatibleModels,
           sellingRate: deleteField(),
+          minStock: deleteField(),
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -567,7 +569,7 @@ export async function savePart(
           replacesPartNo,
           alternatePartNos,
           compatibleModels,
-          createdBy: actor.uid,
+          createdBy: actorUid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -594,7 +596,7 @@ export async function savePart(
             zone: '',
             notes: 'Auto-created during part entry',
             active: true,
-            createdBy: actor.uid,
+            createdBy: actorUid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -635,7 +637,7 @@ export async function savePart(
             locationId: deleteField(),
             locationCode: deleteField(),
             locationMinStock: deleteField(),
-            updatedBy: actor.uid,
+            updatedBy: actorUid,
             updatedAt: serverTimestamp(),
           });
 
@@ -660,7 +662,7 @@ export async function savePart(
                 ? `Deducted stock from Rack ${rackCode}`
                 : `Added stock to Rack ${rackCode}`
               ).slice(0, 300),
-              performedByUid: actor.uid,
+              performedByUid: actorUid,
               performedByName: (actor.displayName.trim() || actor.email || 'User').slice(0, 120),
               createdAt: serverTimestamp(),
             });
@@ -685,7 +687,7 @@ export async function savePart(
             totalOut: 0,
             currentBalance: openingQty,
             rackMinStock: rackMin,
-            updatedBy: actor.uid,
+            updatedBy: actorUid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -708,7 +710,7 @@ export async function savePart(
               newBalance: openingQty,
               referenceNo: 'OPENING-STOCK',
               remarks: `Opening stock in Rack ${rackCode}`.slice(0, 300),
-              performedByUid: actor.uid,
+              performedByUid: actorUid,
               performedByName: (actor.displayName.trim() || actor.email || 'User').slice(0, 120),
               createdAt: serverTimestamp(),
             });
@@ -737,7 +739,7 @@ export async function savePart(
             locationId: deleteField(),
             locationCode: deleteField(),
             locationMinStock: deleteField(),
-            updatedBy: actor.uid,
+            updatedBy: actorUid,
             updatedAt: serverTimestamp(),
           });
         }

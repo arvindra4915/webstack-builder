@@ -53,10 +53,10 @@ service cloud.firestore {
     function isOwnerEmail() {
       return isSignedIn() &&
         request.auth.token.email != null &&
-        (
-          request.auth.token.email == 'arvindrasolanki4915@gmail.com' ||
-          request.auth.token.email == 'arvindsolanki7746@gmail.com'
-        );
+        request.auth.token.email.lower() in [
+          'arvindrasolanki4915@gmail.com',
+          'arvindsolanki7746@gmail.com'
+        ];
     }
 
     // Prevents unverified email spoofing while allowing verified Google owner sign-in
