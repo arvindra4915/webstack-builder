@@ -13,7 +13,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/lib/barcodeParser.test.ts src/lib/cameraCleanup.test.ts src/lib/estimateCalculations.test.ts src/lib/multiTenant.test.ts src/lib/securityHardening.test.ts src/lib/stockLedger.test.ts src/lib/reorderPoUtils.test.ts src/lib/partLinkingUtils.test.ts src/lib/lubricantUtils.test.ts src/lib/fsnAgeingUtils.test.ts",
+    "test": "tsx --test src/lib/barcodeParser.test.ts src/lib/cameraCleanup.test.ts src/lib/estimateCalculations.test.ts src/lib/multiTenant.test.ts src/lib/securityHardening.test.ts src/lib/stockLedger.test.ts src/lib/reorderPoUtils.test.ts src/lib/partLinkingUtils.test.ts src/lib/lubricantUtils.test.ts src/lib/fsnAgeingUtils.test.ts src/lib/rackSelectionUtils.test.ts",
     "deploy": "wrangler deploy"
   },
   "dependencies": {

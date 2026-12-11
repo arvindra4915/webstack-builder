@@ -296,8 +296,10 @@ export interface StockOperationPayload {
   operation: 'IN' | 'OUT' | 'TRANSFER' | 'ADJUSTMENT';
   partId: string;
   rackId: string;
+  rackCode?: string;
   balanceId?: string;
   destinationRackId?: string;
+  destinationRackCode?: string;
   destinationBalanceId?: string;
   quantity: number;
   targetBalance?: number;

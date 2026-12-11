@@ -406,6 +406,7 @@ export async function savePart(
     alternatePartNos?: string[] | string;
     compatibleModels?: string;
     rackId?: string;
+    rackCode?: string;
     openingQuantity?: number;
     rackMinStock?: number;
     existingBalances?: StockBalance[];
@@ -439,12 +440,27 @@ export async function savePart(
   const rackMin =
     input.rackMinStock !== undefined ? Math.max(0, Number(input.rackMinStock) || 0) : 0;
 
+  const inputRackCode = sanitizeRackCode(input.rackCode ?? '');
+  let resolvedRackId = (input.rackId ?? '').trim();
+
   const partId = input.id ?? makeOrgScopedId(orgId, 'part', partNumber);
   const path = `parts/${partId}`;
 
   try {
     let createdPart = false;
     let addedRackCode = '';
+
+    if (!resolvedRackId && inputRackCode) {
+      const matchedRacksSnap = await getDocs(
+        query(
+          collection(db, 'racks'),
+          where('workspaceId', '==', orgId),
+          where('code', '==', inputRackCode)
+        )
+      );
+      resolvedRackId =
+        matchedRacksSnap.docs[0]?.id ?? makeOrgScopedId(orgId, 'rack', inputRackCode);
+    }
 
     // Pre-fetch any leftover orphaned stockBalances for this deterministic partId inside caller's store
     const existingPartBalancesSnap = await getDocs(
@@ -466,12 +482,12 @@ export async function savePart(
       let balRef = null;
       let targetBalId = '';
 
-      if (input.rackId) {
-        rackRef = doc(db, 'racks', input.rackId);
+      if (resolvedRackId) {
+        rackRef = doc(db, 'racks', resolvedRackId);
         const existingMatch = input.existingBalances
-          ? findBalanceForPartAndRack(input.existingBalances, partId, input.rackId)
+          ? findBalanceForPartAndRack(input.existingBalances, partId, resolvedRackId)
           : null;
-        targetBalId = existingMatch?.id ?? makeBalanceId(partId, input.rackId);
+        targetBalId = existingMatch?.id ?? makeBalanceId(partId, resolvedRackId);
         balRef = doc(db, 'stockBalances', targetBalId);
       }
 
@@ -492,7 +508,7 @@ export async function savePart(
         throw new BusinessRuleError('INVALID_INPUT', 'Cross-store part access denied.');
       }
 
-      if (input.rackId && (!rackSnap || !rackSnap.exists())) {
+      if (resolvedRackId && (!rackSnap || !rackSnap.exists()) && !inputRackCode) {
         throw new BusinessRuleError('INVALID_INPUT', 'Selected Rack Number does not exist.');
       }
       if (rackSnap && rackSnap.exists() && String(rackSnap.data().workspaceId ?? '') !== orgId) {
@@ -558,10 +574,29 @@ export async function savePart(
         }
       }
 
-      // 2. Initialize or add Opening Quantity into selected Rack Number
-      if (input.rackId && rackSnap && rackSnap.exists() && balRef) {
-        const rackData = rackSnap.data();
-        const rackCode = String(rackData.code ?? '').slice(0, 40);
+      // 2. Initialize or add Opening Quantity into selected Rack Number (auto-creating Rack if new)
+      if (resolvedRackId && balRef) {
+        let rackCode = inputRackCode;
+        if (rackSnap && rackSnap.exists()) {
+          const rackData = rackSnap.data();
+          rackCode = String(rackData.code ?? inputRackCode).slice(0, 40);
+        } else if (inputRackCode && rackRef) {
+          rackCode = inputRackCode;
+          tx.set(rackRef, {
+            workspaceId: orgId,
+            organizationId: orgId,
+            code: inputRackCode,
+            name: inputRackCode,
+            zone: '',
+            notes: 'Auto-created during part entry',
+            active: true,
+            createdBy: actor.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          throw new BusinessRuleError('INVALID_INPUT', 'Selected Rack Number does not exist.');
+        }
         addedRackCode = rackCode;
 
         if (balSnap && balSnap.exists()) {
@@ -602,7 +637,7 @@ export async function savePart(
               partId,
               partNumber,
               partDescription: description,
-              rackId: input.rackId,
+              rackId: resolvedRackId,
               rackCode,
               counterpartRackCode: '',
               quantity: openingQty,
@@ -623,7 +658,7 @@ export async function savePart(
             partNumber,
             partDescription: description,
             barcode,
-            rackId: input.rackId,
+            rackId: resolvedRackId,
             rackCode,
             totalIn: openingQty,
             totalOut: 0,
@@ -644,7 +679,7 @@ export async function savePart(
               partId,
               partNumber,
               partDescription: description,
-              rackId: input.rackId,
+              rackId: resolvedRackId,
               rackCode,
               counterpartRackCode: '',
               quantity: openingQty,
@@ -1161,16 +1196,24 @@ export async function executeAtomicStockOperation(
   const orgId = resolveActorOrgId(actor);
   const referenceNo = sanitizeTextInput(payload.referenceNo, { maxLength: 80 });
   const remarks = sanitizeTextInput(payload.remarks, { maxLength: 300 });
+  const cleanSrcRackCode = sanitizeRackCode(payload.rackCode ?? '');
+  const cleanDstRackCode = sanitizeRackCode(payload.destinationRackCode ?? '');
 
-  if (!payload.partId || !payload.rackId) {
+  if (!payload.partId || (!payload.rackId && !cleanSrcRackCode)) {
     throw new BusinessRuleError('INVALID_INPUT', 'Part and Rack Number are required.');
   }
 
+  let effectiveRackId = (payload.rackId ?? '').trim();
+  let effectiveDestRackId = (payload.destinationRackId ?? '').trim();
+
   if (payload.operation === 'TRANSFER') {
-    if (!payload.destinationRackId) {
+    if (!effectiveDestRackId && !cleanDstRackCode) {
       throw new BusinessRuleError('INVALID_INPUT', 'Destination Rack Number is required.');
     }
-    if (payload.rackId === payload.destinationRackId) {
+    if (
+      (effectiveRackId && effectiveDestRackId && effectiveRackId === effectiveDestRackId) ||
+      (cleanSrcRackCode && cleanDstRackCode && cleanSrcRackCode === cleanDstRackCode)
+    ) {
       throw new BusinessRuleError(
         'SAME_RACK',
         'Source and destination Rack Numbers must be different.'
@@ -1195,10 +1238,41 @@ export async function executeAtomicStockOperation(
   let skippedDuplicate = false;
 
   try {
+    if (!effectiveRackId && cleanSrcRackCode) {
+      const matchedSrcSnap = await getDocs(
+        query(
+          collection(db, 'racks'),
+          where('workspaceId', '==', orgId),
+          where('code', '==', cleanSrcRackCode)
+        )
+      );
+      effectiveRackId =
+        matchedSrcSnap.docs[0]?.id ?? makeOrgScopedId(orgId, 'rack', cleanSrcRackCode);
+    }
+
+    if (payload.operation === 'TRANSFER' && !effectiveDestRackId && cleanDstRackCode) {
+      const matchedDstSnap = await getDocs(
+        query(
+          collection(db, 'racks'),
+          where('workspaceId', '==', orgId),
+          where('code', '==', cleanDstRackCode)
+        )
+      );
+      effectiveDestRackId =
+        matchedDstSnap.docs[0]?.id ?? makeOrgScopedId(orgId, 'rack', cleanDstRackCode);
+    }
+
+    if (payload.operation === 'TRANSFER' && effectiveRackId === effectiveDestRackId) {
+      throw new BusinessRuleError(
+        'SAME_RACK',
+        'Source and destination Rack Numbers must be different.'
+      );
+    }
+
     await runTransaction(db, async (tx) => {
       const partRef = doc(db, 'parts', payload.partId);
-      const srcRackRef = doc(db, 'racks', payload.rackId);
-      const srcBalId = payload.balanceId ?? makeBalanceId(payload.partId, payload.rackId);
+      const srcRackRef = doc(db, 'racks', effectiveRackId);
+      const srcBalId = payload.balanceId ?? makeBalanceId(payload.partId, effectiveRackId);
       const srcBalRef = doc(db, 'stockBalances', srcBalId);
 
       const primaryMoveId =
@@ -1220,21 +1294,26 @@ export async function executeAtomicStockOperation(
         tx.get(srcBalRef),
       ]);
 
-      if (!partSnap.exists() || !srcRackSnap.exists()) {
+      if (!partSnap.exists()) {
+        throw new BusinessRuleError('INVALID_INPUT', 'Part or Rack Number does not exist.');
+      }
+
+      const canAutoCreateSrcRack = payload.operation === 'IN' && Boolean(cleanSrcRackCode);
+      if (!srcRackSnap.exists() && !canAutoCreateSrcRack) {
         throw new BusinessRuleError('INVALID_INPUT', 'Part or Rack Number does not exist.');
       }
 
       const partData = partSnap.data();
-      const srcRackData = srcRackSnap.data();
-
-      if (
-        String(partData.workspaceId ?? '') !== orgId ||
-        String(srcRackData.workspaceId ?? '') !== orgId
-      ) {
+      if (String(partData.workspaceId ?? '') !== orgId) {
+        throw new BusinessRuleError('INVALID_INPUT', 'Cross-store stock operation denied.');
+      }
+      if (srcRackSnap.exists() && String(srcRackSnap.data().workspaceId ?? '') !== orgId) {
         throw new BusinessRuleError('INVALID_INPUT', 'Cross-store stock operation denied.');
       }
 
-      const srcRackCode = String(srcRackData.code ?? '').slice(0, 40);
+      const srcRackCode = srcRackSnap.exists()
+        ? String(srcRackSnap.data().code ?? cleanSrcRackCode).slice(0, 40)
+        : cleanSrcRackCode;
       const prevSrcBal = srcBalSnap.exists() ? Number(srcBalSnap.data().currentBalance) || 0 : 0;
       const prevSrcIn = srcBalSnap.exists() ? Number(srcBalSnap.data().totalIn) || 0 : 0;
       const prevSrcOut = srcBalSnap.exists() ? Number(srcBalSnap.data().totalOut) || 0 : 0;
@@ -1243,10 +1322,10 @@ export async function executeAtomicStockOperation(
         : Math.max(0, Number(payload.rackMinStock) || 0);
 
       if (payload.operation === 'TRANSFER') {
-        const dstRackRef = doc(db, 'racks', payload.destinationRackId!);
+        const dstRackRef = doc(db, 'racks', effectiveDestRackId);
         const dstBalId =
           payload.destinationBalanceId ??
-          makeBalanceId(payload.partId, payload.destinationRackId!);
+          makeBalanceId(payload.partId, effectiveDestRackId);
         const dstBalRef = doc(db, 'stockBalances', dstBalId);
         const dstMoveId = `${payload.idempotencyKey}_in`.slice(0, 120);
         const dstMoveRef = doc(db, 'movements', dstMoveId);
@@ -1262,12 +1341,11 @@ export async function executeAtomicStockOperation(
           return;
         }
 
-        if (!dstRackSnap.exists()) {
+        if (!dstRackSnap.exists() && !cleanDstRackCode) {
           throw new BusinessRuleError('INVALID_INPUT', 'Destination Rack Number does not exist.');
         }
 
-        const dstRackData = dstRackSnap.data();
-        if (String(dstRackData.workspaceId ?? '') !== orgId) {
+        if (dstRackSnap.exists() && String(dstRackSnap.data().workspaceId ?? '') !== orgId) {
           throw new BusinessRuleError('INVALID_INPUT', 'Cross-store transfer denied.');
         }
 
@@ -1278,7 +1356,9 @@ export async function executeAtomicStockOperation(
           );
         }
 
-        const dstRackCode = String(dstRackData.code ?? '').slice(0, 40);
+        const dstRackCode = dstRackSnap.exists()
+          ? String(dstRackSnap.data().code ?? cleanDstRackCode).slice(0, 40)
+          : cleanDstRackCode;
         const prevDstBal = dstBalSnap.exists() ? Number(dstBalSnap.data().currentBalance) || 0 : 0;
         const prevDstIn = dstBalSnap.exists() ? Number(dstBalSnap.data().totalIn) || 0 : 0;
         const prevDstOut = dstBalSnap.exists() ? Number(dstBalSnap.data().totalOut) || 0 : 0;
@@ -1289,6 +1369,21 @@ export async function executeAtomicStockOperation(
         const nextSrcBal = prevSrcBal - payload.quantity;
         const nextDstBal = prevDstBal + payload.quantity;
         const transferGroupId = payload.idempotencyKey.slice(0, 120);
+
+        if (!dstRackSnap.exists() && cleanDstRackCode) {
+          tx.set(dstRackRef, {
+            workspaceId: orgId,
+            organizationId: orgId,
+            code: cleanDstRackCode,
+            name: cleanDstRackCode,
+            zone: '',
+            notes: 'Auto-created during Stock Transfer',
+            active: true,
+            createdBy: actor.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
 
         // Update source balance
         tx.update(srcBalRef, {
@@ -1334,7 +1429,7 @@ export async function executeAtomicStockOperation(
             partNumber: String(partData.partNumber).slice(0, 80),
             partDescription: String(partData.description).slice(0, 300),
             barcode: String(partData.barcode ?? '').slice(0, 120),
-            rackId: payload.destinationRackId!,
+            rackId: effectiveDestRackId,
             rackCode: dstRackCode,
             totalIn: payload.quantity,
             totalOut: 0,
@@ -1356,7 +1451,7 @@ export async function executeAtomicStockOperation(
           partId: payload.partId,
           partNumber: String(partData.partNumber).slice(0, 80),
           partDescription: String(partData.description).slice(0, 300),
-          rackId: payload.rackId,
+          rackId: effectiveRackId,
           rackCode: srcRackCode,
           counterpartRackCode: dstRackCode,
           quantity: payload.quantity,
@@ -1365,7 +1460,7 @@ export async function executeAtomicStockOperation(
           referenceNo,
           remarks,
           performedByUid: actor.uid,
-          performedByName: actor.displayName.slice(0, 120),
+          performedByName: (actor.displayName.trim() || actor.email || 'User').slice(0, 120),
           createdAt: serverTimestamp(),
         });
 
@@ -1378,7 +1473,7 @@ export async function executeAtomicStockOperation(
           partId: payload.partId,
           partNumber: String(partData.partNumber).slice(0, 80),
           partDescription: String(partData.description).slice(0, 300),
-          rackId: payload.destinationRackId!,
+          rackId: effectiveDestRackId,
           rackCode: dstRackCode,
           counterpartRackCode: srcRackCode,
           quantity: payload.quantity,
@@ -1387,7 +1482,7 @@ export async function executeAtomicStockOperation(
           referenceNo,
           remarks,
           performedByUid: actor.uid,
-          performedByName: actor.displayName.slice(0, 120),
+          performedByName: (actor.displayName.trim() || actor.email || 'User').slice(0, 120),
           createdAt: serverTimestamp(),
         });
         return;
@@ -1429,6 +1524,21 @@ export async function executeAtomicStockOperation(
           ? Math.max(0, Number(payload.rackMinStock) || 0)
           : prevSrcMin;
 
+      if (!srcRackSnap.exists() && canAutoCreateSrcRack) {
+        tx.set(srcRackRef, {
+          workspaceId: orgId,
+          organizationId: orgId,
+          code: cleanSrcRackCode,
+          name: cleanSrcRackCode,
+          zone: '',
+          notes: 'Auto-created during Stock IN',
+          active: true,
+          createdBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
       if (srcBalSnap.exists()) {
         tx.update(srcBalRef, {
           organizationId: orgId,
@@ -1454,7 +1564,7 @@ export async function executeAtomicStockOperation(
           partNumber: String(partData.partNumber).slice(0, 80),
           partDescription: String(partData.description).slice(0, 300),
           barcode: String(partData.barcode ?? '').slice(0, 120),
-          rackId: payload.rackId,
+          rackId: effectiveRackId,
           rackCode: srcRackCode,
           totalIn: nextIn,
           totalOut: nextOut,
@@ -1475,7 +1585,7 @@ export async function executeAtomicStockOperation(
         partId: payload.partId,
         partNumber: String(partData.partNumber).slice(0, 80),
         partDescription: String(partData.description).slice(0, 300),
-        rackId: payload.rackId,
+        rackId: effectiveRackId,
         rackCode: srcRackCode,
         counterpartRackCode: '',
         quantity: moveQty,
@@ -1484,7 +1594,7 @@ export async function executeAtomicStockOperation(
         referenceNo,
         remarks,
         performedByUid: actor.uid,
-        performedByName: actor.displayName.slice(0, 120),
+        performedByName: (actor.displayName.trim() || actor.email || 'User').slice(0, 120),
         createdAt: serverTimestamp(),
       });
     });

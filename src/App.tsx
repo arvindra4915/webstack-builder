@@ -1728,6 +1728,7 @@ export default function App() {
     unitPrice?: number;
     lastIssuedDate?: string;
     rackId?: string;
+    rackCode?: string;
     openingQuantity?: number;
     rackMinStock?: number;
     idempotencyKey?: string;

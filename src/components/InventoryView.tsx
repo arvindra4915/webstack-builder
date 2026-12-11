@@ -21,6 +21,8 @@ import {
   BarcodeScannerModal,
   type ScannedBarcodePayload,
 } from './BarcodeScannerModal.tsx';
+import { RackComboInput } from './RackComboInput.tsx';
+import { resolveRackSelection } from '../lib/rackSelectionUtils.ts';
 import type {
   Language,
   Part,
@@ -56,6 +58,7 @@ interface InventoryViewProps {
     alternatePartNos?: string[] | string;
     compatibleModels?: string;
     rackId?: string;
+    rackCode?: string;
     openingQuantity?: number;
     rackMinStock?: number;
     idempotencyKey?: string;
@@ -111,6 +114,7 @@ export function InventoryView({
   const [alternatePartNosText, setAlternatePartNosText] = useState('');
   const [compatibleModels, setCompatibleModels] = useState('');
   const [selectedRackId, setSelectedRackId] = useState('');
+  const [rackText, setRackText] = useState('');
   const [openingQuantity, setOpeningQuantity] = useState('0');
   const [rackMinStock, setRackMinStock] = useState('0');
   const [submitKey, setSubmitKey] = useState(() => makeIdempotencyKey('open'));
@@ -226,7 +230,9 @@ export function InventoryView({
     setReplacesPartNo('');
     setAlternatePartNosText('');
     setCompatibleModels('');
-    setSelectedRackId(activeRacks[0]?.id ?? '');
+    const defaultRack = activeRacks[0] ?? null;
+    setSelectedRackId(defaultRack?.id ?? '');
+    setRackText(defaultRack?.code ?? '');
     setOpeningQuantity('0');
     setRackMinStock('0');
     setSubmitKey(makeIdempotencyKey('open'));
@@ -258,6 +264,7 @@ export function InventoryView({
     setAlternatePartNosText(formatAlternatePartNos(part.alternatePartNos));
     setCompatibleModels(part.compatibleModels ?? '');
     setSelectedRackId('');
+    setRackText('');
     setOpeningQuantity('0');
     setRackMinStock('0');
     setSubmitKey(makeIdempotencyKey('open'));
@@ -291,7 +298,9 @@ export function InventoryView({
     setReplacesPartNo(part.replacesPartNo ?? '');
     setAlternatePartNosText(formatAlternatePartNos(part.alternatePartNos));
     setCompatibleModels(part.compatibleModels ?? '');
-    setSelectedRackId(unstockedRack?.id ?? activeRacks[0]?.id ?? '');
+    const defaultRack = unstockedRack ?? activeRacks[0] ?? null;
+    setSelectedRackId(defaultRack?.id ?? '');
+    setRackText(defaultRack?.code ?? '');
     setOpeningQuantity('1');
     setRackMinStock('0');
     setSubmitKey(makeIdempotencyKey('open'));
@@ -429,13 +438,24 @@ export function InventoryView({
       return;
     }
 
+    const resolvedRack =
+      modalMode !== 'edit'
+        ? resolveRackSelection({
+            inputText: rackText,
+            selectedRackId,
+            racks,
+            allowCreate: true,
+          })
+        : null;
+    const hasTargetRack = Boolean(resolvedRack);
+
     const qtyNum = Number(openingQuantity);
-    if (modalMode !== 'edit' && selectedRackId && (Number.isNaN(qtyNum) || qtyNum < 0)) {
+    if (modalMode !== 'edit' && hasTargetRack && (Number.isNaN(qtyNum) || qtyNum < 0)) {
       setFormError(t('errInvalidQuantity'));
       return;
     }
 
-    if (modalMode === 'add_to_rack' && !selectedRackId) {
+    if (modalMode === 'add_to_rack' && !resolvedRack) {
       setFormError(t('errMissingFields'));
       return;
     }
@@ -455,13 +475,10 @@ export function InventoryView({
         replacesPartNo,
         alternatePartNos: alternatePartNosText,
         compatibleModels,
-        rackId: modalMode !== 'edit' && selectedRackId ? selectedRackId : undefined,
-        openingQuantity:
-          modalMode !== 'edit' && selectedRackId ? Math.max(0, qtyNum || 0) : undefined,
-        rackMinStock:
-          modalMode !== 'edit' && selectedRackId
-            ? Math.max(0, Number(rackMinStock) || 0)
-            : undefined,
+        rackId: hasTargetRack && resolvedRack?.rackId ? resolvedRack.rackId : undefined,
+        rackCode: hasTargetRack ? resolvedRack?.rackCode : undefined,
+        openingQuantity: hasTargetRack ? Math.max(0, qtyNum || 0) : undefined,
+        rackMinStock: hasTargetRack ? Math.max(0, Number(rackMinStock) || 0) : undefined,
         idempotencyKey: submitKey,
       });
       setPartModalOpen(false);
@@ -1289,22 +1306,20 @@ export function InventoryView({
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                         {t('rackNumber')}
                       </label>
-                      <select
+                      <RackComboInput
+                        t={t}
+                        racks={activeRacks}
+                        selectedRackId={selectedRackId}
+                        rackText={rackText}
+                        allowCreate={true}
+                        allowEmpty={modalMode === 'add'}
                         required={modalMode === 'add_to_rack'}
-                        value={selectedRackId}
-                        onChange={(e) => setSelectedRackId(e.target.value)}
-                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono"
-                      >
-                        {modalMode === 'add' && (
-                          <option value="">{t('noRackSelectedOption')}</option>
-                        )}
-                        {activeRacks.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.code}
-                            {r.name && r.name !== r.code ? ` — ${r.name}` : ''}
-                          </option>
-                        ))}
-                      </select>
+                        ariaLabel={t('rackNumber')}
+                        onChange={({ rackId, rackText: nextText }) => {
+                          setSelectedRackId(rackId);
+                          setRackText(nextText);
+                        }}
+                      />
                     </div>
 
                     <div>
@@ -1315,7 +1330,7 @@ export function InventoryView({
                         type="number"
                         min={0}
                         step="any"
-                        disabled={!selectedRackId}
+                        disabled={!selectedRackId && !rackText.trim()}
                         value={openingQuantity}
                         onChange={(e) => setOpeningQuantity(e.target.value)}
                         className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums disabled:opacity-50"
@@ -1330,7 +1345,7 @@ export function InventoryView({
                         type="number"
                         min={0}
                         step="any"
-                        disabled={!selectedRackId}
+                        disabled={!selectedRackId && !rackText.trim()}
                         value={rackMinStock}
                         onChange={(e) => setRackMinStock(e.target.value)}
                         className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums disabled:opacity-50"

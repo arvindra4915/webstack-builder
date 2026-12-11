@@ -12,6 +12,8 @@ import {
   resolveSupersessionInfo,
 } from '../lib/partLinkingUtils.ts';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
+import { RackComboInput } from './RackComboInput.tsx';
+import { resolveRackSelection } from '../lib/rackSelectionUtils.ts';
 import type {
   Language,
   Part,
@@ -64,7 +66,9 @@ export function StockOperationsView({
   const [partId, setPartId] = useState('');
   const [partInput, setPartInput] = useState('');
   const [rackId, setRackId] = useState('');
+  const [rackText, setRackText] = useState('');
   const [destRackId, setDestRackId] = useState('');
+  const [destRackText, setDestRackText] = useState('');
   const [quantity, setQuantity] = useState('1');
   const [targetBalance, setTargetBalance] = useState('0');
   const [rackMinStock, setRackMinStock] = useState('');
@@ -77,8 +81,14 @@ export function StockOperationsView({
     if (!preset) return;
     setOperation(preset.operation);
     setPartId(preset.partId);
-    if (preset.rackId) setRackId(preset.rackId);
-  }, [preset]);
+    if (preset.rackId) {
+      setRackId(preset.rackId);
+      const presetRack = racks.find((r) => r.id === preset.rackId);
+      if (presetRack) {
+        setRackText(presetRack.code);
+      }
+    }
+  }, [preset, racks]);
 
   const activeRacks = useMemo(() => racks.filter((r) => r.active), [racks]);
   const selectedPart = useMemo(() => parts.find((p) => p.id === partId), [parts, partId]);
@@ -123,9 +133,40 @@ export function StockOperationsView({
     setPartInput(targetPart.partNumber);
     if (preferredRackId) {
       setRackId(preferredRackId);
+      const matched = racks.find((r) => r.id === preferredRackId);
+      if (matched) setRackText(matched.code);
     }
     setError(null);
   };
+
+  // Sync newly created racks back to rackId/destRackId once Firestore streams them
+  useEffect(() => {
+    if (!rackId && rackText.trim()) {
+      const m = resolveRackSelection({
+        inputText: rackText,
+        racks,
+        allowCreate: false,
+      });
+      if (m?.rackId) setRackId(m.rackId);
+    }
+    if (!destRackId && destRackText.trim()) {
+      const m = resolveRackSelection({
+        inputText: destRackText,
+        racks,
+        allowCreate: false,
+      });
+      if (m?.rackId) setDestRackId(m.rackId);
+    }
+  }, [racks, rackId, rackText, destRackId, destRackText]);
+
+  const partBalanceByRackId = useMemo(() => {
+    if (!partId) return undefined;
+    const map = new Map<string, number>();
+    for (const b of balancesByPart.get(partId) ?? []) {
+      map.set(b.rackId, b.currentBalance);
+    }
+    return map;
+  }, [partId, balancesByPart]);
 
   const srcBalance = useMemo(() => {
     if (!partId || !rackId) return null;
@@ -171,13 +212,27 @@ export function StockOperationsView({
       }
     }
 
-    if (!resolvedPartId || !rackId) {
-      setError(t('errMissingFields'));
+    const resolvedSrcRack = resolveRackSelection({
+      inputText: rackText,
+      selectedRackId: rackId,
+      racks,
+      allowCreate: operation === 'IN',
+    });
+
+    if (!resolvedPartId || !resolvedSrcRack) {
+      setError(
+        !resolvedPartId || !rackText.trim()
+          ? t('errMissingFields')
+          : t('errRackNotFound')
+      );
       return;
     }
 
+    const effectiveSrcBal = resolvedSrcRack.rackId
+      ? findBalanceForPartAndRack(balances, resolvedPartId, resolvedSrcRack.rackId)
+      : null;
     const qtyNum = Number(quantity);
-    const currentAvail = srcBalance?.currentBalance ?? 0;
+    const currentAvail = effectiveSrcBal?.currentBalance ?? 0;
 
     if (operation === 'IN' || operation === 'OUT' || operation === 'TRANSFER') {
       if (Number.isNaN(qtyNum) || qtyNum <= 0) {
@@ -193,29 +248,50 @@ export function StockOperationsView({
       }
     }
 
+    let resolvedDstRack = null;
     if (operation === 'TRANSFER') {
-      if (!destRackId) {
+      if (!destRackText.trim() && !destRackId) {
         setError(t('errMissingFields'));
         return;
       }
-      if (rackId === destRackId) {
+      resolvedDstRack = resolveRackSelection({
+        inputText: destRackText,
+        selectedRackId: destRackId,
+        racks,
+        allowCreate: true,
+      });
+      if (!resolvedDstRack) {
+        setError(t('errMissingFields'));
+        return;
+      }
+      if (
+        (resolvedSrcRack.rackId &&
+          resolvedDstRack.rackId &&
+          resolvedSrcRack.rackId === resolvedDstRack.rackId) ||
+        resolvedSrcRack.rackCode === resolvedDstRack.rackCode
+      ) {
         setError(t('errSameRack'));
         return;
       }
     }
 
+    const effectiveDstBal =
+      operation === 'TRANSFER' && resolvedDstRack?.rackId
+        ? findBalanceForPartAndRack(balances, resolvedPartId, resolvedDstRack.rackId)
+        : null;
+
     const idempotencyKey = makeIdempotencyKey('tx');
-    const srcRack = racks.find((r) => r.id === rackId);
-    const dstRack = racks.find((r) => r.id === destRackId);
 
     const payload: StockOperationPayload = {
       idempotencyKey,
       operation,
-      partId,
-      rackId,
-      balanceId: srcBalance?.id,
-      destinationRackId: operation === 'TRANSFER' ? destRackId : undefined,
-      destinationBalanceId: operation === 'TRANSFER' ? dstBalance?.id : undefined,
+      partId: resolvedPartId,
+      rackId: resolvedSrcRack.rackId,
+      rackCode: resolvedSrcRack.rackCode,
+      balanceId: effectiveSrcBal?.id,
+      destinationRackId: operation === 'TRANSFER' ? resolvedDstRack?.rackId : undefined,
+      destinationRackCode: operation === 'TRANSFER' ? resolvedDstRack?.rackCode : undefined,
+      destinationBalanceId: operation === 'TRANSFER' ? effectiveDstBal?.id : undefined,
       quantity: operation === 'ADJUSTMENT' ? Number(targetBalance) - currentAvail : qtyNum,
       targetBalance:
         operation === 'ADJUSTMENT' ? Math.max(0, Number(targetBalance) || 0) : undefined,
@@ -229,8 +305,8 @@ export function StockOperationsView({
 
     const summaryLabel =
       operation === 'TRANSFER'
-        ? `${selectedPart?.partNumber ?? partId} (${qtyNum}) ${srcRack?.code} → ${dstRack?.code}`
-        : `${operation} · ${selectedPart?.partNumber ?? partId} (${operation === 'ADJUSTMENT' ? `= ${targetBalance}` : qtyNum}) @ ${srcRack?.code}`;
+        ? `${selectedPart?.partNumber ?? resolvedPartId} (${qtyNum}) ${resolvedSrcRack.rackCode} → ${resolvedDstRack?.rackCode ?? ''}`
+        : `${operation} · ${selectedPart?.partNumber ?? resolvedPartId} (${operation === 'ADJUSTMENT' ? `= ${targetBalance}` : qtyNum}) @ ${resolvedSrcRack.rackCode}`;
 
     try {
       await onExecute(payload, summaryLabel);
@@ -474,20 +550,23 @@ export function StockOperationsView({
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               {operation === 'TRANSFER' ? t('sourceRack') : t('selectRack')}
             </label>
-            <select
-              required
-              value={rackId}
-              onChange={(e) => setRackId(e.target.value)}
-              className="rs-input w-full min-h-[44px] px-3 py-2 rounded-xl text-sm font-mono"
-            >
-              <option value="">{t('selectRack')}</option>
-              {activeRacks.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.code}
-                  {r.name && r.name !== r.code ? ` — ${r.name}` : ''}
-                </option>
-              ))}
-            </select>
+            <RackComboInput
+              t={t}
+              racks={activeRacks}
+              selectedRackId={rackId}
+              rackText={rackText}
+              allowCreate={operation === 'IN'}
+              allowEmpty={false}
+              required={true}
+              balanceByRackId={partBalanceByRackId}
+              unitLabel={selectedPart?.unit ?? ''}
+              minHeightClass="min-h-[44px]"
+              ariaLabel={operation === 'TRANSFER' ? t('sourceRack') : t('selectRack')}
+              onChange={({ rackId: nextId, rackText: nextText }) => {
+                setRackId(nextId);
+                setRackText(nextText);
+              }}
+            />
           </div>
 
           {operation === 'TRANSFER' && (
@@ -495,28 +574,31 @@ export function StockOperationsView({
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 {t('destRack')}
               </label>
-              <select
-                required
-                value={destRackId}
-                onChange={(e) => setDestRackId(e.target.value)}
-                className="rs-input w-full min-h-[44px] px-3 py-2 rounded-xl text-sm font-mono"
-              >
-                <option value="">{t('selectRack')}</option>
-                {activeRacks.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.code}
-                    {r.name && r.name !== r.code ? ` — ${r.name}` : ''}
-                  </option>
-                ))}
-              </select>
+              <RackComboInput
+                t={t}
+                racks={activeRacks}
+                selectedRackId={destRackId}
+                rackText={destRackText}
+                allowCreate={true}
+                allowEmpty={false}
+                required={true}
+                balanceByRackId={partBalanceByRackId}
+                unitLabel={selectedPart?.unit ?? ''}
+                minHeightClass="min-h-[44px]"
+                ariaLabel={t('destRack')}
+                onChange={({ rackId: nextId, rackText: nextText }) => {
+                  setDestRackId(nextId);
+                  setDestRackText(nextText);
+                }}
+              />
             </div>
           )}
         </div>
 
         {/* Live Balance Readouts */}
-        {partId && rackId && (
+        {partId && (rackId || rackText.trim()) && (
           <div
-            className={`grid grid-cols-1 ${operation === 'TRANSFER' && destRackId ? 'sm:grid-cols-2' : ''} gap-3`}
+            className={`grid grid-cols-1 ${operation === 'TRANSFER' && (destRackId || destRackText.trim()) ? 'sm:grid-cols-2' : ''} gap-3`}
           >
             <div className="px-4 py-3 rounded-xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 flex items-center justify-between text-xs">
               <span className="text-slate-600 dark:text-slate-400">
@@ -529,7 +611,7 @@ export function StockOperationsView({
               </span>
             </div>
 
-            {operation === 'TRANSFER' && destRackId && (
+            {operation === 'TRANSFER' && (destRackId || destRackText.trim()) && (
               <div className="px-4 py-3 rounded-xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 flex items-center justify-between text-xs">
                 <span className="text-slate-600 dark:text-slate-400">
                   {t('destRack')} · {t('availableBalance')}
