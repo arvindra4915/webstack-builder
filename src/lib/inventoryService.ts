@@ -408,6 +408,7 @@ export async function savePart(
     rackId?: string;
     rackCode?: string;
     openingQuantity?: number;
+    stockAdjustDirection?: 'IN' | 'OUT';
     rackMinStock?: number;
     existingBalances?: StockBalance[];
     idempotencyKey?: string;
@@ -437,6 +438,8 @@ export async function savePart(
 
   const partMinStock = Math.max(0, Number(input.partMinStock) || 0);
   const openingQty = Math.max(0, Number(input.openingQuantity) || 0);
+  const stockAdjustDirection: 'IN' | 'OUT' =
+    input.stockAdjustDirection === 'OUT' ? 'OUT' : 'IN';
   const rackMin =
     input.rackMinStock !== undefined ? Math.max(0, Number(input.rackMinStock) || 0) : 0;
 
@@ -606,8 +609,16 @@ export async function savePart(
           const prevIn = isOrphanReset ? 0 : Number(prevData.totalIn) || 0;
           const prevOut = isOrphanReset ? 0 : Number(prevData.totalOut) || 0;
           const prevMin = Number(prevData.rackMinStock ?? prevData.locationMinStock) || 0;
-          const nextBal = prevBal + openingQty;
-          const nextIn = prevIn + openingQty;
+          const isDeduct = stockAdjustDirection === 'OUT' && openingQty > 0;
+          if (isDeduct && openingQty > prevBal) {
+            throw new BusinessRuleError(
+              'INSUFFICIENT_STOCK',
+              `Insufficient stock in Rack ${rackCode}. Available: ${prevBal}`
+            );
+          }
+          const nextBal = isDeduct ? prevBal - openingQty : prevBal + openingQty;
+          const nextIn = isDeduct ? prevIn : prevIn + openingQty;
+          const nextOut = isDeduct ? prevOut + openingQty : prevOut;
           const nextMin = input.rackMinStock !== undefined ? rackMin : prevMin;
 
           tx.update(balRef, {
@@ -617,7 +628,7 @@ export async function savePart(
             barcode,
             rackCode,
             totalIn: nextIn,
-            totalOut: prevOut,
+            totalOut: nextOut,
             currentBalance: nextBal,
             rackMinStock: nextMin,
             locationId: deleteField(),
@@ -632,7 +643,7 @@ export async function savePart(
               workspaceId: orgId,
               organizationId: orgId,
               idempotencyKey: openMoveId,
-              type: 'IN',
+              type: isDeduct ? 'OUT' : 'IN',
               transferGroupId: '',
               partId,
               partNumber,
@@ -643,14 +654,23 @@ export async function savePart(
               quantity: openingQty,
               previousBalance: prevBal,
               newBalance: nextBal,
-              referenceNo: 'OPENING-STOCK',
-              remarks: `Added stock to Rack ${rackCode}`.slice(0, 300),
+              referenceNo: isDeduct ? 'PART-STOCK-OUT' : 'OPENING-STOCK',
+              remarks: (isDeduct
+                ? `Deducted stock from Rack ${rackCode}`
+                : `Added stock to Rack ${rackCode}`
+              ).slice(0, 300),
               performedByUid: actor.uid,
               performedByName: (actor.displayName.trim() || actor.email || 'User').slice(0, 120),
               createdAt: serverTimestamp(),
             });
           }
         } else {
+          if (stockAdjustDirection === 'OUT' && openingQty > 0) {
+            throw new BusinessRuleError(
+              'INSUFFICIENT_STOCK',
+              `Insufficient stock in Rack ${rackCode}. Available: 0`
+            );
+          }
           tx.set(balRef, {
             workspaceId: orgId,
             organizationId: orgId,
@@ -727,7 +747,7 @@ export async function savePart(
       'part',
       partId,
       addedRackCode
-        ? `${createdPart ? 'Created' : 'Updated'} part ${partNumber} in Rack ${addedRackCode} (opening qty: ${openingQty})`
+        ? `${createdPart ? 'Created' : 'Updated'} part ${partNumber} in Rack ${addedRackCode} (${stockAdjustDirection === 'OUT' ? 'deducted qty' : 'opening qty'}: ${openingQty})`
         : `${createdPart ? 'Created' : 'Updated'} part ${partNumber} (${description})`
     );
 

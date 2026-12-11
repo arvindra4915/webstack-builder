@@ -1,4 +1,4 @@
-import type { Rack } from '../types/rackstock.ts';
+import type { Rack, StockBalance } from '../types/rackstock.ts';
 import { sanitizeRackCode } from './inputSanitizer.ts';
 
 export interface ResolvedRackSelection {
@@ -6,6 +6,17 @@ export interface ResolvedRackSelection {
   rackCode: string;
   matchedRack: Rack | null;
   isNewRack: boolean;
+}
+
+export interface RackStockBalanceSummary {
+  rackId: string;
+  rackCode: string;
+  currentBalance: number;
+  rackMinStock: number;
+}
+
+export interface BestStockedRackResult extends RackStockBalanceSummary {
+  allRacks: RackStockBalanceSummary[];
 }
 
 /**
@@ -88,3 +99,66 @@ export function filterRackSuggestions(
       (r.name && r.name.trim().toUpperCase().includes(q))
   );
 }
+
+/**
+ * Picks the primary stocked rack for an existing part so Add Part / barcode scan
+ * auto-selects the rack where the part currently resides.
+ */
+export function findBestStockedRackForPart(
+  partId: string,
+  balances: readonly StockBalance[],
+  racks: readonly Rack[]
+): BestStockedRackResult | null {
+  if (!partId) return null;
+  const partBalances = balances.filter((b) => b.partId === partId);
+  if (partBalances.length === 0) return null;
+
+  const rackById = new Map(racks.map((r) => [r.id, r]));
+  const sorted = [...partBalances].sort((a, b) => {
+    const rackA = rackById.get(a.rackId);
+    const rackB = rackById.get(b.rackId);
+    const activeA = rackA ? (rackA.active ? 1 : 0) : 1;
+    const activeB = rackB ? (rackB.active ? 1 : 0) : 1;
+    if (activeA !== activeB) return activeB - activeA;
+
+    const posA = a.currentBalance > 0 ? 1 : 0;
+    const posB = b.currentBalance > 0 ? 1 : 0;
+    if (posA !== posB) return posB - posA;
+
+    if (b.currentBalance !== a.currentBalance) {
+      return b.currentBalance - a.currentBalance;
+    }
+
+    return a.rackCode.localeCompare(b.rackCode);
+  });
+
+  const allRacks: RackStockBalanceSummary[] = sorted.map((b) => ({
+    rackId: b.rackId,
+    rackCode: (rackById.get(b.rackId)?.code ?? b.rackCode).trim().toUpperCase(),
+    currentBalance: b.currentBalance,
+    rackMinStock: b.rackMinStock,
+  }));
+
+  const best = allRacks[0];
+  return {
+    ...best,
+    allRacks,
+  };
+}
+
+export function findPartBalanceForRackSelection(
+  partBalances: readonly StockBalance[],
+  rackId: string,
+  rackText: string
+): StockBalance | null {
+  if (rackId) {
+    const byId = partBalances.find((b) => b.rackId === rackId);
+    if (byId) return byId;
+  }
+  const cleanCode = sanitizeRackCode(rackText);
+  if (!cleanCode) return null;
+  return (
+    partBalances.find((b) => b.rackCode.trim().toUpperCase() === cleanCode) ?? null
+  );
+}
+

@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowRightLeft,
   Camera,
+  Minus,
   Pencil,
   Plus,
   Search,
@@ -22,7 +23,11 @@ import {
   type ScannedBarcodePayload,
 } from './BarcodeScannerModal.tsx';
 import { RackComboInput } from './RackComboInput.tsx';
-import { resolveRackSelection } from '../lib/rackSelectionUtils.ts';
+import {
+  findBestStockedRackForPart,
+  findPartBalanceForRackSelection,
+  resolveRackSelection,
+} from '../lib/rackSelectionUtils.ts';
 import type {
   Language,
   Part,
@@ -60,6 +65,7 @@ interface InventoryViewProps {
     rackId?: string;
     rackCode?: string;
     openingQuantity?: number;
+    stockAdjustDirection?: 'IN' | 'OUT';
     rackMinStock?: number;
     idempotencyKey?: string;
   }) => Promise<void>;
@@ -116,12 +122,14 @@ export function InventoryView({
   const [selectedRackId, setSelectedRackId] = useState('');
   const [rackText, setRackText] = useState('');
   const [openingQuantity, setOpeningQuantity] = useState('0');
+  const [stockAdjustDirection, setStockAdjustDirection] = useState<'IN' | 'OUT'>('IN');
   const [rackMinStock, setRackMinStock] = useState('0');
   const [submitKey, setSubmitKey] = useState(() => makeIdempotencyKey('open'));
   const [formError, setFormError] = useState<string | null>(null);
   const [partFormScannerOpen, setPartFormScannerOpen] = useState(false);
   const [searchScannerOpen, setSearchScannerOpen] = useState(false);
   const skipExistingAutoFillRef = useRef(false);
+  const lastAutoDetectedPartIdRef = useRef<string | null>(null);
 
   // Rack Minimum Stock Modal
   const [editingBalMin, setEditingBalMin] = useState<StockBalance | null>(null);
@@ -151,13 +159,67 @@ export function InventoryView({
     return map;
   }, [balances]);
 
-  // Detect if typed Part Number in "Add Part" already exists so user can add it to another Rack seamlessly
+  // Detect if typed Part Number in "Add Part" already exists so user can adjust or add stock seamlessly
   const matchedExistingPart = useMemo(() => {
     if (modalMode !== 'add') return null;
     const cleaned = partNumber.trim().toUpperCase();
     if (!cleaned) return null;
     return parts.find((p) => p.partNumber.trim().toUpperCase() === cleaned) ?? null;
   }, [modalMode, partNumber, parts]);
+
+  const matchedExistingBestRack = useMemo(
+    () =>
+      matchedExistingPart
+        ? findBestStockedRackForPart(matchedExistingPart.id, balances, racks)
+        : null,
+    [matchedExistingPart, balances, racks]
+  );
+
+  const targetPartForStock =
+    matchedExistingPart ?? (modalMode === 'add_to_rack' ? editingPart : null);
+
+  const targetPartBalances = useMemo(
+    () => (targetPartForStock ? (balancesByPartId.get(targetPartForStock.id) ?? []) : []),
+    [targetPartForStock, balancesByPartId]
+  );
+
+  const targetPartBalanceByRackId = useMemo(() => {
+    if (!targetPartForStock) return undefined;
+    const map = new Map<string, number>();
+    for (const b of targetPartBalances) {
+      map.set(b.rackId, b.currentBalance);
+    }
+    return map;
+  }, [targetPartForStock, targetPartBalances]);
+
+  const selectedRackBalance = useMemo(
+    () =>
+      targetPartForStock
+        ? findPartBalanceForRackSelection(targetPartBalances, selectedRackId, rackText)
+        : null,
+    [targetPartForStock, targetPartBalances, selectedRackId, rackText]
+  );
+
+  // Automatically select the existing part's stocked rack whenever an existing Part Number is entered or scanned
+  useEffect(() => {
+    if (modalMode !== 'add' || !partModalOpen) return;
+    if (!matchedExistingPart) {
+      lastAutoDetectedPartIdRef.current = null;
+      setStockAdjustDirection('IN');
+      return;
+    }
+    if (lastAutoDetectedPartIdRef.current === matchedExistingPart.id) {
+      return;
+    }
+    lastAutoDetectedPartIdRef.current = matchedExistingPart.id;
+    setStockAdjustDirection('IN');
+    setOpeningQuantity('0');
+    if (matchedExistingBestRack) {
+      setSelectedRackId(matchedExistingBestRack.rackId);
+      setRackText(matchedExistingBestRack.rackCode);
+      setRackMinStock(String(matchedExistingBestRack.rackMinStock));
+    }
+  }, [modalMode, partModalOpen, matchedExistingPart, matchedExistingBestRack]);
 
   useEffect(() => {
     // Never auto-fill unrelated fields (barcode, category, unit) after a barcode scan
@@ -215,6 +277,7 @@ export function InventoryView({
 
   const openAddPartModal = () => {
     skipExistingAutoFillRef.current = false;
+    lastAutoDetectedPartIdRef.current = null;
     setPartFormScannerOpen(false);
     setModalMode('add');
     setEditingPart(null);
@@ -234,6 +297,7 @@ export function InventoryView({
     setSelectedRackId(defaultRack?.id ?? '');
     setRackText(defaultRack?.code ?? '');
     setOpeningQuantity('0');
+    setStockAdjustDirection('IN');
     setRackMinStock('0');
     setSubmitKey(makeIdempotencyKey('open'));
     setFormError(null);
@@ -242,6 +306,7 @@ export function InventoryView({
 
   const openEditPartModal = (part: Part) => {
     skipExistingAutoFillRef.current = false;
+    lastAutoDetectedPartIdRef.current = null;
     setPartFormScannerOpen(false);
     setModalMode('edit');
     setEditingPart(part);
@@ -266,6 +331,7 @@ export function InventoryView({
     setSelectedRackId('');
     setRackText('');
     setOpeningQuantity('0');
+    setStockAdjustDirection('IN');
     setRackMinStock('0');
     setSubmitKey(makeIdempotencyKey('open'));
     setFormError(null);
@@ -273,6 +339,8 @@ export function InventoryView({
   };
 
   const openAddToRackModal = (part: Part) => {
+    skipExistingAutoFillRef.current = false;
+    lastAutoDetectedPartIdRef.current = null;
     const stockedRackIds = new Set(
       balances.filter((b) => b.partId === part.id).map((b) => b.rackId)
     );
@@ -302,6 +370,7 @@ export function InventoryView({
     setSelectedRackId(defaultRack?.id ?? '');
     setRackText(defaultRack?.code ?? '');
     setOpeningQuantity('1');
+    setStockAdjustDirection('IN');
     setRackMinStock('0');
     setSubmitKey(makeIdempotencyKey('open'));
     setFormError(null);
@@ -455,6 +524,19 @@ export function InventoryView({
       return;
     }
 
+    const currentRackQty = selectedRackBalance?.currentBalance ?? 0;
+    const effectiveAdjustDir: 'IN' | 'OUT' =
+      targetPartForStock && stockAdjustDirection === 'OUT' ? 'OUT' : 'IN';
+    if (
+      modalMode !== 'edit' &&
+      hasTargetRack &&
+      effectiveAdjustDir === 'OUT' &&
+      qtyNum > currentRackQty
+    ) {
+      setFormError(t('errInsufficientStock'));
+      return;
+    }
+
     if (modalMode === 'add_to_rack' && !resolvedRack) {
       setFormError(t('errMissingFields'));
       return;
@@ -478,6 +560,7 @@ export function InventoryView({
         rackId: hasTargetRack && resolvedRack?.rackId ? resolvedRack.rackId : undefined,
         rackCode: hasTargetRack ? resolvedRack?.rackCode : undefined,
         openingQuantity: hasTargetRack ? Math.max(0, qtyNum || 0) : undefined,
+        stockAdjustDirection: hasTargetRack ? effectiveAdjustDir : undefined,
         rackMinStock: hasTargetRack ? Math.max(0, Number(rackMinStock) || 0) : undefined,
         idempotencyKey: submitKey,
       });
@@ -1088,8 +1171,41 @@ export function InventoryView({
               )}
 
               {matchedExistingPart && (
-                <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-xs text-blue-800 dark:text-blue-200">
-                  {t('existingPartHint')}
+                <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-xs text-blue-800 dark:text-blue-200 space-y-2">
+                  <p>{t('existingPartHint')}</p>
+                  {matchedExistingBestRack && matchedExistingBestRack.allRacks.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-[11px] text-blue-900 dark:text-blue-100">
+                        {t('currentlyStockedInLabel')}
+                      </span>
+                      {matchedExistingBestRack.allRacks.map((rb) => {
+                        const isSelected =
+                          (selectedRackId && selectedRackId === rb.rackId) ||
+                          rackText.trim().toUpperCase() === rb.rackCode;
+                        return (
+                          <button
+                            key={rb.rackId}
+                            type="button"
+                            onClick={() => {
+                              setSelectedRackId(rb.rackId);
+                              setRackText(rb.rackCode);
+                              setRackMinStock(String(rb.rackMinStock));
+                              if (rb.currentBalance <= 0) {
+                                setStockAdjustDirection('IN');
+                              }
+                            }}
+                            className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-semibold border transition-colors ${
+                              isSelected
+                                ? 'bg-blue-700 text-white border-blue-700 dark:bg-blue-500 dark:border-blue-500'
+                                : 'bg-white dark:bg-slate-900 text-blue-800 dark:text-blue-200 border-blue-300 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/50'
+                            }`}
+                          >
+                            {rb.rackCode}: {rb.currentBalance} {unit}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1295,65 +1411,206 @@ export function InventoryView({
                 </>
               )}
 
-              {/* Rack Number & Opening Quantity (shown for Add Part and Add to Rack) */}
-              {modalMode !== 'edit' && (
-                <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 space-y-3">
-                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {t('openingStockSection')}
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        {t('rackNumber')}
-                      </label>
-                      <RackComboInput
-                        t={t}
-                        racks={activeRacks}
-                        selectedRackId={selectedRackId}
-                        rackText={rackText}
-                        allowCreate={true}
-                        allowEmpty={modalMode === 'add'}
-                        required={modalMode === 'add_to_rack'}
-                        ariaLabel={t('rackNumber')}
-                        onChange={({ rackId, rackText: nextText }) => {
-                          setSelectedRackId(rackId);
-                          setRackText(nextText);
-                        }}
-                      />
+              {/* Rack Number & Opening / Plus-Minus Quantity (shown for Add Part and Add to Rack) */}
+              {modalMode !== 'edit' && (() => {
+                const hasRackSelected = Boolean(selectedRackId || rackText.trim());
+                const currentRackQty = selectedRackBalance?.currentBalance ?? 0;
+                const parsedQty = Math.max(0, Number(openingQuantity) || 0);
+                const canDeduct = Boolean(targetPartForStock && currentRackQty > 0);
+                const effectiveDir: 'IN' | 'OUT' =
+                  canDeduct && stockAdjustDirection === 'OUT' ? 'OUT' : 'IN';
+                const projectedQty =
+                  effectiveDir === 'OUT'
+                    ? currentRackQty - parsedQty
+                    : currentRackQty + parsedQty;
+
+                return (
+                  <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        {t('openingStockSection')}
+                      </p>
+                      {targetPartForStock && hasRackSelected && (
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-mono font-semibold tabular-nums">
+                            {t('currentRackStockLabel')} {currentRackQty} {unit}
+                          </span>
+                          {parsedQty > 0 && (
+                            <span
+                              className={`px-2 py-0.5 rounded-md font-mono font-semibold tabular-nums ${
+                                projectedQty < 0
+                                  ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                                  : effectiveDir === 'OUT'
+                                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                    : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              }`}
+                            >
+                              {t('newBalancePreviewLabel')} {projectedQty} {unit}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        {t('openingQuantity')}
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step="any"
-                        disabled={!selectedRackId && !rackText.trim()}
-                        value={openingQuantity}
-                        onChange={(e) => setOpeningQuantity(e.target.value)}
-                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums disabled:opacity-50"
-                      />
-                    </div>
+                    {targetPartForStock && hasRackSelected && canDeduct && (
+                      <div className="inline-flex p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setStockAdjustDirection('IN')}
+                          className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                            effectiveDir === 'IN'
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {t('qtyPlusAction')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStockAdjustDirection('OUT')}
+                          className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                            effectiveDir === 'OUT'
+                              ? 'bg-rose-600 text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {t('qtyMinusAction')}
+                        </button>
+                      </div>
+                    )}
 
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        {t('rackMinStock')}
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step="any"
-                        disabled={!selectedRackId && !rackText.trim()}
-                        value={rackMinStock}
-                        onChange={(e) => setRackMinStock(e.target.value)}
-                        className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums disabled:opacity-50"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          {t('rackNumber')}
+                        </label>
+                        <RackComboInput
+                          t={t}
+                          racks={activeRacks}
+                          selectedRackId={selectedRackId}
+                          rackText={rackText}
+                          allowCreate={true}
+                          allowEmpty={modalMode === 'add'}
+                          required={modalMode === 'add_to_rack'}
+                          balanceByRackId={targetPartBalanceByRackId}
+                          unitLabel={unit}
+                          ariaLabel={t('rackNumber')}
+                          onChange={({ rackId, rackText: nextText }) => {
+                            setSelectedRackId(rackId);
+                            setRackText(nextText);
+                            if (targetPartForStock) {
+                              const nextBal = findPartBalanceForRackSelection(
+                                targetPartBalances,
+                                rackId,
+                                nextText
+                              );
+                              if (nextBal) {
+                                setRackMinStock(String(nextBal.rackMinStock));
+                              }
+                              if (!nextBal || nextBal.currentBalance <= 0) {
+                                setStockAdjustDirection('IN');
+                              }
+                            }
+                          }}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          {targetPartForStock
+                            ? t('adjustQuantityLabel')
+                            : t('openingQuantity')}
+                        </label>
+                        {targetPartForStock ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-label={t('qtyMinusAction')}
+                              disabled={
+                                !hasRackSelected ||
+                                (!canDeduct && parsedQty === 0) ||
+                                (effectiveDir === 'OUT' && parsedQty >= currentRackQty)
+                              }
+                              onClick={() => {
+                                if (effectiveDir === 'IN') {
+                                  if (parsedQty > 0) {
+                                    setOpeningQuantity(String(Math.max(0, parsedQty - 1)));
+                                  } else if (canDeduct) {
+                                    setStockAdjustDirection('OUT');
+                                    setOpeningQuantity('1');
+                                  }
+                                } else {
+                                  setOpeningQuantity(
+                                    String(Math.min(currentRackQty, parsedQty + 1))
+                                  );
+                                }
+                              }}
+                              className="rs-btn-secondary min-h-[42px] min-w-[40px] px-2.5 rounded-xl flex items-center justify-center text-rose-700 dark:text-rose-400 disabled:opacity-40"
+                            >
+                              <Minus className="w-4 h-4" />
+                            </button>
+                            <input
+                              type="number"
+                              min={0}
+                              max={effectiveDir === 'OUT' ? currentRackQty : undefined}
+                              step="any"
+                              disabled={!hasRackSelected}
+                              value={openingQuantity}
+                              onChange={(e) => setOpeningQuantity(e.target.value)}
+                              className="rs-input w-full min-h-[42px] px-2.5 py-2 rounded-xl text-sm font-mono tabular-nums text-center disabled:opacity-50"
+                            />
+                            <button
+                              type="button"
+                              aria-label={t('qtyPlusAction')}
+                              disabled={!hasRackSelected}
+                              onClick={() => {
+                                if (effectiveDir === 'OUT') {
+                                  if (parsedQty > 1) {
+                                    setOpeningQuantity(String(parsedQty - 1));
+                                  } else {
+                                    setStockAdjustDirection('IN');
+                                    setOpeningQuantity('0');
+                                  }
+                                } else {
+                                  setOpeningQuantity(String(parsedQty + 1));
+                                }
+                              }}
+                              className="rs-btn-secondary min-h-[42px] min-w-[40px] px-2.5 rounded-xl flex items-center justify-center text-emerald-700 dark:text-emerald-400 disabled:opacity-40"
+                            >
+                              <Plus className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            disabled={!hasRackSelected}
+                            value={openingQuantity}
+                            onChange={(e) => setOpeningQuantity(e.target.value)}
+                            className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums disabled:opacity-50"
+                          />
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          {t('rackMinStock')}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          disabled={!hasRackSelected}
+                          value={rackMinStock}
+                          onChange={(e) => setRackMinStock(e.target.value)}
+                          className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums disabled:opacity-50"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </form>
 
             <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 pb-safe flex justify-end gap-2.5">

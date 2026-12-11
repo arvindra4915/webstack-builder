@@ -1730,6 +1730,7 @@ export default function App() {
     rackId?: string;
     rackCode?: string;
     openingQuantity?: number;
+    stockAdjustDirection?: 'IN' | 'OUT';
     rackMinStock?: number;
     idempotencyKey?: string;
   }) => {

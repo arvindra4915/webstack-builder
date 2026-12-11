@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterRackSuggestions, resolveRackSelection } from './rackSelectionUtils.ts';
-import type { Rack } from '../types/rackstock.ts';
+import {
+  filterRackSuggestions,
+  findBestStockedRackForPart,
+  findPartBalanceForRackSelection,
+  resolveRackSelection,
+} from './rackSelectionUtils.ts';
+import type { Rack, StockBalance } from '../types/rackstock.ts';
 
 function makeRack(overrides: Partial<Rack> & { id: string; code: string }): Rack {
   return {
@@ -100,3 +105,57 @@ test('filterRackSuggestions filters by code or name and shows full list on exact
   const fullOnExact = filterRackSuggestions(racks, 'A1', true);
   assert.equal(fullOnExact.length, 3);
 });
+
+function makeBal(overrides: Partial<StockBalance> & { partId: string; rackId: string; rackCode: string }): StockBalance {
+  return {
+    id: `${overrides.partId}__${overrides.rackId}`,
+    workspaceId: 'rackstock-main',
+    partId: overrides.partId,
+    partNumber: overrides.partNumber ?? '573709139917',
+    partDescription: overrides.partDescription ?? 'SENSOR BS6',
+    barcode: '',
+    rackId: overrides.rackId,
+    rackCode: overrides.rackCode,
+    totalIn: overrides.currentBalance ?? 0,
+    totalOut: 0,
+    currentBalance: overrides.currentBalance ?? 0,
+    rackMinStock: overrides.rackMinStock ?? 2,
+    updatedBy: 'tester',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+test('findBestStockedRackForPart auto-picks active stocked rack with highest balance', () => {
+  const racks = [
+    makeRack({ id: 'r_a1', code: 'A1', active: true }),
+    makeRack({ id: 'r_b4', code: 'B4', active: true }),
+    makeRack({ id: 'r_c1', code: 'C1', active: false }),
+  ];
+  const balances = [
+    makeBal({ partId: 'p1', rackId: 'r_a1', rackCode: 'A1', currentBalance: 0, rackMinStock: 1 }),
+    makeBal({ partId: 'p1', rackId: 'r_c1', rackCode: 'C1', currentBalance: 99, rackMinStock: 5 }),
+    makeBal({ partId: 'p1', rackId: 'r_b4', rackCode: 'B4', currentBalance: 7, rackMinStock: 3 }),
+    makeBal({ partId: 'p2', rackId: 'r_a1', rackCode: 'A1', currentBalance: 20 }),
+  ];
+
+  const best = findBestStockedRackForPart('p1', balances, racks);
+  assert.ok(best);
+  assert.equal(best.rackId, 'r_b4');
+  assert.equal(best.rackCode, 'B4');
+  assert.equal(best.currentBalance, 7);
+  assert.equal(best.rackMinStock, 3);
+  assert.equal(best.allRacks.length, 3);
+  assert.equal(findBestStockedRackForPart('missing_part', balances, racks), null);
+});
+
+test('findPartBalanceForRackSelection resolves by rackId or manual case-insensitive rackCode', () => {
+  const partBalances = [
+    makeBal({ partId: 'p1', rackId: 'r_b4', rackCode: 'B4', currentBalance: 5 }),
+  ];
+
+  assert.equal(findPartBalanceForRackSelection(partBalances, 'r_b4', 'B4')?.currentBalance, 5);
+  assert.equal(findPartBalanceForRackSelection(partBalances, '', ' b4 ')?.currentBalance, 5);
+  assert.equal(findPartBalanceForRackSelection(partBalances, '', 'H1'), null);
+});
+
