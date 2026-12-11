@@ -128,7 +128,6 @@ export function InventoryView({
   const [formError, setFormError] = useState<string | null>(null);
   const [partFormScannerOpen, setPartFormScannerOpen] = useState(false);
   const [searchScannerOpen, setSearchScannerOpen] = useState(false);
-  const skipExistingAutoFillRef = useRef(false);
   const lastAutoDetectedPartIdRef = useRef<string | null>(null);
 
   // Rack Minimum Stock Modal
@@ -214,16 +213,18 @@ export function InventoryView({
     lastAutoDetectedPartIdRef.current = matchedExistingPart.id;
     setStockAdjustDirection('IN');
     setOpeningQuantity('0');
+    if (partMinStock === '0' && matchedExistingPart.partMinStock > 0) {
+      setPartMinStock(String(matchedExistingPart.partMinStock));
+    }
     if (matchedExistingBestRack) {
       setSelectedRackId(matchedExistingBestRack.rackId);
       setRackText(matchedExistingBestRack.rackCode);
       setRackMinStock(String(matchedExistingBestRack.rackMinStock));
     }
-  }, [modalMode, partModalOpen, matchedExistingPart, matchedExistingBestRack]);
+  }, [modalMode, partModalOpen, matchedExistingPart, matchedExistingBestRack, partMinStock]);
 
   useEffect(() => {
-    // Never auto-fill unrelated fields (barcode, category, unit) after a barcode scan
-    if (!matchedExistingPart || skipExistingAutoFillRef.current) return;
+    if (!matchedExistingPart) return;
     if (!description.trim()) setDescription(matchedExistingPart.description);
     if (!barcode.trim() && matchedExistingPart.barcode) setBarcode(matchedExistingPart.barcode);
     if (!category.trim() && matchedExistingPart.category) {
@@ -263,20 +264,19 @@ export function InventoryView({
   ]);
 
   const handlePartFormScanSuccess = (scanned: ScannedBarcodePayload) => {
-    // Strict Android RackStock behavior: fill ONLY Part Number & Description.
-    // If a plain 1D/2D barcode without description is scanned, fill Part Number
-    // without overwriting any existing Description text.
-    // Do NOT touch barcode, category, unit, minStock, rack, quantity, or auto-save.
-    skipExistingAutoFillRef.current = true;
+    const isDifferentFromAutoDetected =
+      lastAutoDetectedPartIdRef.current !== null &&
+      scanned.partNumber.trim().toUpperCase() !== partNumber.trim().toUpperCase();
     setPartNumber(scanned.partNumber);
     if (scanned.description) {
       setDescription(scanned.description);
+    } else if (isDifferentFromAutoDetected) {
+      setDescription('');
     }
     setFormError(null);
   };
 
   const openAddPartModal = () => {
-    skipExistingAutoFillRef.current = false;
     lastAutoDetectedPartIdRef.current = null;
     setPartFormScannerOpen(false);
     setModalMode('add');
@@ -305,7 +305,6 @@ export function InventoryView({
   };
 
   const openEditPartModal = (part: Part) => {
-    skipExistingAutoFillRef.current = false;
     lastAutoDetectedPartIdRef.current = null;
     setPartFormScannerOpen(false);
     setModalMode('edit');
@@ -339,7 +338,6 @@ export function InventoryView({
   };
 
   const openAddToRackModal = (part: Part) => {
-    skipExistingAutoFillRef.current = false;
     lastAutoDetectedPartIdRef.current = null;
     const stockedRackIds = new Set(
       balances.filter((b) => b.partId === part.id).map((b) => b.rackId)
@@ -1241,7 +1239,6 @@ export function InventoryView({
                         maxLength={80}
                         value={partNumber}
                         onChange={(e) => {
-                          skipExistingAutoFillRef.current = false;
                           setPartNumber(e.target.value);
                         }}
                         className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono"

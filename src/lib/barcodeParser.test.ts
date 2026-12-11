@@ -175,4 +175,34 @@ test('extracts #7 part number and #8 description from extended Tata # barcodes (
   }
 });
 
+test('strips embedded control characters and keeps #7/#8 accurate on hyphenated or short descriptions', () => {
+  const gsStripped = parseTataBarcode(
+    '\u001d8126041650#208726#07/2026#1#PCS#913.00#\u001d573709139917#SENSOR BS6\u001d'
+  );
+  assert.equal(gsStripped.ok, true);
+  if (gsStripped.ok) {
+    assert.equal(gsStripped.partNumber, '573709139917');
+    assert.equal(gsStripped.description, 'SENSOR BS6');
+  }
+
+  const hyphenatedDesc = parseTataBarcode(
+    '8126041650#208726#07/2026#1#PCS#480.00#14280598225#HOSE-CLAMP-TB-146#PUNE'
+  );
+  assert.equal(hyphenatedDesc.ok, true);
+  if (hyphenatedDesc.ok) {
+    assert.equal(hyphenatedDesc.partNumber, '14280598225');
+    assert.equal(hyphenatedDesc.description, 'HOSE-CLAMP-TB-146');
+  }
+
+  const shortAlphaNumeric = parseTataBarcode(
+    '8126041650#208726#07/2026#1#PCS#120.00#270254409901#H4 24V'
+  );
+  assert.equal(shortAlphaNumeric.ok, true);
+  if (shortAlphaNumeric.ok) {
+    assert.equal(shortAlphaNumeric.partNumber, '270254409901');
+    assert.equal(shortAlphaNumeric.description, 'H4 24V');
+  }
+});
+
+
 

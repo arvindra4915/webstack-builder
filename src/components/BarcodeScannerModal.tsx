@@ -125,6 +125,8 @@ async function getWasmDetector(): Promise<DetectorLike | null> {
         zxingOverridesConfigured = true;
       }
 
+      await mod.prepareZXingModule({ fireImmediately: true });
+
       const supported = await mod.BarcodeDetector.getSupportedFormats();
       const formats = ALL_PREFERRED_FORMATS.filter((fmt) =>
         (supported as readonly string[]).includes(fmt)
@@ -393,6 +395,17 @@ export function BarcodeScannerModal({
           return;
         }
 
+        if (!nativeDetector && !wasmDetector) {
+          await cleanupScannerResources({
+            scanner: null,
+            containerEl: containerRef.current,
+            activeStream: stream,
+          });
+          setCameraStatus('error');
+          setCameraError(tRef.current('barcodeCameraError'));
+          return;
+        }
+
         const videoEl = videoRef.current;
         if (!videoEl) {
           await cleanupScannerResources({
@@ -600,8 +613,11 @@ export function BarcodeScannerModal({
 
               if (evaluated.best.rank === 1) {
                 // Unmapped 10-digit Tata SAP delivery code (e.g. 8126041650): never overwrite Part Number;
-                // prompt user to align the adjacent QR / DataMatrix code inside the frame.
-                setScanError(tRef.current('barcodeTataDeliveryHint'));
+                // guide user inside viewfinder to align the adjacent QR / DataMatrix code.
+                setScanError(null);
+                if (!pending1dRef.current) {
+                  setPendingHint(tRef.current('barcodeTataDeliveryHint'));
+                }
               } else if (evaluated.best.rank === 2) {
                 // Standard 1D barcode without Description: hold briefly so an adjacent QR/DataMatrix wins if present
                 if (!pending1dRef.current) {

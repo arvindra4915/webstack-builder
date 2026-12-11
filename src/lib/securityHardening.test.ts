@@ -59,7 +59,7 @@ test('2. public/_headers, public/robots.txt, and public/manifest.json match stri
   assert.match(headers, /Strict-Transport-Security:\s*max-age=31536000; includeSubDomains; preload/);
   assert.match(
     headers,
-    /Content-Security-Policy:\s*default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https:\/\/fonts\.googleapis\.com; font-src 'self' https:\/\/fonts\.gstatic\.com; img-src 'self' data: blob:; connect-src 'self' https:\/\/firestore\.googleapis\.com https:\/\/identitytoolkit\.googleapis\.com https:\/\/securetoken\.googleapis\.com https:\/\/www\.googleapis\.com https:\/\/\*\.firebaseio\.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self';/
+    /Content-Security-Policy:\s*default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https:\/\/fonts\.googleapis\.com; font-src 'self' https:\/\/fonts\.gstatic\.com; img-src 'self' data: blob:; connect-src 'self' https:\/\/firestore\.googleapis\.com https:\/\/identitytoolkit\.googleapis\.com https:\/\/securetoken\.googleapis\.com https:\/\/www\.googleapis\.com https:\/\/\*\.firebaseio\.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self';/
   );
 
   assert.match(headers, /\/sitemap\.xml[\s\S]*Content-Type:\s*application\/xml; charset=utf-8/);

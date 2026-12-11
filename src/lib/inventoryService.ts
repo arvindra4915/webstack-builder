@@ -547,6 +547,7 @@ export async function savePart(
           replacesPartNo,
           alternatePartNos,
           compatibleModels,
+          sellingRate: deleteField(),
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -716,10 +717,13 @@ export async function savePart(
       }
     });
 
-    // Propagate part metadata updates to existing balances when editing a part
+    // Propagate part metadata updates to other existing rack balances when editing/updating a part
     if (input.id && input.existingBalances) {
       const partBals = input.existingBalances.filter(
-        (b) => b.partId === partId && b.workspaceId === orgId
+        (b) =>
+          b.partId === partId &&
+          b.workspaceId === orgId &&
+          (!resolvedRackId || b.rackId !== resolvedRackId)
       );
       if (partBals.length > 0) {
         const metaBatch = writeBatch(db);

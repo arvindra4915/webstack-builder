@@ -23,11 +23,15 @@ export interface ParseBarcodeOptions {
 }
 
 function stripControlChars(value: string): string {
-  return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, ' ');
+  return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, ' ');
 }
 
 function normalizeWhitespace(value: string): string {
   return stripControlChars(value).replace(/\s+/g, ' ').trim();
+}
+
+function cleanPartSegment(value: string): string {
+  return normalizeWhitespace(value);
 }
 
 function hasAlphanumeric(value: string): boolean {
@@ -55,7 +59,9 @@ function looksLikeTataPartCode(value: string): boolean {
 
 function looksLikeTataDescription(value: string): boolean {
   if (!value || value.length < 3) return false;
-  if (!/[A-Za-z]{2,}/.test(value)) return false;
+  if (!/[A-Za-z]{2,}/.test(value) && !(/[A-Za-z]/.test(value) && /\s/.test(value))) {
+    return false;
+  }
   if (/^(PCS|NOS|SET|KIT|BOX|LTR|KGS?|ML|EA|UNIT)$/i.test(value)) return false;
   if (/^\d{1,2}[\/\-]\d{2,4}$/.test(value)) return false;
   if (/^\d+\.\d{1,2}$/.test(value)) return false;
@@ -74,7 +80,7 @@ export function parseTataBarcode(
 ): ParsedBarcodeResult {
   const { requireDescription = false, language = 'en' } = options;
   const isHi = language === 'hi';
-  const raw = typeof rawInput === 'string' ? rawInput.trim() : '';
+  const raw = typeof rawInput === 'string' ? stripControlChars(rawInput).trim() : '';
 
   if (!raw || !hasAlphanumeric(raw)) {
     return {
@@ -98,7 +104,7 @@ export function parseTataBarcode(
 
   // 1. '#' delimited Tata barcodes: support #7 Part Number & #8 Description as well as standard index 0 & 1
   if (raw.includes('#')) {
-    const rawSegments = raw.split('#').map((segment) => segment.trim());
+    const rawSegments = raw.split('#').map((segment) => cleanPartSegment(segment));
 
     if (rawSegments.includes('8126397633')) {
       return {
@@ -112,20 +118,22 @@ export function parseTataBarcode(
     let partNumber = '';
     let description = '';
 
-    const seg6 = (rawSegments[6] ?? '').trim();
-    const seg7 = (rawSegments[7] ?? '').trim();
+    const seg6 = cleanPartSegment(rawSegments[6] ?? '');
+    const seg7 = cleanPartSegment(rawSegments[7] ?? '');
     const seg8 = normalizeWhitespace(rawSegments[8] ?? '');
     const seg7AsDesc = normalizeWhitespace(rawSegments[7] ?? '');
 
     if (
+      raw.startsWith('#') &&
       rawSegments.length >= 9 &&
       looksLikeTataPartCode(seg7) &&
       looksLikeTataDescription(seg8)
     ) {
-      // #7 = segment[7] (after 7th '#'), #8 = segment[8] (after 8th '#')
+      // Leading '#' shifts 1-based #7 to index 7 and #8 to index 8
       partNumber = seg7;
       description = seg8;
     } else if (
+      !raw.startsWith('#') &&
       rawSegments.length >= 8 &&
       looksLikeTataPartCode(seg6) &&
       looksLikeTataDescription(seg7AsDesc)
@@ -133,11 +141,19 @@ export function parseTataBarcode(
       // 1-based #7 = segment[6], #8 = segment[7]
       partNumber = seg6;
       description = seg7AsDesc;
+    } else if (
+      rawSegments.length >= 9 &&
+      looksLikeTataPartCode(seg7) &&
+      looksLikeTataDescription(seg8)
+    ) {
+      // 0-based #7 = segment[7], #8 = segment[8]
+      partNumber = seg7;
+      description = seg8;
     } else if (raw.startsWith('#') && rawSegments.length >= 2 && isValidPartNumber(rawSegments[1] ?? '')) {
-      partNumber = (rawSegments[1] ?? '').trim();
+      partNumber = cleanPartSegment(rawSegments[1] ?? '');
       description = normalizeWhitespace(rawSegments[2] ?? '');
     } else {
-      partNumber = (rawSegments[0] ?? '').trim();
+      partNumber = cleanPartSegment(rawSegments[0] ?? '');
       description = normalizeWhitespace(rawSegments[1] ?? '');
     }
 
