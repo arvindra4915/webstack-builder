@@ -14,6 +14,7 @@ import {
 import type { TranslationKey } from '../i18n/translations.ts';
 import {
   parseTataBarcode,
+  selectBestBarcodeCandidate,
   type ParsedBarcodeSuccess,
 } from '../lib/barcodeParser.ts';
 import {
@@ -204,6 +205,7 @@ export function BarcodeScannerModal({
   const [torchBusy, setTorchBusy] = useState(false);
   const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null);
   const [zoomLevel, setZoomLevel] = useState(1);
+  const [pendingHint, setPendingHint] = useState<string | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
 
   // Refs for synchronous single-scan lock, animation loop control & guaranteed cleanup
@@ -214,6 +216,7 @@ export function BarcodeScannerModal({
   const closingRef = useRef(false);
   const sessionIdRef = useRef(0);
   const cleanupPromiseRef = useRef<Promise<void> | null>(null);
+  const pending1dRef = useRef<{ parsed: ParsedBarcodeSuccess; detectedAt: number } | null>(null);
 
   // Latest callbacks in refs so active camera session never restarts on parent re-render
   const onCloseRef = useRef(onClose);
@@ -301,6 +304,8 @@ export function BarcodeScannerModal({
       }
 
       setScanError(null);
+      setPendingHint(null);
+      pending1dRef.current = null;
       setTorchOn(false);
       setTorchSupported(false);
       setZoomRange(null);
@@ -333,6 +338,8 @@ export function BarcodeScannerModal({
     setCameraStatus('starting');
     setCameraError(null);
     setScanError(null);
+    setPendingHint(null);
+    pending1dRef.current = null;
     setTorchSupported(false);
     setTorchOn(false);
     setTorchBusy(false);
@@ -451,55 +458,100 @@ export function BarcodeScannerModal({
         setTorchOn(false);
         setCameraStatus('active');
 
-        // Prepare reusable offscreen canvas for full-frame ZXing-C++ WASM decoding
+        // Prepare reusable offscreen canvases:
+        // 1. Center ROI canvas at 1:1 native resolution so tiny Tata DataMatrix/QR codes decode clearly
+        // 2. Full-frame canvas capped at 1280px for wider fallback pickup
+        const centerCanvas = document.createElement('canvas');
+        const centerCtx = centerCanvas.getContext('2d', {
+          willReadFrequently: true,
+        });
         const offscreenCanvas = document.createElement('canvas');
         const offscreenCtx = offscreenCanvas.getContext('2d', {
           willReadFrequently: true,
         });
 
+        const PENDING_1D_SETTLE_MS = 900;
         let frameCount = 0;
 
-        const handleDetectedRawValue = (rawValue: string): boolean => {
-          if (!rawValue || scanLockedRef.current || sessionIdRef.current !== currentSessionId) {
-            return false;
-          }
-          const parsed = parseTataBarcode(rawValue, {
-            requireDescription: requireDescriptionRef.current,
-            language: languageRef.current,
-          });
-          if (!parsed.ok) {
-            setScanError(parsed.error);
-            return false;
-          }
-          void completeValidScan(parsed);
-          return true;
-        };
+        const parseOptions = () => ({
+          requireDescription: requireDescriptionRef.current,
+          language: languageRef.current,
+        });
 
-        const runWasmOnFullFrame = async (): Promise<boolean> => {
-          if (!wasmDetector || !offscreenCtx || !videoEl.videoWidth || !videoEl.videoHeight) {
-            return false;
+        const collectFromCenterCrop = async (useWasm: boolean): Promise<string[]> => {
+          if (!centerCtx || !videoEl.videoWidth || !videoEl.videoHeight) {
+            return [];
           }
-          // Cap max dimension at 1280px for crisp 1D bars + ultra-fast <25ms WASM decode
-          const maxDim = 1280;
-          const scale = Math.min(1, maxDim / Math.max(videoEl.videoWidth, videoEl.videoHeight));
-          const targetW = Math.max(1, Math.round(videoEl.videoWidth * scale));
-          const targetH = Math.max(1, Math.round(videoEl.videoHeight * scale));
+          const vw = videoEl.videoWidth;
+          const vh = videoEl.videoHeight;
+          const sw = Math.max(1, Math.round(vw * 0.68));
+          const sh = Math.max(1, Math.round(vh * 0.56));
+          const sx = Math.max(0, Math.round((vw - sw) / 2));
+          const sy = Math.max(0, Math.round((vh - sh) / 2));
 
-          if (offscreenCanvas.width !== targetW || offscreenCanvas.height !== targetH) {
-            offscreenCanvas.width = targetW;
-            offscreenCanvas.height = targetH;
+          if (centerCanvas.width !== sw || centerCanvas.height !== sh) {
+            centerCanvas.width = sw;
+            centerCanvas.height = sh;
           }
+          centerCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
 
-          offscreenCtx.drawImage(videoEl, 0, 0, targetW, targetH);
-          const barcodes = await wasmDetector.detect(offscreenCanvas);
-          if (barcodes && barcodes.length > 0) {
-            for (const b of barcodes) {
-              if (b.rawValue && handleDetectedRawValue(b.rawValue)) {
-                return true;
+          const values: string[] = [];
+          if (nativeDetector) {
+            try {
+              const detections = await nativeDetector.detect(centerCanvas);
+              for (const d of detections ?? []) {
+                if (d.rawValue) values.push(d.rawValue);
               }
+            } catch {
+              // Ignore transient frame error
             }
           }
-          return false;
+          if (useWasm && wasmDetector) {
+            try {
+              const detections = await wasmDetector.detect(centerCanvas);
+              for (const d of detections ?? []) {
+                if (d.rawValue) values.push(d.rawValue);
+              }
+            } catch {
+              // Ignore transient WASM decode frame error
+            }
+          }
+          return values;
+        };
+
+        const collectFromFullFrame = async (useWasm: boolean): Promise<string[]> => {
+          const values: string[] = [];
+          if (nativeDetector) {
+            try {
+              const detections = await nativeDetector.detect(videoEl);
+              for (const d of detections ?? []) {
+                if (d.rawValue) values.push(d.rawValue);
+              }
+            } catch {
+              // Ignore transient native frame errors
+            }
+          }
+          if (useWasm && wasmDetector && offscreenCtx && videoEl.videoWidth && videoEl.videoHeight) {
+            const maxDim = 1280;
+            const scale = Math.min(1, maxDim / Math.max(videoEl.videoWidth, videoEl.videoHeight));
+            const targetW = Math.max(1, Math.round(videoEl.videoWidth * scale));
+            const targetH = Math.max(1, Math.round(videoEl.videoHeight * scale));
+
+            if (offscreenCanvas.width !== targetW || offscreenCanvas.height !== targetH) {
+              offscreenCanvas.width = targetW;
+              offscreenCanvas.height = targetH;
+            }
+            offscreenCtx.drawImage(videoEl, 0, 0, targetW, targetH);
+            try {
+              const barcodes = await wasmDetector.detect(offscreenCanvas);
+              for (const b of barcodes ?? []) {
+                if (b.rawValue) values.push(b.rawValue);
+              }
+            } catch {
+              // Ignore transient WASM decode frame errors
+            }
+          }
+          return values;
         };
 
         const scanNextFrame = async () => {
@@ -513,37 +565,69 @@ export function BarcodeScannerModal({
 
           if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
             frameCount += 1;
-            let matched = false;
+            const hasPending1d = pending1dRef.current !== null;
+            const runWasmCenter = Boolean(wasmDetector) && (!nativeDetector || hasPending1d || frameCount % 2 === 1);
+            const runWasmFull = Boolean(wasmDetector) && (!nativeDetector || hasPending1d || frameCount % 3 === 0);
 
-            // 1. Primary on Android Chrome/PWA: native hardware BarcodeDetector (ML Kit) on FULL HD frame
-            if (nativeDetector) {
-              try {
-                const detections = await nativeDetector.detect(videoEl);
-                if (detections && detections.length > 0) {
-                  for (const d of detections) {
-                    if (d.rawValue && handleDetectedRawValue(d.rawValue)) {
-                      matched = true;
-                      break;
-                    }
-                  }
+            // 1. Scan 1:1 native-resolution center frame first so dense Tata QR/DataMatrix decodes sharply
+            const centerValues = await collectFromCenterCrop(runWasmCenter);
+            let evaluated = selectBestBarcodeCandidate(centerValues, parseOptions());
+
+            // 2. If no description-rich Tata QR/DataMatrix found in center crop yet, also inspect full frame
+            if (!evaluated.best || evaluated.best.rank < 3) {
+              const fullValues = await collectFromFullFrame(runWasmFull);
+              const mergedValues = [...centerValues, ...fullValues];
+              evaluated = selectBestBarcodeCandidate(mergedValues, parseOptions());
+            }
+
+            if (
+              scanLockedRef.current ||
+              closingRef.current ||
+              sessionIdRef.current !== currentSessionId
+            ) {
+              return;
+            }
+
+            if (evaluated.best) {
+              if (evaluated.best.rank >= 3) {
+                // Best match: `#`-delimited Tata Part Number + Description (or multiline QR / explicit map)
+                pending1dRef.current = null;
+                setPendingHint(null);
+                setScanError(null);
+                void completeValidScan(evaluated.best.parsed);
+                return;
+              }
+
+              if (evaluated.best.rank === 1) {
+                // Unmapped 10-digit Tata SAP delivery code (e.g. 8126041650): never overwrite Part Number;
+                // prompt user to align the adjacent QR / DataMatrix code inside the frame.
+                setScanError(tRef.current('barcodeTataDeliveryHint'));
+              } else if (evaluated.best.rank === 2) {
+                // Standard 1D barcode without Description: hold briefly so an adjacent QR/DataMatrix wins if present
+                if (!pending1dRef.current) {
+                  pending1dRef.current = {
+                    parsed: evaluated.best.parsed,
+                    detectedAt: Date.now(),
+                  };
+                  setScanError(null);
+                  setPendingHint(tRef.current('barcodeWaitingForQr'));
                 }
-              } catch {
-                // Ignore transient native frame errors
               }
+            } else if (evaluated.firstError && !pending1dRef.current) {
+              setScanError(evaluated.firstError);
             }
 
-            // 2. Fallback / Dual-Engine boost:
-            //    - Runs EVERY frame if native BarcodeDetector isn't available (iOS Safari, Firefox, Desktop)
-            //    - Runs every 3rd frame alongside native detector on Android to catch inverted/dense 1D/DataMatrix codes
-            if (!matched && wasmDetector && (!nativeDetector || frameCount % 3 === 0)) {
-              try {
-                matched = await runWasmOnFullFrame();
-              } catch {
-                // Ignore transient WASM decode frame errors
-              }
+            // If we held a standard non-delivery 1D barcode for 900ms and no QR/DataMatrix appeared, accept it
+            if (
+              pending1dRef.current &&
+              Date.now() - pending1dRef.current.detectedAt >= PENDING_1D_SETTLE_MS
+            ) {
+              const settled = pending1dRef.current.parsed;
+              pending1dRef.current = null;
+              setPendingHint(null);
+              void completeValidScan(settled);
+              return;
             }
-
-            if (matched) return;
           }
 
           if (
@@ -828,7 +912,7 @@ export function BarcodeScannerModal({
                     <span className="absolute left-3 right-3 top-1/2 -translate-y-1/2 h-0.5 bg-blue-400/85 shadow-[0_0_8px_rgba(96,165,250,0.9)]" />
                   </div>
                   <span className="mt-3 px-2.5 py-1 rounded bg-slate-950/75 text-[11px] font-medium text-slate-100">
-                    {t('barcodeScanFrameHint')}
+                    {pendingHint ?? t('barcodeScanFrameHint')}
                   </span>
                 </div>
 

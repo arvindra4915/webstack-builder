@@ -358,6 +358,9 @@ const EN_TRANSLATIONS = {
   barcodeRetryCamera: 'Retry Camera',
   barcodeApplyCode: 'Apply',
   barcodeZoomTooltip: 'Toggle camera zoom for small barcodes',
+  barcodeWaitingForQr: '1D code read — checking frame for Tata QR / Description...',
+  barcodeTataDeliveryHint:
+    'Tata delivery code detected — align the QR / DataMatrix code inside the frame for Part Number & Description.',
   // Racks
   racksTitle: 'Rack Management',
   racksSubtitle:
@@ -1703,6 +1706,9 @@ const HI_TRANSLATIONS: Record<keyof typeof EN_TRANSLATIONS, string> = {
   barcodeRetryCamera: 'कैमरा पुनः प्रयास करें',
   barcodeApplyCode: 'लागू करें',
   barcodeZoomTooltip: 'छोटे बारकोड के लिए कैमरा ज़ूम टॉगल करें',
+  barcodeWaitingForQr: '1D कोड मिला — टाटा QR / विवरण की जांच हो रही है...',
+  barcodeTataDeliveryHint:
+    'टाटा डिलीवरी कोड मिला — सही पार्ट नंबर और विवरण के लिए फ्रेम के अंदर QR / DataMatrix कोड स्कैन करें।',
   // Racks
   racksTitle: 'रैक प्रबंधन',
   racksSubtitle:

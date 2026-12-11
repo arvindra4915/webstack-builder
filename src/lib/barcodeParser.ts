@@ -44,10 +44,28 @@ function isValidDescription(value: string): boolean {
   return /[A-Za-z]/.test(value);
 }
 
+function looksLikeTataPartCode(value: string): boolean {
+  if (!value || value.length < 4 || value.length > 40) return false;
+  if (/\s/.test(value)) return false;
+  if (!/[A-Za-z0-9]/.test(value) || !/\d/.test(value)) return false;
+  if (/^\d{1,2}[\/\-]\d{2,4}$/.test(value)) return false;
+  if (/^\d+\.\d{1,2}$/.test(value)) return false;
+  return true;
+}
+
+function looksLikeTataDescription(value: string): boolean {
+  if (!value || value.length < 3) return false;
+  if (!/[A-Za-z]{2,}/.test(value)) return false;
+  if (/^(PCS|NOS|SET|KIT|BOX|LTR|KGS?|ML|EA|UNIT)$/i.test(value)) return false;
+  if (/^\d{1,2}[\/\-]\d{2,4}$/.test(value)) return false;
+  if (/^\d+\.\d{1,2}$/.test(value)) return false;
+  return true;
+}
+
 /**
  * Parses Tata spare-parts barcodes and delivery codes.
  * - Maps delivery code "8126397633" to Part Number "570909120180" and Description "WATER SENSOR ASSEMBLY BS6 - PH2".
- * - Extracts Part Number (index 0) and Description (index 1) from '#' delimited Tata barcodes.
+ * - Extracts #7 (Part Number) and #8 (Description) from extended Tata '#' barcodes, as well as index 0/1 formats.
  * - Supports any standard 1D/2D barcode immediately.
  */
 export function parseTataBarcode(
@@ -78,7 +96,7 @@ export function parseTataBarcode(
     };
   }
 
-  // 1. Extract Part Number from index 0 (or index 1 if leading #) and Description from index 1 (or index 2)
+  // 1. '#' delimited Tata barcodes: support #7 Part Number & #8 Description as well as standard index 0 & 1
   if (raw.includes('#')) {
     const rawSegments = raw.split('#').map((segment) => segment.trim());
 
@@ -94,7 +112,28 @@ export function parseTataBarcode(
     let partNumber = '';
     let description = '';
 
-    if (raw.startsWith('#') && rawSegments.length >= 2 && isValidPartNumber(rawSegments[1] ?? '')) {
+    const seg6 = (rawSegments[6] ?? '').trim();
+    const seg7 = (rawSegments[7] ?? '').trim();
+    const seg8 = normalizeWhitespace(rawSegments[8] ?? '');
+    const seg7AsDesc = normalizeWhitespace(rawSegments[7] ?? '');
+
+    if (
+      rawSegments.length >= 9 &&
+      looksLikeTataPartCode(seg7) &&
+      looksLikeTataDescription(seg8)
+    ) {
+      // #7 = segment[7] (after 7th '#'), #8 = segment[8] (after 8th '#')
+      partNumber = seg7;
+      description = seg8;
+    } else if (
+      rawSegments.length >= 8 &&
+      looksLikeTataPartCode(seg6) &&
+      looksLikeTataDescription(seg7AsDesc)
+    ) {
+      // 1-based #7 = segment[6], #8 = segment[7]
+      partNumber = seg6;
+      description = seg7AsDesc;
+    } else if (raw.startsWith('#') && rawSegments.length >= 2 && isValidPartNumber(rawSegments[1] ?? '')) {
       partNumber = (rawSegments[1] ?? '').trim();
       description = normalizeWhitespace(rawSegments[2] ?? '');
     } else {
@@ -184,4 +223,66 @@ export function parseTataBarcode(
     description: '',
     raw,
   };
+}
+
+const EXPLICIT_MAPPED_DELIVERY_CODES = new Set(['8126397633']);
+
+/**
+ * Detects 10-digit Tata SAP delivery / handling unit 1D barcodes (e.g. 8126041650)
+ * printed alongside the `#`-delimited DataMatrix/QR sticker so the scanner does not
+ * prematurely fill the delivery number instead of the real Part Number & Description.
+ */
+export function isUnmappedTataDeliveryCode(rawInput: string): boolean {
+  const cleaned = normalizeWhitespace(String(rawInput ?? '')).toUpperCase();
+  if (!cleaned || cleaned.includes('#')) return false;
+  if (EXPLICIT_MAPPED_DELIVERY_CODES.has(cleaned)) return false;
+  return /^8[12]\d{8}$/.test(cleaned);
+}
+
+export interface RankedBarcodeCandidate {
+  parsed: ParsedBarcodeSuccess;
+  /**
+   * 4 = `#`-delimited Tata barcode with Part Number + Description
+   * 3 = Other barcode with non-empty Description (multi-line QR or explicit mapping)
+   * 2 = Standard 1D/2D barcode without Description (not a 10-digit Tata delivery code)
+   * 1 = Unmapped 10-digit Tata delivery/batch barcode (`81xxxxxxxx` / `82xxxxxxxx`)
+   */
+  rank: 1 | 2 | 3 | 4;
+}
+
+export function selectBestBarcodeCandidate(
+  rawValues: string[],
+  options: ParseBarcodeOptions = {}
+): { best: RankedBarcodeCandidate | null; firstError: string | null } {
+  let best: RankedBarcodeCandidate | null = null;
+  let firstError: string | null = null;
+
+  for (const rawValue of rawValues) {
+    const trimmed = typeof rawValue === 'string' ? rawValue.trim() : '';
+    if (!trimmed) continue;
+
+    const parsed = parseTataBarcode(trimmed, options);
+    if (!parsed.ok) {
+      if (!firstError) firstError = parsed.error;
+      continue;
+    }
+
+    let rank: 1 | 2 | 3 | 4;
+    if (trimmed.includes('#') && parsed.description.length > 0) {
+      rank = 4;
+    } else if (parsed.description.length > 0) {
+      rank = 3;
+    } else if (!isUnmappedTataDeliveryCode(parsed.partNumber)) {
+      rank = 2;
+    } else {
+      rank = 1;
+    }
+
+    if (!best || rank > best.rank) {
+      best = { parsed, rank };
+      if (rank === 4) break;
+    }
+  }
+
+  return { best, firstError };
 }

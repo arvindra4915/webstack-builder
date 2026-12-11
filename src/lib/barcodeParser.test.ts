@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseTataBarcode } from './barcodeParser.ts';
+import {
+  isUnmappedTataDeliveryCode,
+  parseTataBarcode,
+  selectBestBarcodeCandidate,
+} from './barcodeParser.ts';
 
 test('extracts ONLY partNumber and description from full Tata # barcode', () => {
   const result = parseTataBarcode(
@@ -109,6 +113,65 @@ test('maps delivery code 8126397633 correctly to water sensor part number and de
   if (result.ok) {
     assert.equal(result.partNumber, '570909120180');
     assert.equal(result.description, 'WATER SENSOR ASSEMBLY BS6 - PH2');
+  }
+});
+
+test('identifies unmapped 10-digit Tata SAP delivery codes and ranks # QR code ahead of 1D delivery barcode in same frame', () => {
+  assert.equal(isUnmappedTataDeliveryCode('8126041650'), true);
+  assert.equal(isUnmappedTataDeliveryCode('8126397633'), false);
+  assert.equal(isUnmappedTataDeliveryCode('571009770112'), false);
+  assert.equal(isUnmappedTataDeliveryCode('8901234567890'), false);
+
+  // Even if the 1D delivery barcode appears FIRST in detections, the # Tata QR wins cleanly
+  const multi = selectBestBarcodeCandidate([
+    '8126041650',
+    '252509120239#FUEL FILTER ASSY BS4#845.00#1#09/2026#8126041650#208726',
+  ]);
+  assert.ok(multi.best);
+  assert.equal(multi.best.rank, 4);
+  assert.equal(multi.best.parsed.partNumber, '252509120239');
+  assert.equal(multi.best.parsed.description, 'FUEL FILTER ASSY BS4');
+
+  // Standalone unmapped 10-digit Tata delivery barcode gets rank 1 (held back from overwriting Part No)
+  const deliveryOnly = selectBestBarcodeCandidate(['8126041650']);
+  assert.ok(deliveryOnly.best);
+  assert.equal(deliveryOnly.best.rank, 1);
+
+  // Standard 1D part/EAN barcode gets rank 2
+  const standard1d = selectBestBarcodeCandidate(['8901234567890']);
+  assert.ok(standard1d.best);
+  assert.equal(standard1d.best.rank, 2);
+});
+
+test('extracts #7 part number and #8 description from extended Tata # barcodes (both 0-based and 1-based)', () => {
+  // 0-based / leading-# format: index 7 = Part No, index 8 = Description
+  const zeroBased = parseTataBarcode(
+    '#8126041650#208726#07/2026#1#PCS#913.00#252509120239#FUEL FILTER ASSY BS4'
+  );
+  assert.equal(zeroBased.ok, true);
+  if (zeroBased.ok) {
+    assert.equal(zeroBased.partNumber, '252509120239');
+    assert.equal(zeroBased.description, 'FUEL FILTER ASSY BS4');
+  }
+
+  // 9+ segments without leading #: index 7 = Part No, index 8 = Description
+  const ninePlus = parseTataBarcode(
+    '01#8126041650#208726#07/2026#1#PCS#913.00#252509120239#FUEL FILTER ASSY BS4#EXTRA'
+  );
+  assert.equal(ninePlus.ok, true);
+  if (ninePlus.ok) {
+    assert.equal(ninePlus.partNumber, '252509120239');
+    assert.equal(ninePlus.description, 'FUEL FILTER ASSY BS4');
+  }
+
+  // 1-based format (8+ segments): segment 6 (#7) = Part No, segment 7 (#8) = Description
+  const oneBased = parseTataBarcode(
+    '8126041650#208726#07/2026#1#PCS#913.00#252509120239#FUEL FILTER ASSY BS4#EXTRA'
+  );
+  assert.equal(oneBased.ok, true);
+  if (oneBased.ok) {
+    assert.equal(oneBased.partNumber, '252509120239');
+    assert.equal(oneBased.description, 'FUEL FILTER ASSY BS4');
   }
 });
 
