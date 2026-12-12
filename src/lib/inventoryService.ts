@@ -57,6 +57,20 @@ import {
 } from './partLinkingUtils.ts';
 import { parseFlexibleDateToIso } from './fsnAgeingUtils.ts';
 import {
+  buildLubricantFirestorePayload,
+  computeDrumMetrics,
+  deleteDispenseLogEntry,
+  dispenseFromDrum,
+  extractDispenseIdFromMovementId,
+  extractDrumIdFromRackId,
+  isOilDrumRackId,
+  makeOilDispenseMovementId,
+  makeOilDrumRackId,
+  mapLubricantDrumDoc,
+  roundLubricantQty,
+  updateDispenseLogEntry,
+} from './lubricantUtils.ts';
+import {
   OperationType,
   auth,
   db,
@@ -3028,6 +3042,7 @@ export async function saveVehicleRegisterEntries(
     amcPrice: number;
     fmsPrice: number;
     rackId?: string;
+    drumId?: string;
   }>,
   balances: StockBalance[],
   options?: {
@@ -3042,18 +3057,33 @@ export async function saveVehicleRegisterEntries(
     return { savedCount: 0, skippedDuplicates: 0 };
   }
 
+  const actorUid = auth.currentUser?.uid || actor.uid;
   const orgId = resolveActorOrgId(actor);
 
   // RS-03: Validate quantities (allowing positive decimals like 0.5 or 1.5 without clamping to >= 1)
-  // and pre-resolve every target balance doc (including legacy balance doc IDs).
+  // and pre-resolve every target balance doc OR oil drum doc.
   const cumulativeByBal = new Map<string, { requested: number; balance: StockBalance }>();
-  const preparedRows: Array<{
+
+  type PreparedPartRow = {
+    kind: 'PART';
     item: (typeof entries)[number];
     qty: number;
     targetBalance: StockBalance;
     entryId: string;
     moveId: string;
-  }> = [];
+  };
+  type PreparedOilRow = {
+    kind: 'OIL_DRUM';
+    item: (typeof entries)[number];
+    qty: number;
+    drumId: string;
+    entryId: string;
+    dispenseLogId: string;
+    moveId: string;
+  };
+  type PreparedRow = PreparedPartRow | PreparedOilRow;
+
+  const preparedRows: PreparedRow[] = [];
 
   for (const item of entries) {
     const rawQty = Number(item.quantity);
@@ -3063,6 +3093,35 @@ export async function saveVehicleRegisterEntries(
         `Quantity must be greater than zero for part ${item.partNumber}.`
       );
     }
+
+    const resolvedDrumId = (item.drumId ?? '').trim() || extractDrumIdFromRackId(item.rackId);
+    const safeKey = item.idempotencyKey
+      ? sanitizeId(item.idempotencyKey, 'veh').slice(0, 80)
+      : makeIdempotencyKey('veh');
+    const entryId = safeKey;
+
+    if (resolvedDrumId) {
+      const qty = roundLubricantQty(rawQty);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        throw new BusinessRuleError(
+          'INVALID_INPUT',
+          `Quantity must be greater than zero for oil/part ${item.partNumber}.`
+        );
+      }
+      const dispenseLogId = sanitizeId(`disp_${safeKey}`, 'disp').slice(0, 80);
+      const moveId = makeOilDispenseMovementId(dispenseLogId);
+      preparedRows.push({
+        kind: 'OIL_DRUM',
+        item,
+        qty,
+        drumId: resolvedDrumId,
+        entryId,
+        dispenseLogId,
+        moveId,
+      });
+      continue;
+    }
+
     const qty = roundStockQty(rawQty);
     const matchingBalances = balances.filter((b) => b.partId === item.partId);
     const targetBalance = item.rackId
@@ -3087,13 +3146,8 @@ export async function saveVehicleRegisterEntries(
 
     cumulativeByBal.set(targetBalance.id, { requested: nextReq, balance: targetBalance });
 
-    const safeKey = item.idempotencyKey
-      ? sanitizeId(item.idempotencyKey, 'veh').slice(0, 80)
-      : makeIdempotencyKey('veh');
-    const entryId = safeKey;
     const moveId = sanitizeId(`out_${safeKey}`, 'out').slice(0, 80);
-
-    preparedRows.push({ item, qty, targetBalance, entryId, moveId });
+    preparedRows.push({ kind: 'PART', item, qty, targetBalance, entryId, moveId });
   }
 
   const linkedEstimateId = options?.linkedEstimateId?.trim() || '';
@@ -3102,35 +3156,51 @@ export async function saveVehicleRegisterEntries(
     uppercase: true,
   });
 
-  // RS-03 & RS-15: Execute ALL Job Card items + optional Estimate conversion inside a SINGLE
-  // atomic Firestore transaction so partial stock deductions or split-brain conversions never occur.
+  // RS-03 & RS-15: Execute ALL Job Card items (parts + bulk oil drums) + optional Estimate conversion
+  // inside a SINGLE atomic Firestore transaction so partial stock deductions never occur.
   const txResult = await runTransaction(db, async (tx) => {
-    const uniqueBalIds = Array.from(new Set(preparedRows.map((r) => r.targetBalance.id)));
+    const partRows = preparedRows.filter((r): r is PreparedPartRow => r.kind === 'PART');
+    const oilRows = preparedRows.filter((r): r is PreparedOilRow => r.kind === 'OIL_DRUM');
+
+    const uniqueBalIds = Array.from(new Set(partRows.map((r) => r.targetBalance.id)));
+    const uniqueDrumIds = Array.from(new Set(oilRows.map((r) => r.drumId)));
+
     const entryRefs = preparedRows.map((r) => doc(db, 'vehicleRegisters', r.entryId));
-    const moveRefs = preparedRows.map((r) => doc(db, 'movements', r.moveId));
+    const partMoveRefs = partRows.map((r) => doc(db, 'movements', r.moveId));
     const balRefs = uniqueBalIds.map((id) => doc(db, 'stockBalances', id));
+    const drumRefs = uniqueDrumIds.map((id) => doc(db, 'lubricantDrums', id));
     const estRef = linkedEstimateId ? doc(db, 'estimates', linkedEstimateId) : null;
 
     // ALL transaction reads MUST execute before ANY writes
-    const [entrySnaps, moveSnaps, balSnaps, estSnap] = await Promise.all([
+    const [entrySnaps, partMoveSnaps, balSnaps, drumSnaps, estSnap] = await Promise.all([
       Promise.all(entryRefs.map((ref) => tx.get(ref))),
-      Promise.all(moveRefs.map((ref) => tx.get(ref))),
+      Promise.all(partMoveRefs.map((ref) => tx.get(ref))),
       Promise.all(balRefs.map((ref) => tx.get(ref))),
+      Promise.all(drumRefs.map((ref) => tx.get(ref))),
       estRef ? tx.get(estRef) : Promise.resolve(null),
     ]);
+
+    const partMoveSnapByEntryId = new Map<string, (typeof partMoveSnaps)[number]>();
+    partRows.forEach((row, idx) => partMoveSnapByEntryId.set(row.entryId, partMoveSnaps[idx]));
 
     const balSnapMap = new Map<string, (typeof balSnaps)[number]>();
     uniqueBalIds.forEach((id, idx) => balSnapMap.set(id, balSnaps[idx]));
 
+    const drumSnapMap = new Map<string, (typeof drumSnaps)[number]>();
+    uniqueDrumIds.forEach((id, idx) => drumSnapMap.set(id, drumSnaps[idx]));
+
     let savedCount = 0;
     let skippedDuplicates = 0;
-    const nonDupRows: Array<(typeof preparedRows)[number] & { index: number }> = [];
+    const nonDupRows: Array<PreparedRow & { index: number }> = [];
 
     for (let i = 0; i < preparedRows.length; i++) {
-      if (entrySnaps[i].exists() || moveSnaps[i].exists()) {
+      const row = preparedRows[i];
+      const partMoveExists =
+        row.kind === 'PART' && Boolean(partMoveSnapByEntryId.get(row.entryId)?.exists());
+      if (entrySnaps[i].exists() || partMoveExists) {
         skippedDuplicates += 1;
       } else {
-        nonDupRows.push({ ...preparedRows[i], index: i });
+        nonDupRows.push({ ...row, index: i });
       }
     }
 
@@ -3147,40 +3217,148 @@ export async function saveVehicleRegisterEntries(
       }
     >();
 
+    // Aggregate dispense actions per unique oil drum doc & validate against live Firestore drums
+    const liveDrumState = new Map<
+      string,
+      {
+        ref: ReturnType<typeof doc>;
+        existingCreatedByUid: string;
+        existingCreatedAt: unknown;
+        drum: ReturnType<typeof mapLubricantDrumDoc>;
+        changed: boolean;
+      }
+    >();
+
+    const activeOilRowsToWrite: Array<
+      PreparedOilRow & { index: number; drumRackLocation: string }
+    > = [];
+
     for (const row of nonDupRows) {
-      const balId = row.targetBalance.id;
-      let state = liveBalanceState.get(balId);
-      if (!state) {
-        const snap = balSnapMap.get(balId);
-        if (!snap || !snap.exists()) {
+      if (row.kind === 'PART') {
+        const balId = row.targetBalance.id;
+        let state = liveBalanceState.get(balId);
+        if (!state) {
+          const snap = balSnapMap.get(balId);
+          if (!snap || !snap.exists()) {
+            throw new BusinessRuleError(
+              'INSUFFICIENT_STOCK',
+              `Stock balance record missing for part ${row.item.partNumber}`
+            );
+          }
+          const bData = snap.data();
+          const liveBal = roundStockQty(Number(bData.currentBalance) || 0);
+          state = {
+            ref: doc(db, 'stockBalances', balId),
+            currentBal: liveBal,
+            runningBal: liveBal,
+            totalOut: roundStockQty(Number(bData.totalOut) || 0),
+            rackMinStock: Number(bData.rackMinStock ?? bData.locationMinStock) || 0,
+            totalDeducted: 0,
+          };
+          liveBalanceState.set(balId, state);
+        }
+        const nextTotalDeducted = roundStockQty(state.totalDeducted + row.qty);
+        if (state.currentBal + 1e-9 < nextTotalDeducted) {
           throw new BusinessRuleError(
             'INSUFFICIENT_STOCK',
-            `Stock balance record missing for part ${row.item.partNumber}`
+            `Insufficient stock for part ${row.item.partNumber} in Rack ${row.targetBalance.rackCode}. Requested: ${nextTotalDeducted}, Available: ${state.currentBal}`
           );
         }
-        const bData = snap.data();
-        const liveBal = roundStockQty(Number(bData.currentBalance) || 0);
-        state = {
-          ref: doc(db, 'stockBalances', balId),
-          currentBal: liveBal,
-          runningBal: liveBal,
-          totalOut: roundStockQty(Number(bData.totalOut) || 0),
-          rackMinStock: Number(bData.rackMinStock ?? bData.locationMinStock) || 0,
-          totalDeducted: 0,
-        };
-        liveBalanceState.set(balId, state);
-      }
-      const nextTotalDeducted = roundStockQty(state.totalDeducted + row.qty);
-      if (state.currentBal + 1e-9 < nextTotalDeducted) {
-        throw new BusinessRuleError(
-          'INSUFFICIENT_STOCK',
-          `Insufficient stock for part ${row.item.partNumber} in Rack ${row.targetBalance.rackCode}. Requested: ${nextTotalDeducted}, Available: ${state.currentBal}`
+        state.totalDeducted = nextTotalDeducted;
+      } else {
+        let dState = liveDrumState.get(row.drumId);
+        if (!dState) {
+          const snap = drumSnapMap.get(row.drumId);
+          if (!snap || !snap.exists()) {
+            throw new BusinessRuleError(
+              'INSUFFICIENT_STOCK',
+              `Oil drum record missing for ${row.item.partNumber}`
+            );
+          }
+          const dData = snap.data() as Record<string, unknown>;
+          const drumOrg = String(dData.organizationId ?? dData.workspaceId ?? '');
+          if (drumOrg !== orgId) {
+            throw new BusinessRuleError(
+              'INVALID_INPUT',
+              `Oil drum ${row.item.partNumber} does not belong to this store.`
+            );
+          }
+          const mapped = mapLubricantDrumDoc(row.drumId, orgId, dData);
+          dState = {
+            ref: doc(db, 'lubricantDrums', row.drumId),
+            existingCreatedByUid:
+              typeof dData.createdByUid === 'string' && dData.createdByUid
+                ? dData.createdByUid
+                : actorUid,
+            existingCreatedAt: dData.createdAt ?? serverTimestamp(),
+            drum: mapped,
+            changed: false,
+          };
+          liveDrumState.set(row.drumId, dState);
+        }
+
+        if ((dState.drum.dispenseLogs ?? []).some((l) => l.id === row.dispenseLogId)) {
+          skippedDuplicates += 1;
+          continue;
+        }
+
+        if (dState.drum.status !== 'ACTIVE') {
+          throw new BusinessRuleError(
+            'INSUFFICIENT_STOCK',
+            `Oil drum ${dState.drum.containerId} (${dState.drum.oilGrade}) is closed.`
+          );
+        }
+
+        const metrics = computeDrumMetrics(dState.drum);
+        if (row.qty > metrics.displayRemainingLitres + 0.001) {
+          throw new BusinessRuleError(
+            'INSUFFICIENT_STOCK',
+            `Insufficient stock in ${dState.drum.containerId} (${dState.drum.oilGrade}). Requested: ${row.qty} ${dState.drum.unitLabel}, Available: ${metrics.displayRemainingLitres} ${dState.drum.unitLabel}`
+          );
+        }
+
+        const cleanVehicleNo = sanitizeVehicleNumber(row.item.vehicleNumber);
+        const cleanJobCardNo = sanitizeTextInput(row.item.jobCardNumber, {
+          maxLength: 50,
+          uppercase: true,
+        });
+        const resolvedIssueType: 'FLOOR' | 'OTC' =
+          row.item.issueType === 'OTC' ? 'OTC' : 'FLOOR';
+        const lineRate = Math.max(
+          0,
+          Number(row.item.paidPrice) ||
+            Number(row.item.warrantyPrice) ||
+            Number(row.item.amcPrice) ||
+            Number(row.item.fmsPrice) ||
+            0
         );
+        const drumForDispense =
+          dState.drum.unitRate <= 0 && lineRate > 0
+            ? { ...dState.drum, unitRate: lineRate }
+            : dState.drum;
+        const nextDrumAfterDispense = dispenseFromDrum(drumForDispense, {
+          id: row.dispenseLogId,
+          quantityLitres: row.qty,
+          date: sanitizeTextInput(row.item.date, { maxLength: 20 }),
+          vehicleOrJobCard: `${cleanVehicleNo} / ${cleanJobCardNo}`,
+          technicianRemarks: `Job Card [${resolvedIssueType}]`,
+          issuedBy: actor.displayName || actor.email || 'Operator',
+        });
+        // Preserve canonical drum unitRate when drum already had one configured
+        dState.drum = {
+          ...nextDrumAfterDispense,
+          unitRate: dState.drum.unitRate,
+        };
+        dState.changed = true;
+
+        activeOilRowsToWrite.push({
+          ...row,
+          drumRackLocation: dState.drum.rackLocation,
+        });
       }
-      state.totalDeducted = nextTotalDeducted;
     }
 
-    // 1. Update every affected stockBalance once with its cumulative atomic deduction
+    // 1a. Update every affected stockBalance once with its cumulative atomic deduction
     for (const [, state] of liveBalanceState.entries()) {
       const finalBal = Math.max(0, roundStockQty(state.currentBal - state.totalDeducted));
       tx.update(state.ref, {
@@ -3191,13 +3369,31 @@ export async function saveVehicleRegisterEntries(
         locationId: deleteField(),
         locationCode: deleteField(),
         locationMinStock: deleteField(),
-        updatedBy: actor.uid,
+        updatedBy: actorUid,
         updatedAt: serverTimestamp(),
       });
     }
 
-    // 2. Write each Stock OUT movement & Vehicle Register entry atomically
+    // 1b. Update every affected lubricantDrum once with its cumulative atomic dispense logs
+    for (const [drumId, dState] of liveDrumState.entries()) {
+      if (!dState.changed) continue;
+      const basePayload = buildLubricantFirestorePayload(
+        orgId,
+        { ...actor, uid: actorUid },
+        dState.drum,
+        drumId
+      );
+      tx.set(dState.ref, {
+        ...basePayload,
+        createdByUid: dState.existingCreatedByUid,
+        createdAt: dState.existingCreatedAt,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // 2a. Write each Spare Part OUT movement & Vehicle Register entry atomically
     for (const row of nonDupRows) {
+      if (row.kind !== 'PART') continue;
       const state = liveBalanceState.get(row.targetBalance.id)!;
       const prevBalForRow = state.runningBal;
       const nextBalForRow = Math.max(0, roundStockQty(prevBalForRow - row.qty));
@@ -3212,7 +3408,7 @@ export async function saveVehicleRegisterEntries(
       const cleanPartNo = sanitizePartNumber(row.item.partNumber);
       const cleanDesc = sanitizeTextInput(row.item.description, { maxLength: 300 });
 
-      tx.set(moveRefs[row.index], {
+      tx.set(doc(db, 'movements', row.moveId), {
         workspaceId: orgId,
         organizationId: orgId,
         idempotencyKey: row.moveId,
@@ -3232,7 +3428,7 @@ export async function saveVehicleRegisterEntries(
           `Vehicle Issue [${resolvedIssueType}]: ${cleanVehicleNo} (JC: ${cleanJobCardNo})`,
           { maxLength: 300 }
         ),
-        performedByUid: actor.uid,
+        performedByUid: actorUid,
         performedByName: actor.displayName.slice(0, 120),
         createdAt: serverTimestamp(),
       });
@@ -3255,7 +3451,51 @@ export async function saveVehicleRegisterEntries(
         rackId: row.targetBalance.rackId,
         rackCode: row.targetBalance.rackCode.slice(0, 40),
         movementId: row.moveId,
-        createdByUid: actor.uid,
+        createdByUid: actorUid,
+        createdBy: actor.displayName.slice(0, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      savedCount += 1;
+    }
+
+    // 2b. Write each Oil Drum Vehicle Register entry atomically (linked via oil_drum__ & oil_disp__)
+    for (const row of activeOilRowsToWrite) {
+      const resolvedIssueType: 'FLOOR' | 'OTC' = row.item.issueType === 'OTC' ? 'OTC' : 'FLOOR';
+      const cleanVehicleNo = sanitizeVehicleNumber(row.item.vehicleNumber);
+      const cleanJobCardNo = sanitizeTextInput(row.item.jobCardNumber, {
+        maxLength: 50,
+        uppercase: true,
+      });
+      const cleanPartNo = sanitizePartNumber(row.item.partNumber) || row.drumId.slice(0, 80).toUpperCase();
+      const cleanDesc = sanitizeTextInput(row.item.description, { maxLength: 300 }) || cleanPartNo;
+      const safePartId =
+        row.item.partId && /^[a-zA-Z0-9_-]{1,128}$/.test(row.item.partId)
+          ? row.item.partId
+          : /^[a-zA-Z0-9_-]{1,128}$/.test(row.drumId)
+            ? row.drumId
+            : sanitizeId(row.drumId, 'oil');
+
+      tx.set(entryRefs[row.index], {
+        workspaceId: orgId,
+        organizationId: orgId,
+        date: sanitizeTextInput(row.item.date, { maxLength: 20 }),
+        vehicleNumber: cleanVehicleNo,
+        partId: safePartId,
+        partNumber: cleanPartNo,
+        description: cleanDesc,
+        quantity: row.qty,
+        jobCardNumber: cleanJobCardNo,
+        issueType: resolvedIssueType,
+        paidPrice: Math.max(0, Number(row.item.paidPrice) || 0),
+        warrantyPrice: Math.max(0, Number(row.item.warrantyPrice) || 0),
+        amcPrice: Math.max(0, Number(row.item.amcPrice) || 0),
+        fmsPrice: Math.max(0, Number(row.item.fmsPrice) || 0),
+        rackId: makeOilDrumRackId(row.drumId),
+        rackCode: (row.drumRackLocation || 'OIL-BAY-1').slice(0, 40),
+        movementId: row.moveId,
+        createdByUid: actorUid,
         createdBy: actor.displayName.slice(0, 120),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -3286,11 +3526,11 @@ export async function saveVehicleRegisterEntries(
 
   if (txResult.savedCount > 0) {
     await writeAuditLog(
-      actor,
+      { ...actor, uid: actorUid },
       'VEHICLE_REGISTER_SAVED_WITH_STOCK_OUT',
       'vehicleRegister',
       'batch',
-      `Atomically issued ${txResult.savedCount} part(s) for Job Card ${primaryJobCardNumber || 'batch'} with Stock OUT${txResult.estimateConverted && options?.linkedEstimateNumber ? ` (converted ${options.linkedEstimateNumber})` : ''}`
+      `Atomically issued ${txResult.savedCount} item(s) for Job Card ${primaryJobCardNumber || 'batch'} with Stock OUT${txResult.estimateConverted && options?.linkedEstimateNumber ? ` (converted ${options.linkedEstimateNumber})` : ''}`
     );
   }
 
@@ -3318,12 +3558,14 @@ export async function updateVehicleRegisterEntry(
     throw new BusinessRuleError('INVALID_INPUT', 'Store Operator permission required.');
   }
 
+  const actorUid = auth.currentUser?.uid || actor.uid;
   const orgId = resolveActorOrgId(actor);
   const rawNextQty = Number(updates.quantity);
   if (!Number.isFinite(rawNextQty) || rawNextQty <= 0) {
     throw new BusinessRuleError('INVALID_INPUT', 'Quantity must be greater than zero.');
   }
-  const nextQty = roundStockQty(rawNextQty);
+  const isOilEntry = isOilDrumRackId(entry.rackId);
+  const nextQty = isOilEntry ? roundLubricantQty(rawNextQty) : roundStockQty(rawNextQty);
 
   const moveId = sanitizeId(idempotencyKey || makeIdempotencyKey('jcedit'), 'jcedit').slice(0, 80);
   const cleanedVehicle = sanitizeVehicleNumber(updates.vehicleNumber);
@@ -3331,15 +3573,21 @@ export async function updateVehicleRegisterEntry(
 
   // RS-04: Pre-resolve legacy balance document ID so edits never fail with false INSUFFICIENT_STOCK
   const preResolvedBalId =
-    entry.partId && entry.rackId
+    !isOilEntry && entry.partId && entry.rackId
       ? await resolveBalanceDocIdWithLegacyFallback(orgId, entry.partId, entry.rackId, balances)
       : '';
+  const hintDrumId = extractDrumIdFromRackId(entry.rackId);
 
   try {
     await runTransaction(db, async (tx) => {
       const entryRef = doc(db, 'vehicleRegisters', entry.id);
       const moveRef = doc(db, 'movements', moveId);
-      const [entrySnap, moveSnap] = await Promise.all([tx.get(entryRef), tx.get(moveRef)]);
+      const hintDrumRef = hintDrumId ? doc(db, 'lubricantDrums', hintDrumId) : null;
+      const [entrySnap, moveSnap, hintDrumSnap] = await Promise.all([
+        tx.get(entryRef),
+        tx.get(moveRef),
+        hintDrumRef ? tx.get(hintDrumRef) : Promise.resolve(null),
+      ]);
 
       if (!entrySnap.exists()) {
         throw new BusinessRuleError('INVALID_INPUT', 'Job Card entry no longer exists.');
@@ -3353,8 +3601,101 @@ export async function updateVehicleRegisterEntry(
       const partDescription = String(data.description ?? entry.description ?? '');
       const rackId = String(data.rackId ?? entry.rackId ?? '');
       const rackCode = String(data.rackCode ?? entry.rackCode ?? '');
+      const resolvedIssueType: 'FLOOR' | 'OTC' =
+        updates.issueType === 'OTC'
+          ? 'OTC'
+          : updates.issueType === 'FLOOR'
+            ? 'FLOOR'
+            : entry.issueType === 'OTC'
+              ? 'OTC'
+              : 'FLOOR';
 
-      if (delta !== 0 && !moveSnap.exists() && partId && rackId) {
+      const docDrumId = extractDrumIdFromRackId(rackId);
+      if (docDrumId) {
+        const drumRef = doc(db, 'lubricantDrums', docDrumId);
+        const drumSnap =
+          docDrumId === hintDrumId && hintDrumSnap ? hintDrumSnap : await tx.get(drumRef);
+        const dispId = extractDispenseIdFromMovementId(
+          String(data.movementId ?? entry.movementId ?? '')
+        );
+
+        if (drumSnap.exists()) {
+          const dData = drumSnap.data() as Record<string, unknown>;
+          const mappedDrum = mapLubricantDrumDoc(docDrumId, orgId, dData);
+          const hasDispLog = Boolean(
+            dispId && (mappedDrum.dispenseLogs ?? []).some((l) => l.id === dispId)
+          );
+
+          if (hasDispLog) {
+            const metrics = computeDrumMetrics(mappedDrum);
+            if (delta > 0 && mappedDrum.status !== 'ACTIVE') {
+              throw new BusinessRuleError(
+                'INSUFFICIENT_STOCK',
+                `Oil drum ${mappedDrum.containerId} is closed and cannot issue additional stock.`
+              );
+            }
+            if (delta > 0 && delta > metrics.displayRemainingLitres + 0.001) {
+              throw new BusinessRuleError(
+                'INSUFFICIENT_STOCK',
+                `Insufficient stock in ${mappedDrum.containerId} (${mappedDrum.oilGrade}) to add +${delta} ${mappedDrum.unitLabel}. Available: ${metrics.displayRemainingLitres} ${mappedDrum.unitLabel}`
+              );
+            }
+            const updatedDrum = updateDispenseLogEntry(mappedDrum, dispId, {
+              quantityLitres: nextQty,
+              date: updates.date.trim().slice(0, 20),
+              vehicleOrJobCard: `${cleanedVehicle} / ${cleanedJobCard}`,
+              technicianRemarks: `Job Card [${resolvedIssueType}]`,
+            });
+            const basePayload = buildLubricantFirestorePayload(
+              orgId,
+              { ...actor, uid: actorUid },
+              updatedDrum,
+              docDrumId
+            );
+            tx.set(drumRef, {
+              ...basePayload,
+              createdByUid:
+                typeof dData.createdByUid === 'string' && dData.createdByUid
+                  ? dData.createdByUid
+                  : actorUid,
+              createdAt: dData.createdAt ?? serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else if (delta > 0) {
+            const metrics = computeDrumMetrics(mappedDrum);
+            if (mappedDrum.status !== 'ACTIVE' || delta > metrics.displayRemainingLitres + 0.001) {
+              throw new BusinessRuleError(
+                'INSUFFICIENT_STOCK',
+                `Insufficient stock in ${mappedDrum.containerId} (${mappedDrum.oilGrade}). Available: ${metrics.displayRemainingLitres} ${mappedDrum.unitLabel}`
+              );
+            }
+            const nextDispId = dispId || sanitizeId(`disp_${entry.id}_${moveId}`, 'disp').slice(0, 80);
+            const updatedDrum = dispenseFromDrum(mappedDrum, {
+              id: nextDispId,
+              quantityLitres: delta,
+              date: updates.date.trim().slice(0, 20),
+              vehicleOrJobCard: `${cleanedVehicle} / ${cleanedJobCard}`,
+              technicianRemarks: `Job Card qty increased [${resolvedIssueType}]`,
+              issuedBy: actor.displayName || actor.email || 'Operator',
+            });
+            const basePayload = buildLubricantFirestorePayload(
+              orgId,
+              { ...actor, uid: actorUid },
+              updatedDrum,
+              docDrumId
+            );
+            tx.set(drumRef, {
+              ...basePayload,
+              createdByUid:
+                typeof dData.createdByUid === 'string' && dData.createdByUid
+                  ? dData.createdByUid
+                  : actorUid,
+              createdAt: dData.createdAt ?? serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } else if (delta !== 0 && !moveSnap.exists() && partId && rackId) {
         const canonicalBalId = makeBalanceId(partId, rackId);
         const balId =
           preResolvedBalId && partId === entry.partId && rackId === entry.rackId
@@ -3387,7 +3728,7 @@ export async function updateVehicleRegisterEntry(
             locationId: deleteField(),
             locationCode: deleteField(),
             locationMinStock: deleteField(),
-            updatedBy: actor.uid,
+            updatedBy: actorUid,
             updatedAt: serverTimestamp(),
           });
           tx.set(moveRef, {
@@ -3407,7 +3748,7 @@ export async function updateVehicleRegisterEntry(
             newBalance: nextBal,
             referenceNo: cleanedVehicle.slice(0, 80),
             remarks: `Job Card qty increased (${oldQty} -> ${nextQty}) for ${cleanedVehicle}`.slice(0, 300),
-            performedByUid: actor.uid,
+            performedByUid: actorUid,
             performedByName: actor.displayName.slice(0, 120),
             createdAt: serverTimestamp(),
           });
@@ -3427,7 +3768,7 @@ export async function updateVehicleRegisterEntry(
               locationId: deleteField(),
               locationCode: deleteField(),
               locationMinStock: deleteField(),
-              updatedBy: actor.uid,
+              updatedBy: actorUid,
               updatedAt: serverTimestamp(),
             });
           } else {
@@ -3444,7 +3785,7 @@ export async function updateVehicleRegisterEntry(
               totalOut: 0,
               currentBalance: returnQty,
               rackMinStock: 0,
-              updatedBy: actor.uid,
+              updatedBy: actorUid,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
@@ -3466,21 +3807,12 @@ export async function updateVehicleRegisterEntry(
             newBalance: roundStockQty(prevBal + returnQty),
             referenceNo: `REV-${cleanedVehicle}`.slice(0, 80),
             remarks: `[REVERSAL] Job Card qty reduced (${oldQty} -> ${nextQty}) for ${cleanedVehicle}`.slice(0, 300),
-            performedByUid: actor.uid,
+            performedByUid: actorUid,
             performedByName: actor.displayName.slice(0, 120),
             createdAt: serverTimestamp(),
           });
         }
       }
-
-      const resolvedIssueType: 'FLOOR' | 'OTC' =
-        updates.issueType === 'OTC'
-          ? 'OTC'
-          : updates.issueType === 'FLOOR'
-            ? 'FLOOR'
-            : entry.issueType === 'OTC'
-              ? 'OTC'
-              : 'FLOOR';
 
       tx.update(entryRef, {
         organizationId: orgId,
@@ -3498,7 +3830,7 @@ export async function updateVehicleRegisterEntry(
     });
 
     await writeAuditLog(
-      actor,
+      { ...actor, uid: actorUid },
       'VEHICLE_REGISTER_UPDATED',
       'vehicleRegister',
       entry.id,
@@ -3519,20 +3851,25 @@ export async function deleteVehicleRegisterEntry(
     throw new BusinessRuleError('INVALID_INPUT', 'Permission denied.');
   }
 
+  const actorUid = auth.currentUser?.uid || actor.uid;
   const orgId = resolveActorOrgId(actor);
   const revMoveId = sanitizeId(`rev_${entry.id}`, 'rev').slice(0, 80);
+  const isOilEntry = isOilDrumRackId(entry.rackId);
   const preResolvedBalId =
-    entry.partId && entry.rackId
+    !isOilEntry && entry.partId && entry.rackId
       ? await resolveBalanceDocIdWithLegacyFallback(orgId, entry.partId, entry.rackId, balances)
       : '';
+  const hintDrumId = extractDrumIdFromRackId(entry.rackId);
 
   try {
     await runTransaction(db, async (tx) => {
       const entryRef = doc(db, 'vehicleRegisters', entry.id);
       const revMoveRef = doc(db, 'movements', revMoveId);
-      const [entrySnap, revMoveSnap] = await Promise.all([
+      const hintDrumRef = hintDrumId ? doc(db, 'lubricantDrums', hintDrumId) : null;
+      const [entrySnap, revMoveSnap, hintDrumSnap] = await Promise.all([
         tx.get(entryRef),
         tx.get(revMoveRef),
+        hintDrumRef ? tx.get(hintDrumRef) : Promise.resolve(null),
       ]);
 
       if (!entrySnap.exists()) return;
@@ -3547,8 +3884,38 @@ export async function deleteVehicleRegisterEntry(
       const jobCardNumber = String(data.jobCardNumber ?? entry.jobCardNumber ?? '');
       const qty = roundStockQty(Number(data.quantity) || 0);
 
-      // Reverse stock deduction & record permanent IN reversal movement (idempotent)
-      if (partId && rackId && qty > 0 && !revMoveSnap.exists()) {
+      const docDrumId = extractDrumIdFromRackId(rackId);
+      if (docDrumId) {
+        const drumRef = doc(db, 'lubricantDrums', docDrumId);
+        const drumSnap =
+          docDrumId === hintDrumId && hintDrumSnap ? hintDrumSnap : await tx.get(drumRef);
+        const dispId = extractDispenseIdFromMovementId(
+          String(data.movementId ?? entry.movementId ?? '')
+        );
+        if (drumSnap.exists() && dispId) {
+          const dData = drumSnap.data() as Record<string, unknown>;
+          const mappedDrum = mapLubricantDrumDoc(docDrumId, orgId, dData);
+          if ((mappedDrum.dispenseLogs ?? []).some((l) => l.id === dispId)) {
+            const restoredDrum = deleteDispenseLogEntry(mappedDrum, dispId);
+            const basePayload = buildLubricantFirestorePayload(
+              orgId,
+              { ...actor, uid: actorUid },
+              restoredDrum,
+              docDrumId
+            );
+            tx.set(drumRef, {
+              ...basePayload,
+              createdByUid:
+                typeof dData.createdByUid === 'string' && dData.createdByUid
+                  ? dData.createdByUid
+                  : actorUid,
+              createdAt: dData.createdAt ?? serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } else if (partId && rackId && qty > 0 && !revMoveSnap.exists()) {
+        // Reverse stock deduction & record permanent IN reversal movement (idempotent)
         const balId =
           preResolvedBalId && partId === entry.partId && rackId === entry.rackId
             ? preResolvedBalId
@@ -3571,7 +3938,7 @@ export async function deleteVehicleRegisterEntry(
             locationId: deleteField(),
             locationCode: deleteField(),
             locationMinStock: deleteField(),
-            updatedBy: actor.uid,
+            updatedBy: actorUid,
             updatedAt: serverTimestamp(),
           });
         } else {
@@ -3588,7 +3955,7 @@ export async function deleteVehicleRegisterEntry(
             totalOut: 0,
             currentBalance: qty,
             rackMinStock: 0,
-            updatedBy: actor.uid,
+            updatedBy: actorUid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -3611,7 +3978,7 @@ export async function deleteVehicleRegisterEntry(
           newBalance: prevBal + qty,
           referenceNo: `CANCEL-${vehicleNumber}`.slice(0, 80),
           remarks: `[REVERSAL] Cancelled Job Card ${jobCardNumber} for ${vehicleNumber}`.slice(0, 300),
-          performedByUid: actor.uid,
+          performedByUid: actorUid,
           performedByName: actor.displayName.slice(0, 120),
           createdAt: serverTimestamp(),
         });
@@ -3621,7 +3988,7 @@ export async function deleteVehicleRegisterEntry(
     });
 
     await writeAuditLog(
-      actor,
+      { ...actor, uid: actorUid },
       'VEHICLE_REGISTER_REVERSED',
       'vehicleRegister',
       entry.id,

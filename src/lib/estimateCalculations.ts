@@ -7,11 +7,18 @@ import type {
   EstimateItem,
   EstimateJobCardDraft,
   EstimateTotals,
+  LubricantDrum,
   Part,
   StockBalance,
   VehicleRegisterEntry,
 } from '../types/rackstock.ts';
 import { getIstDateIso } from './dateUtils.ts';
+import {
+  findMatchingActiveDrums,
+  findMatchingActiveDrumsForPart,
+  getDrumDisplayCode,
+  makeOilDrumRackId,
+} from './lubricantUtils.ts';
 import {
   resolveSupersessionInfo,
   type PartMatchSource,
@@ -720,7 +727,8 @@ export function generateEstimateNumber(
 
 export interface PartInventoryDetection {
   matchedPart: Part | null;
-  matchedVia?: PartMatchSource | null;
+  matchedDrum?: LubricantDrum | null;
+  matchedVia?: PartMatchSource | 'oilDrum' | null;
   supersession?: SupersessionResolution;
   availableStock: number;
   suggestedRate: number;
@@ -728,10 +736,11 @@ export interface PartInventoryDetection {
 }
 
 /**
- * Read-only lookup that detects an inventory part by Part Number or Barcode,
- * calculates its current available stock across racks (for reference ONLY),
- * resolves any superseded/alternate cross-references, and fetches the most recent
- * recorded selling rate if available.
+ * Read-only lookup that detects an inventory part by Part Number or Barcode
+ * (and active Oil & Lubricant drums kept in the Oil Room), calculates current
+ * available stock across racks/drums (for reference ONLY), resolves any
+ * superseded/alternate cross-references, and fetches the most recent recorded
+ * selling rate if available.
  *
  * STOCK SAFETY: Pure read-only helper — never mutates inventory or balances.
  */
@@ -739,11 +748,19 @@ export function detectPartFromInventory(
   rawPartNumber: string,
   parts: Part[],
   balances: StockBalance[],
-  vehicleEntries: VehicleRegisterEntry[]
+  vehicleEntries: VehicleRegisterEntry[],
+  lubricantDrums: readonly LubricantDrum[] = []
 ): PartInventoryDetection {
   const needle = rawPartNumber.trim().toUpperCase();
   if (!needle) {
-    return { matchedPart: null, matchedVia: null, availableStock: 0, suggestedRate: 0, rackSummary: [] };
+    return {
+      matchedPart: null,
+      matchedDrum: null,
+      matchedVia: null,
+      availableStock: 0,
+      suggestedRate: 0,
+      rackSummary: [],
+    };
   }
 
   const byPartNumber =
@@ -754,7 +771,7 @@ export function detectPartFromInventory(
       : null;
 
   const matchedPart = byPartNumber ?? byBarcode;
-  const matchedVia: PartMatchSource | null = byPartNumber
+  const matchedViaBase: PartMatchSource | null = byPartNumber
     ? 'partNumber'
     : byBarcode
       ? 'barcode'
@@ -766,9 +783,19 @@ export function detectPartFromInventory(
     balances
   );
 
-  if (!matchedPart) {
+  const drumMatches = matchedPart
+    ? (() => {
+        const linked = findMatchingActiveDrumsForPart(matchedPart, lubricantDrums);
+        return linked.length > 0 ? linked : findMatchingActiveDrums(rawPartNumber, lubricantDrums);
+      })()
+    : findMatchingActiveDrums(rawPartNumber, lubricantDrums);
+
+  const matchedDrum = drumMatches[0]?.drum ?? null;
+
+  if (!matchedPart && !matchedDrum) {
     return {
       matchedPart: null,
+      matchedDrum: null,
       matchedVia: null,
       supersession,
       availableStock: 0,
@@ -777,27 +804,49 @@ export function detectPartFromInventory(
     };
   }
 
-  const partBalances = balances
-    .filter((b) => b.partId === matchedPart.id)
-    .map((b) => ({
-      rackId: b.rackId,
-      rackCode: b.rackCode,
-      balance: Math.max(0, Number(b.currentBalance) || 0),
-    }))
-    .sort((a, b) => b.balance - a.balance);
+  const partBalances = matchedPart
+    ? balances
+        .filter((b) => b.partId === matchedPart.id)
+        .map((b) => ({
+          rackId: b.rackId,
+          rackCode: b.rackCode,
+          balance: Math.max(0, Number(b.currentBalance) || 0),
+        }))
+    : [];
 
-  const availableStock = partBalances.reduce((sum, b) => sum + b.balance, 0);
+  const drumRackRows = drumMatches.map((m) => ({
+    rackId: makeOilDrumRackId(m.drum.id),
+    rackCode: `${m.drum.rackLocation} (${m.drum.containerId})`,
+    balance: Math.max(0, Number(m.remainingLitres) || 0),
+  }));
 
-  // Retrieve latest selling rate if an existing rate field or recent Vehicle Register rate exists
+  const rackSummary = [...partBalances, ...drumRackRows].sort((a, b) => b.balance - a.balance);
+  const availableStock = Number(
+    rackSummary.reduce((sum, b) => sum + b.balance, 0).toFixed(2)
+  );
+
+  // Retrieve latest selling rate if an existing rate field, drum rate, or recent Vehicle Register rate exists
   let suggestedRate = 0;
-  if (typeof matchedPart.sellingRate === 'number' && matchedPart.sellingRate > 0) {
+  if (matchedPart && typeof matchedPart.sellingRate === 'number' && matchedPart.sellingRate > 0) {
     suggestedRate = roundCurrency(matchedPart.sellingRate);
+  } else if (matchedDrum && matchedDrum.unitRate > 0 && !matchedPart) {
+    suggestedRate = roundCurrency(matchedDrum.unitRate);
   } else {
+    const codeCandidates = new Set(
+      [
+        matchedPart?.partNumber,
+        matchedDrum?.partNumber,
+        matchedDrum?.containerId,
+        rawPartNumber,
+      ]
+        .filter((v): v is string => Boolean(v && v.trim()))
+        .map((v) => v.trim().toUpperCase())
+    );
     const latestEntry = [...vehicleEntries]
       .filter(
         (e) =>
-          e.partId === matchedPart.id ||
-          e.partNumber.trim().toUpperCase() === matchedPart.partNumber.trim().toUpperCase()
+          (matchedPart && e.partId === matchedPart.id) ||
+          codeCandidates.has(e.partNumber.trim().toUpperCase())
       )
       .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))[0];
 
@@ -812,15 +861,19 @@ export function detectPartFromInventory(
         suggestedRate = roundCurrency(candidateRate);
       }
     }
+    if (suggestedRate <= 0 && matchedDrum && matchedDrum.unitRate > 0) {
+      suggestedRate = roundCurrency(matchedDrum.unitRate);
+    }
   }
 
   return {
     matchedPart,
-    matchedVia,
+    matchedDrum,
+    matchedVia: matchedViaBase ?? (matchedDrum ? 'oilDrum' : null),
     supersession,
     availableStock,
     suggestedRate,
-    rackSummary: partBalances,
+    rackSummary,
   };
 }
 
@@ -836,7 +889,8 @@ export function buildJobCardTransferDraft(
   estimate: Estimate,
   selectedItemIds: string[],
   parts: Part[],
-  balances: StockBalance[]
+  balances: StockBalance[],
+  lubricantDrums: readonly LubricantDrum[] = []
 ): {
   draft: EstimateJobCardDraft;
   skippedManualParts: EstimateItem[];
@@ -854,23 +908,49 @@ export function buildJobCardTransferDraft(
         (p) => p.partNumber.trim().toUpperCase() === item.partNumber.trim().toUpperCase()
       );
 
-    if (!matchedPart) {
+    if (matchedPart) {
+      const bestRack = balances
+        .filter((b) => b.partId === matchedPart.id && b.currentBalance > 0)
+        .sort((a, b) => b.currentBalance - a.currentBalance)[0];
+      const drumMatches = findMatchingActiveDrumsForPart(matchedPart, lubricantDrums);
+      const bestDrum = drumMatches[0];
+      const resolvedRackId =
+        bestRack?.rackId ?? (bestDrum ? makeOilDrumRackId(bestDrum.drum.id) : '');
+
+      transferItems.push({
+        estimateItemId: item.id,
+        partId: matchedPart.id,
+        partNumber: matchedPart.partNumber,
+        description: item.description || matchedPart.description,
+        quantity: sanitizePositiveQuantity(item.quantity) || 1,
+        unitPrice: sanitizeNonNegativeNumber(item.rate),
+        rackId: resolvedRackId,
+      });
+      continue;
+    }
+
+    const drumMatches =
+      (item.partId
+        ? lubricantDrums
+            .filter((d) => d.status === 'ACTIVE' && d.id === item.partId)
+            .map((d) => ({ drum: d }))
+        : []) as Array<{ drum: LubricantDrum }>;
+    const resolvedDrum =
+      drumMatches[0]?.drum ?? findMatchingActiveDrums(item.partNumber, lubricantDrums)[0]?.drum;
+
+    if (!resolvedDrum) {
       skippedManualParts.push(item);
       continue;
     }
 
-    const bestRack = balances
-      .filter((b) => b.partId === matchedPart.id && b.currentBalance > 0)
-      .sort((a, b) => b.currentBalance - a.currentBalance)[0];
-
     transferItems.push({
       estimateItemId: item.id,
-      partId: matchedPart.id,
-      partNumber: matchedPart.partNumber,
-      description: item.description || matchedPart.description,
+      partId: resolvedDrum.partId || resolvedDrum.id,
+      partNumber: getDrumDisplayCode(resolvedDrum) || item.partNumber,
+      description: item.description || resolvedDrum.oilGrade,
       quantity: sanitizePositiveQuantity(item.quantity) || 1,
       unitPrice: sanitizeNonNegativeNumber(item.rate),
-      rackId: bestRack?.rackId ?? '',
+      rackId: makeOilDrumRackId(resolvedDrum.id),
     });
   }
 

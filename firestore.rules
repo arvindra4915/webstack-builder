@@ -775,7 +775,7 @@ service cloud.firestore {
     function isValidLubricantDrumCore(data) {
       return data.keys().hasOnly([
           'workspaceId', 'organizationId', 'oilGrade', 'partNumber', 'partId', 'containerId',
-          'capacityLitres', 'unitLabel', 'rackLocation', 'openedDate', 'unitRate',
+          'capacityLitres', 'openingStockLitres', 'unitLabel', 'rackLocation', 'openedDate', 'unitRate',
           'totalIssuedLitres', 'remainingLitres', 'status', 'dispenseLogs', 'topUpLogs',
           'actualLeftoverLitres', 'theoreticalRemainingLitres', 'varianceLitres',
           'varianceStatus', 'closedAtIso', 'closedDate', 'closedBy', 'closingRemarks',
@@ -828,6 +828,7 @@ service cloud.firestore {
             )
           )
         ) &&
+        (!('openingStockLitres' in data) || (data.openingStockLitres is number && data.openingStockLitres >= 0 && data.openingStockLitres <= data.capacityLitres)) &&
         (!('actualLeftoverLitres' in data) || (data.actualLeftoverLitres is number && data.actualLeftoverLitres >= 0 && data.actualLeftoverLitres <= 10000000)) &&
         (!('theoreticalRemainingLitres' in data) || (data.theoreticalRemainingLitres is number && data.theoreticalRemainingLitres >= -10000000 && data.theoreticalRemainingLitres <= 10000000)) &&
         (!('varianceLitres' in data) || (data.varianceLitres is number && data.varianceLitres >= -10000000 && data.varianceLitres <= 10000000)) &&

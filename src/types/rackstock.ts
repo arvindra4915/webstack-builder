@@ -721,6 +721,7 @@ export interface LubricantDrum {
   partId?: string;
   containerId: string;
   capacityLitres: number;
+  openingStockLitres?: number;
   unitLabel: LubricantUnitLabel;
   rackLocation: string;
   openedDate: string;

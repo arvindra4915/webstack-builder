@@ -38,6 +38,13 @@ import {
   where,
 } from 'firebase/firestore';
 import { buildLubricantFirestorePayload } from './src/lib/lubricantService.ts';
+import {
+  deleteDispenseLogEntry,
+  dispenseFromDrum,
+  makeOilDispenseMovementId,
+  makeOilDrumRackId,
+  mapLubricantDrumDoc,
+} from './src/lib/lubricantUtils.ts';
 import type { LubricantDrum, UserProfile } from './src/types/rackstock.ts';
 
 const PROJECT_ID = 'rackstock-rules-test';
@@ -1249,6 +1256,36 @@ async function runTests() {
           updatedAt: serverTimestamp(),
         })
       );
+      // Partial-opening drum (openingStockLitres <= capacityLitres) allowed; > capacityLitres rejected
+      const partialPayload = buildLubricantFirestorePayload(
+        ORG_A,
+        adminActor,
+        {
+          ...drum,
+          id: 'drum_partial_1',
+          capacityLitres: 210,
+          openingStockLitres: 84,
+          remainingLitres: 84,
+        },
+        'drum_partial_1'
+      );
+      await assertSucceeds(
+        setDoc(doc(adminADb, 'lubricantDrums', 'drum_partial_1'), {
+          ...partialPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      await assertFails(
+        setDoc(doc(adminADb, 'lubricantDrums', 'drum_partial_invalid'), {
+          ...createPayload,
+          openingStockLitres: 250,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      await assertSucceeds(deleteDoc(doc(adminADb, 'lubricantDrums', 'drum_partial_1')));
+
       // Cross-store Admin B cannot delete drum; own-store Admin can delete drum
       await assertFails(deleteDoc(doc(adminBDb, 'lubricantDrums', drumId)));
       await assertSucceeds(deleteDoc(doc(adminADb, 'lubricantDrums', drumId)));
@@ -1649,6 +1686,177 @@ async function runTests() {
           updatedAt: serverTimestamp(),
         })
       );
+    });
+
+    await runCase('22. Atomic Job Card issue + delete reversal across BOTH Spare Part StockBalance and Oil Room LubricantDrum', async () => {
+      const mgrActor = makeActorProfile('mgr_a', 'mgr@alpha.test', 'Alpha Manager', 'STORE_MANAGER', ORG_A);
+      const drumId = 'drum_jc_oil_1';
+      const baseDrum: LubricantDrum = {
+        ...makeSampleDrum(drumId, ORG_A, 'mgr_a', 'Alpha Manager'),
+        oilGrade: 'TMGOCI4P15W40',
+        partNumber: 'TMGOCI4P15W40',
+        containerId: 'DRM-15W40-JC',
+        capacityLitres: 210,
+        openingStockLitres: 84,
+        remainingLitres: 84,
+        rackLocation: 'OIL-ROOM',
+        unitRate: 350,
+      };
+      const drumRef = doc(mgrADb, 'lubricantDrums', drumId);
+      const balP1Ref = doc(mgrADb, 'stockBalances', `${ORG_A}_bal_P1_G2`);
+
+      await assertSucceeds(
+        setDoc(drumRef, {
+          ...buildLubricantFirestorePayload(ORG_A, mgrActor, baseDrum, drumId),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      const dispLogId = 'jcdisp_oil_1';
+      const oilVehRef = doc(mgrADb, 'vehicleRegisters', 'veh_jc_oil_1');
+      const partVehRef = doc(mgrADb, 'vehicleRegisters', 'veh_jc_part_1');
+      const partMovRef = doc(mgrADb, 'movements', 'mov_jc_oil_combo_part_1');
+
+      // 1. Atomic multi-row Job Card transaction deducting 1 pc P1 from G2 AND 12.5 L TMGOCI4P15W40 from Oil Drum
+      await assertSucceeds(
+        runTransaction(mgrADb, async (tx) => {
+          const [balSnap, drumSnap] = await Promise.all([tx.get(balP1Ref), tx.get(drumRef)]);
+          const prevBal = Number(balSnap.data()!.currentBalance); // 6.5
+          const nextBal = prevBal - 1; // 5.5
+          const currentDrum = mapLubricantDrumDoc(
+            drumId,
+            ORG_A,
+            drumSnap.data() as Record<string, unknown>
+          );
+          const nextDrum = dispenseFromDrum(currentDrum, {
+            id: dispLogId,
+            quantityLitres: 12.5,
+            date: '2026-12-12',
+            vehicleOrJobCard: 'MP09AB1234 / JC-9001',
+            technicianRemarks: 'Job Card #JC-9001',
+            issuedBy: mgrActor.displayName,
+          });
+          const drumPayload = buildLubricantFirestorePayload(ORG_A, mgrActor, nextDrum, drumId);
+
+          tx.update(balP1Ref, {
+            totalOut: Number(balSnap.data()!.totalOut) + 1,
+            currentBalance: nextBal,
+            updatedBy: 'mgr_a',
+            updatedAt: serverTimestamp(),
+          });
+          tx.set(partMovRef, {
+            workspaceId: ORG_A,
+            organizationId: ORG_A,
+            idempotencyKey: 'mov_jc_oil_combo_part_1',
+            type: 'OUT',
+            transferGroupId: '',
+            partId: `${ORG_A}_part_P1`,
+            partNumber: 'P1',
+            partDescription: 'Alpha Oil Filter',
+            rackId: `${ORG_A}_rack_G2`,
+            rackCode: 'G2',
+            counterpartRackCode: '',
+            quantity: -1,
+            previousBalance: prevBal,
+            newBalance: nextBal,
+            referenceNo: 'JC-9001',
+            remarks: 'Job Card filter + oil issue',
+            performedByUid: 'mgr_a',
+            performedByName: 'Alpha Manager',
+            createdAt: serverTimestamp(),
+          });
+          tx.set(partVehRef, {
+            workspaceId: ORG_A,
+            organizationId: ORG_A,
+            date: '2026-12-12',
+            vehicleNumber: 'MP09AB1234',
+            partId: `${ORG_A}_part_P1`,
+            partNumber: 'P1',
+            description: 'Alpha Oil Filter',
+            quantity: 1,
+            jobCardNumber: 'JC-9001',
+            issueType: 'FLOOR',
+            paidPrice: 250,
+            warrantyPrice: 0,
+            amcPrice: 0,
+            fmsPrice: 0,
+            rackId: `${ORG_A}_rack_G2`,
+            rackCode: 'G2',
+            movementId: 'mov_jc_oil_combo_part_1',
+            createdByUid: 'mgr_a',
+            createdBy: 'Alpha Manager',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+
+          tx.set(drumRef, {
+            ...drumPayload,
+            createdByUid: drumSnap.data()!.createdByUid,
+            createdAt: drumSnap.data()!.createdAt,
+            updatedAt: serverTimestamp(),
+          });
+          tx.set(oilVehRef, {
+            workspaceId: ORG_A,
+            organizationId: ORG_A,
+            date: '2026-12-12',
+            vehicleNumber: 'MP09AB1234',
+            partId: drumId,
+            partNumber: 'TMGOCI4P15W40',
+            description: 'TMGOCI4P15W40 (DRM-15W40-JC)',
+            quantity: 12.5,
+            jobCardNumber: 'JC-9001',
+            issueType: 'FLOOR',
+            paidPrice: 4375,
+            warrantyPrice: 0,
+            amcPrice: 0,
+            fmsPrice: 0,
+            rackId: makeOilDrumRackId(drumId),
+            rackCode: 'OIL-ROOM',
+            movementId: makeOilDispenseMovementId(dispLogId),
+            createdByUid: 'mgr_a',
+            createdBy: 'Alpha Manager',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        })
+      );
+
+      const midDrumSnap = await getDoc(drumRef);
+      const midBalSnap = await getDoc(balP1Ref);
+      assert.equal(midBalSnap.data()!.currentBalance, 5.5);
+      assert.equal(midDrumSnap.data()!.remainingLitres, 71.5);
+      assert.equal(midDrumSnap.data()!.dispenseLogs.length, 1);
+
+      // 2. Deleting the oil Job Card row atomically reverses the dispense log back to 84 L
+      await assertSucceeds(
+        runTransaction(mgrADb, async (tx) => {
+          const [vehSnap, drumSnap] = await Promise.all([tx.get(oilVehRef), tx.get(drumRef)]);
+          assert.equal(vehSnap.exists(), true);
+          const currentDrum = mapLubricantDrumDoc(
+            drumId,
+            ORG_A,
+            drumSnap.data() as Record<string, unknown>
+          );
+          const reverted = deleteDispenseLogEntry(currentDrum, dispLogId);
+          const revertedPayload = buildLubricantFirestorePayload(ORG_A, mgrActor, reverted, drumId);
+          tx.set(drumRef, {
+            ...revertedPayload,
+            createdByUid: drumSnap.data()!.createdByUid,
+            createdAt: drumSnap.data()!.createdAt,
+            updatedAt: serverTimestamp(),
+          });
+          tx.delete(oilVehRef);
+        })
+      );
+
+      const postDrumSnap = await getDoc(drumRef);
+      assert.equal(postDrumSnap.data()!.remainingLitres, 84);
+      assert.equal(postDrumSnap.data()!.dispenseLogs.length, 0);
+      assert.equal((await getDoc(oilVehRef)).exists(), false);
+
+      // Clean up test drum
+      await assertSucceeds(deleteDoc(doc(adminADb, 'lubricantDrums', drumId)));
     });
   } finally {
     await testEnv.cleanup();

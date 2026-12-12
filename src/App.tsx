@@ -2639,6 +2639,7 @@ export default function App() {
       amcPrice: number;
       fmsPrice: number;
       rackId?: string;
+      drumId?: string;
     }>,
     options?: {
       linkedEstimateId?: string;
@@ -3365,6 +3366,7 @@ export default function App() {
             parts={parts}
             racks={racks}
             balances={activeBalances}
+            lubricantDrums={lubricantDrums}
             canOperate={effectiveCanOperate}
             isOnline={isOnline}
             saving={saving}
@@ -3374,6 +3376,10 @@ export default function App() {
             onExecute={handleExecuteStockOperation}
             onSyncNow={handleSyncNow}
             onDiscardPending={handleDiscardPending}
+            onOpenLubricantsTab={() => {
+              setInventorySubTab('lubricants');
+              setActiveSection('inventory');
+            }}
           />
         )}
 
@@ -3438,6 +3444,7 @@ export default function App() {
                 parts={parts}
                 racks={racks}
                 balances={activeBalances}
+                lubricantDrums={lubricantDrums}
                 entries={vehicleEntries}
                 movements={movements}
                 canOperate={effectiveCanOperate}
@@ -3457,6 +3464,7 @@ export default function App() {
                 currentUser={userProfile}
                 parts={parts}
                 balances={activeBalances}
+                lubricantDrums={lubricantDrums}
                 vehicleEntries={vehicleEntries}
                 estimates={estimates}
                 settings={settings}

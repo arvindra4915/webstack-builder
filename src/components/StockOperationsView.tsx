@@ -14,8 +14,13 @@ import {
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { RackComboInput } from './RackComboInput.tsx';
 import { resolveRackSelection } from '../lib/rackSelectionUtils.ts';
+import {
+  findMatchingActiveDrums,
+  searchActiveDrumSuggestions,
+} from '../lib/lubricantUtils.ts';
 import type {
   Language,
+  LubricantDrum,
   Part,
   PendingOfflineOp,
   Rack,
@@ -29,6 +34,7 @@ interface StockOperationsViewProps {
   parts: Part[];
   racks: Rack[];
   balances: StockBalance[];
+  lubricantDrums?: LubricantDrum[];
   canOperate: boolean;
   isOnline: boolean;
   saving: boolean;
@@ -42,6 +48,7 @@ interface StockOperationsViewProps {
   onExecute: (payload: StockOperationPayload, summaryLabel: string) => Promise<void>;
   onSyncNow: () => void;
   onDiscardPending: (id: string) => void;
+  onOpenLubricantsTab?: () => void;
 }
 
 type OpType = 'IN' | 'OUT' | 'TRANSFER' | 'ADJUSTMENT';
@@ -52,6 +59,7 @@ export function StockOperationsView({
   parts,
   racks,
   balances,
+  lubricantDrums = [],
   canOperate,
   isOnline,
   saving,
@@ -61,6 +69,7 @@ export function StockOperationsView({
   onExecute,
   onSyncNow,
   onDiscardPending,
+  onOpenLubricantsTab,
 }: StockOperationsViewProps) {
   const [operation, setOperation] = useState<OpType>('IN');
   const [partId, setPartId] = useState('');
@@ -116,6 +125,18 @@ export function StockOperationsView({
       .filter((p) => partMatchesSearchQuery(p, q, balancesByPart.get(p.id)))
       .slice(0, 10);
   }, [parts, partInput, selectedPart, balancesByPart]);
+
+  const matchedOilDrum = useMemo(() => {
+    const q = partInput.trim();
+    if (!q || selectedPart) return null;
+    return findMatchingActiveDrums(q, lubricantDrums)[0] ?? null;
+  }, [partInput, selectedPart, lubricantDrums]);
+
+  const oilDrumSuggestions = useMemo(() => {
+    const q = partInput.trim();
+    if (!q || selectedPart || matchedOilDrum) return [];
+    return searchActiveDrumSuggestions(q, lubricantDrums, 5);
+  }, [partInput, selectedPart, matchedOilDrum, lubricantDrums]);
 
   const activeSupersession = useMemo(() => {
     if (!selectedPart && !partInput.trim()) return null;
@@ -417,8 +438,8 @@ export function StockOperationsView({
             </button>
           </div>
 
-          {partSuggestions.length > 0 && !selectedPart && (
-            <div className="mt-1.5 rs-surface border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden max-h-56 overflow-y-auto z-10 relative">
+          {(partSuggestions.length > 0 || oilDrumSuggestions.length > 0) && !selectedPart && (
+            <div className="mt-1.5 rs-surface border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden max-h-60 overflow-y-auto z-10 relative">
               {partSuggestions.map((p) => (
                 <button
                   key={p.id}
@@ -447,6 +468,63 @@ export function StockOperationsView({
                   </div>
                 </button>
               ))}
+              {oilDrumSuggestions.map((dMatch) => (
+                <button
+                  key={`oil-sug-${dMatch.drum.id}`}
+                  type="button"
+                  onClick={() => {
+                    setPartId('');
+                    setPartInput(dMatch.code || dMatch.drum.containerId);
+                  }}
+                  className="rs-table-row w-full min-h-[44px] px-3.5 py-2.5 text-left text-xs flex items-center justify-between gap-2 border-b last:border-b-0 border-slate-200 dark:border-slate-800 font-mono"
+                >
+                  <span className="inline-flex items-center gap-1.5 shrink-0">
+                    <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-sans font-bold">
+                      {t('lubAutoBadge')}
+                    </span>
+                    <span className="font-semibold text-blue-700 dark:text-blue-400">
+                      {dMatch.code || dMatch.drum.containerId}
+                    </span>
+                  </span>
+                  <span className="text-slate-600 dark:text-slate-300 truncate flex-1 font-sans">
+                    {dMatch.drum.oilGrade} · {dMatch.drum.rackLocation}
+                  </span>
+                  <span className="text-emerald-700 dark:text-emerald-400 text-[11px] font-semibold shrink-0">
+                    {dMatch.remainingLitres} {dMatch.unitLabel}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {matchedOilDrum && !selectedPart && (
+            <div className="mt-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/35 px-3.5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-900/70 text-amber-900 dark:text-amber-200 text-[10px] font-bold">
+                    {t('lubAutoBadge')}
+                  </span>
+                  <span className="font-semibold text-amber-950 dark:text-amber-100">
+                    {t('lubStockOpsRedirectTitle')}: {matchedOilDrum.drum.oilGrade} ({matchedOilDrum.drum.containerId})
+                  </span>
+                </div>
+                <p className="text-amber-900/85 dark:text-amber-200/85">
+                  {matchedOilDrum.drum.rackLocation} · {t('lubRemainingLabel')}:{' '}
+                  <strong className="font-mono">
+                    {matchedOilDrum.remainingLitres} {matchedOilDrum.unitLabel}
+                  </strong>{' '}
+                  — {t('lubStockOpsRedirectDesc')}
+                </p>
+              </div>
+              {onOpenLubricantsTab && (
+                <button
+                  type="button"
+                  onClick={onOpenLubricantsTab}
+                  className="rs-btn-primary min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0"
+                >
+                  {t('lubStockOpsOpenTabBtn')}
+                </button>
+              )}
             </div>
           )}
 

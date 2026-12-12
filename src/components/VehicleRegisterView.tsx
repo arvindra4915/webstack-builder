@@ -36,9 +36,22 @@ import {
   computeDailyVehicleReport,
   computeSmartStockMonitoring,
 } from '../lib/stockLedger.ts';
+import {
+  computeDrumMetrics,
+  extractDrumIdFromRackId,
+  findMatchingActiveDrums,
+  findMatchingActiveDrumsForPart,
+  getDrumDisplayCode,
+  isOilDrumRackId,
+  makeOilDrumRackId,
+  roundLubricantQty,
+  searchActiveDrumSuggestions,
+  type DrumLookupMatch,
+} from '../lib/lubricantUtils.ts';
 import type {
   EstimateJobCardDraft,
   Language,
+  LubricantDrum,
   Movement,
   Part,
   StockBalance,
@@ -56,6 +69,7 @@ interface VehicleRegisterViewProps {
   parts: Part[];
   racks: any[];
   balances: StockBalance[];
+  lubricantDrums?: LubricantDrum[];
   entries: VehicleRegisterEntry[];
   movements: Movement[];
   canOperate: boolean;
@@ -76,6 +90,7 @@ interface VehicleRegisterViewProps {
       amcPrice: number;
       fmsPrice: number;
       rackId?: string;
+      drumId?: string;
     }>,
     options?: {
       linkedEstimateId?: string;
@@ -139,6 +154,7 @@ export function VehicleRegisterView({
   language = 'en',
   parts,
   balances,
+  lubricantDrums = [],
   entries,
   movements,
   canOperate,
@@ -350,19 +366,33 @@ export function VehicleRegisterView({
 
     const delta = nextQty - editEntry.quantity;
     if (delta > 0) {
-      const matchedBal = editEntry.rackId
-        ? balances.find((b) => b.partId === editEntry.partId && b.rackId === editEntry.rackId)
-        : balances
-            .filter((b) => b.partId === editEntry.partId && b.currentBalance > 0)
-            .sort((a, b) => b.currentBalance - a.currentBalance)[0];
-      const avail = matchedBal?.currentBalance ?? 0;
-      if (avail < delta) {
-        setEditError(
-          `${t('vehErrInsufficientInc')} ${delta}. ${t('vehErrAvailInPrefix')} ${
-            matchedBal?.rackCode ?? editEntry.rackCode ?? t('storeRackWord')
-          }: ${avail}.`
-        );
-        return;
+      if (isOilDrumRackId(editEntry.rackId)) {
+        const drumId = extractDrumIdFromRackId(editEntry.rackId);
+        const matchedDrum = lubricantDrums.find((d) => d.id === drumId);
+        const avail = matchedDrum ? computeDrumMetrics(matchedDrum).displayRemainingLitres : 0;
+        if (!matchedDrum || matchedDrum.status !== 'ACTIVE' || avail + 1e-9 < delta) {
+          setEditError(
+            `${t('vehErrInsufficientInc')} ${delta}. ${t('vehErrAvailInPrefix')} ${
+              matchedDrum?.containerId ?? editEntry.rackCode ?? 'OIL'
+            }: ${avail}.`
+          );
+          return;
+        }
+      } else {
+        const matchedBal = editEntry.rackId
+          ? balances.find((b) => b.partId === editEntry.partId && b.rackId === editEntry.rackId)
+          : balances
+              .filter((b) => b.partId === editEntry.partId && b.currentBalance > 0)
+              .sort((a, b) => b.currentBalance - a.currentBalance)[0];
+        const avail = matchedBal?.currentBalance ?? 0;
+        if (avail < delta) {
+          setEditError(
+            `${t('vehErrInsufficientInc')} ${delta}. ${t('vehErrAvailInPrefix')} ${
+              matchedBal?.rackCode ?? editEntry.rackCode ?? t('storeRackWord')
+            }: ${avail}.`
+          );
+          return;
+        }
       }
     }
 
@@ -432,13 +462,34 @@ export function VehicleRegisterView({
           if (found) {
             next.partId = found.id;
             next.description = found.description;
-            const partBals = balances.filter((b) => b.partId === found.id && b.currentBalance > 0);
-            const bestRack = partBals.sort((a, b) => b.currentBalance - a.currentBalance)[0];
-            next.rackId = bestRack?.rackId ?? '';
+            const partBals = balances
+              .filter((b) => b.partId === found.id && b.currentBalance > 0)
+              .sort((a, b) => b.currentBalance - a.currentBalance);
+            const bestRack = partBals[0];
+            if (bestRack) {
+              next.rackId = bestRack.rackId;
+            } else {
+              const linkedDrum = findMatchingActiveDrumsForPart(found, lubricantDrums).find(
+                (d) => d.remainingLitres > 0
+              );
+              next.rackId = linkedDrum ? makeOilDrumRackId(linkedDrum.drum.id) : '';
+            }
           } else {
-            next.partId = '';
-            next.description = '';
-            next.rackId = '';
+            const matchedDrums = findMatchingActiveDrums(updates.partNumberInput, lubricantDrums);
+            const bestDrum =
+              matchedDrums.find((m) => m.remainingLitres > 0) ?? matchedDrums[0];
+            if (bestDrum) {
+              next.partId = bestDrum.drum.partId || bestDrum.drum.id;
+              next.description = bestDrum.drum.oilGrade;
+              next.rackId = makeOilDrumRackId(bestDrum.drum.id);
+              if ((!r.unitPrice || r.unitPrice === '0') && bestDrum.drum.unitRate > 0) {
+                next.unitPrice = String(bestDrum.drum.unitRate);
+              }
+            } else {
+              next.partId = '';
+              next.description = '';
+              next.rackId = '';
+            }
           }
         }
         return next;
@@ -447,8 +498,13 @@ export function VehicleRegisterView({
   };
 
   const handleSelectAutocomplete = (idx: number, part: Part) => {
-    const partBals = balances.filter((b) => b.partId === part.id && b.currentBalance > 0);
-    const bestRack = partBals.sort((a, b) => b.currentBalance - a.currentBalance)[0];
+    const partBals = balances
+      .filter((b) => b.partId === part.id && b.currentBalance > 0)
+      .sort((a, b) => b.currentBalance - a.currentBalance);
+    const bestRack = partBals[0];
+    const linkedDrum = !bestRack
+      ? findMatchingActiveDrumsForPart(part, lubricantDrums).find((d) => d.remainingLitres > 0)
+      : undefined;
     setItemRows((prev) =>
       prev.map((r, i) => {
         if (i !== idx) return r;
@@ -457,7 +513,26 @@ export function VehicleRegisterView({
           partNumberInput: part.partNumber,
           partId: part.id,
           description: part.description,
-          rackId: bestRack?.rackId ?? '',
+          rackId: bestRack?.rackId ?? (linkedDrum ? makeOilDrumRackId(linkedDrum.drum.id) : ''),
+        };
+      })
+    );
+  };
+
+  const handleSelectDrumAutocomplete = (idx: number, match: DrumLookupMatch) => {
+    setItemRows((prev) =>
+      prev.map((r, i) => {
+        if (i !== idx) return r;
+        return {
+          ...r,
+          partNumberInput: match.code || match.drum.containerId,
+          partId: match.drum.partId || match.drum.id,
+          description: match.drum.oilGrade,
+          rackId: makeOilDrumRackId(match.drum.id),
+          unitPrice:
+            (!r.unitPrice || r.unitPrice === '0') && match.drum.unitRate > 0
+              ? String(match.drum.unitRate)
+              : r.unitPrice,
         };
       })
     );
@@ -525,10 +600,12 @@ export function VehicleRegisterView({
       amcPrice: number;
       fmsPrice: number;
       rackId?: string;
+      drumId?: string;
     }> = [];
 
     const partNumMap = new Map(parts.map((p) => [p.partNumber.trim().toUpperCase(), p]));
     const requestedByPartRack = new Map<string, number>();
+    const requestedByDrum = new Map<string, number>();
 
     for (let i = 0; i < activeRows.length; i++) {
       const row = activeRows[i];
@@ -538,8 +615,17 @@ export function VehicleRegisterView({
         return;
       }
 
-      const part = partNumMap.get(typedNum) ?? parts.find((p) => p.barcode.trim().toUpperCase() === typedNum);
-      if (!part) {
+      const part =
+        partNumMap.get(typedNum) ??
+        parts.find((p) => p.barcode.trim().toUpperCase() === typedNum);
+      const drumMatches = part
+        ? (() => {
+            const linked = findMatchingActiveDrumsForPart(part, lubricantDrums);
+            return linked.length > 0 ? linked : findMatchingActiveDrums(typedNum, lubricantDrums);
+          })()
+        : findMatchingActiveDrums(typedNum, lubricantDrums);
+
+      if (!part && drumMatches.length === 0) {
         setFormError(
           `${t('errRowPrefix')} ${i + 1}: ${t('vehErrPartNotFoundPrefix')} ("${row.partNumberInput}"). ${t('vehErrEnterValidPart')}`
         );
@@ -552,15 +638,73 @@ export function VehicleRegisterView({
         return;
       }
 
-      const partBals = balances.filter((b) => b.partId === part.id && b.currentBalance > 0);
-      const totalAvail = partBals.reduce((acc, b) => acc + b.currentBalance, 0);
-      const targetBal = row.rackId
-        ? partBals.find((b) => b.rackId === row.rackId)
-        : partBals.sort((a, b) => b.currentBalance - a.currentBalance)[0];
+      const price = Math.max(0, Number(row.unitPrice) || 0);
+      const selectedOilRackDrumId = extractDrumIdFromRackId(row.rackId);
+      const partBals = part
+        ? balances
+            .filter((b) => b.partId === part.id && b.currentBalance > 0)
+            .sort((a, b) => b.currentBalance - a.currentBalance)
+        : [];
+      const explicitlyPickedSpareBal =
+        part && row.rackId && !isOilDrumRackId(row.rackId)
+          ? partBals.find((b) => b.rackId === row.rackId)
+          : undefined;
+      const pickedDrumMatch = selectedOilRackDrumId
+        ? drumMatches.find((m) => m.drum.id === selectedOilRackDrumId)
+        : undefined;
 
-      if (totalAvail <= 0 || !targetBal || targetBal.currentBalance <= 0) {
+      // Resolve whether this row should deduct from a regular spare rack or an Oil Room drum
+      const useOilDrum =
+        Boolean(pickedDrumMatch) ||
+        (!explicitlyPickedSpareBal && partBals.length === 0 && drumMatches.length > 0);
+
+      if (useOilDrum) {
+        const targetDrumMatch =
+          pickedDrumMatch ??
+          drumMatches.find((m) => m.remainingLitres > 0) ??
+          drumMatches[0];
+        if (!targetDrumMatch || targetDrumMatch.remainingLitres <= 0) {
+          setFormError(
+            `${t('errRowPrefix')} ${i + 1}: ${t('vehErrOutOfStockPrefix')} ${getDrumDisplayCode(targetDrumMatch?.drum ?? { partNumber: typedNum, containerId: '', oilGrade: typedNum })} ${t('vehErrOutOfStockBody')}`
+          );
+          return;
+        }
+        const prevDrumReq = requestedByDrum.get(targetDrumMatch.drum.id) ?? 0;
+        const cumulativeDrumReq = roundLubricantQty(prevDrumReq + qty);
+        if (targetDrumMatch.remainingLitres + 0.001 < cumulativeDrumReq) {
+          setFormError(
+            `${t('errRowPrefix')} ${i + 1}: ${t('vehErrExceedsPrefix')} (${cumulativeDrumReq}) ${t('vehErrExceedsMid')} (${targetDrumMatch.remainingLitres}) ${t('vehErrForPart')} ${getDrumDisplayCode(targetDrumMatch.drum)} ${t('vehErrInRack')} ${targetDrumMatch.drum.rackLocation}.`
+          );
+          return;
+        }
+        requestedByDrum.set(targetDrumMatch.drum.id, cumulativeDrumReq);
+
+        payload.push({
+          idempotencyKey: `veh_${row.id}`,
+          date,
+          vehicleNumber: vNum,
+          partId: part?.id || targetDrumMatch.drum.partId || targetDrumMatch.drum.id,
+          partNumber: part?.partNumber || getDrumDisplayCode(targetDrumMatch.drum) || typedNum,
+          description: part?.description || targetDrumMatch.drum.oilGrade,
+          quantity: roundLubricantQty(qty),
+          jobCardNumber: jNum,
+          issueType: row.issueType,
+          paidPrice: row.category === 'paid' ? price : 0,
+          warrantyPrice: row.category === 'warranty' ? price : 0,
+          amcPrice: row.category === 'amc' ? price : 0,
+          fmsPrice: row.category === 'fms' ? price : 0,
+          rackId: makeOilDrumRackId(targetDrumMatch.drum.id),
+          drumId: targetDrumMatch.drum.id,
+        });
+        continue;
+      }
+
+      const totalAvail = partBals.reduce((acc, b) => acc + b.currentBalance, 0);
+      const targetBal = explicitlyPickedSpareBal ?? partBals[0];
+
+      if (!part || totalAvail <= 0 || !targetBal || targetBal.currentBalance <= 0) {
         setFormError(
-          `${t('errRowPrefix')} ${i + 1}: ${t('vehErrOutOfStockPrefix')} ${part.partNumber} ${t('vehErrOutOfStockBody')}`
+          `${t('errRowPrefix')} ${i + 1}: ${t('vehErrOutOfStockPrefix')} ${part?.partNumber ?? typedNum} ${t('vehErrOutOfStockBody')}`
         );
         return;
       }
@@ -577,8 +721,6 @@ export function VehicleRegisterView({
       }
 
       requestedByPartRack.set(rackKey, cumulativeRequested);
-
-      const price = Math.max(0, Number(row.unitPrice) || 0);
 
       payload.push({
         idempotencyKey: `veh_${row.id}`,
@@ -1123,25 +1265,78 @@ export function VehicleRegisterView({
                             )
                           : null;
 
-                        const suggestions = typed && !matchedPart
-                          ? parts
-                              .filter(
-                                (p) =>
-                                  p.partNumber.toLowerCase().includes(typed) ||
-                                  p.description.toLowerCase().includes(typed) ||
-                                  p.barcode.toLowerCase().includes(typed)
-                              )
-                              .slice(0, 6)
+                        const matchedDrums = typed
+                          ? matchedPart
+                            ? (() => {
+                                const linked = findMatchingActiveDrumsForPart(
+                                  matchedPart,
+                                  lubricantDrums
+                                );
+                                return linked.length > 0
+                                  ? linked
+                                  : findMatchingActiveDrums(row.partNumberInput, lubricantDrums);
+                              })()
+                            : findMatchingActiveDrums(row.partNumberInput, lubricantDrums)
                           : [];
+
+                        const primaryDrum = matchedDrums[0] ?? null;
+                        const isMatchedItem = Boolean(matchedPart || primaryDrum);
+
+                        const suggestions =
+                          typed && !isMatchedItem
+                            ? parts
+                                .filter(
+                                  (p) =>
+                                    p.partNumber.toLowerCase().includes(typed) ||
+                                    p.description.toLowerCase().includes(typed) ||
+                                    p.barcode.toLowerCase().includes(typed)
+                                )
+                                .slice(0, 6)
+                            : [];
+                        const drumSuggestions =
+                          typed && !isMatchedItem
+                            ? searchActiveDrumSuggestions(row.partNumberInput, lubricantDrums, 5)
+                            : [];
 
                         const partBalances = matchedPart
                           ? balances
                               .filter((b) => b.partId === matchedPart.id && b.currentBalance > 0)
                               .sort((a, b) => b.currentBalance - a.currentBalance)
                           : [];
-                        const totalAvail = partBalances.reduce((acc, b) => acc + b.currentBalance, 0);
-                        const selectedRackBal =
-                          partBalances.find((b) => b.rackId === row.rackId) ?? partBalances[0];
+
+                        const rackOptions: Array<{
+                          value: string;
+                          label: string;
+                          badge: string;
+                          balance: number;
+                        }> = [
+                          ...partBalances.map((b) => ({
+                            value: b.rackId,
+                            label: `${b.rackCode} (${b.currentBalance})`,
+                            badge: `${b.rackCode} (${b.currentBalance})`,
+                            balance: b.currentBalance,
+                          })),
+                          ...matchedDrums
+                            .filter((m) => m.remainingLitres > 0)
+                            .map((m) => ({
+                              value: makeOilDrumRackId(m.drum.id),
+                              label: `${m.drum.rackLocation} · ${m.drum.containerId} (${m.remainingLitres} ${m.unitLabel})`,
+                              badge: `${m.drum.rackLocation} (${m.remainingLitres} ${m.unitLabel})`,
+                              balance: m.remainingLitres,
+                            })),
+                        ];
+
+                        const totalAvail = roundLubricantQty(
+                          rackOptions.reduce((acc, opt) => acc + opt.balance, 0)
+                        );
+                        const selectedRackOpt =
+                          rackOptions.find((opt) => opt.value === row.rackId) ?? rackOptions[0];
+                        const displayDescription =
+                          matchedPart?.description || primaryDrum?.drum.oilGrade || '';
+                        const displayUnit = matchedPart
+                          ? matchedPart.unit
+                          : primaryDrum?.unitLabel || 'L';
+
                         const rowQty = Math.max(0, Number(row.quantity) || 0);
                         const rowPrice = Math.max(0, Number(row.unitPrice) || 0);
                         const rowAmount = rowQty * rowPrice;
@@ -1178,12 +1373,17 @@ export function VehicleRegisterView({
                                 </button>
                               </div>
 
-                              {typed && !matchedPart && suggestions.length > 0 && (
-                                <div className="mt-1 bg-white dark:bg-slate-950 border border-blue-200 dark:border-blue-900 rounded-lg shadow-sm overflow-hidden max-h-40 overflow-y-auto">
+                              {typed && !isMatchedItem && (suggestions.length > 0 || drumSuggestions.length > 0) && (
+                                <div className="mt-1 bg-white dark:bg-slate-950 border border-blue-200 dark:border-blue-900 rounded-lg shadow-sm overflow-hidden max-h-44 overflow-y-auto">
                                   {suggestions.map((p) => {
                                     const sAvail = balances
                                       .filter((b) => b.partId === p.id && b.currentBalance > 0)
                                       .reduce((acc, b) => acc + b.currentBalance, 0);
+                                    const linkedOilAvail = findMatchingActiveDrumsForPart(
+                                      p,
+                                      lubricantDrums
+                                    ).reduce((acc, d) => acc + d.remainingLitres, 0);
+                                    const combinedAvail = roundLubricantQty(sAvail + linkedOilAvail);
                                     return (
                                       <button
                                         key={p.id}
@@ -1199,20 +1399,49 @@ export function VehicleRegisterView({
                                         </span>
                                         <span
                                           className={`font-mono shrink-0 ${
-                                            sAvail > 0
+                                            combinedAvail > 0
                                               ? 'text-emerald-700 dark:text-emerald-400'
                                               : 'text-red-600'
                                           }`}
                                         >
-                                          ({sAvail})
+                                          ({combinedAvail})
                                         </span>
                                       </button>
                                     );
                                   })}
+                                  {drumSuggestions.map((dMatch) => (
+                                    <button
+                                      key={`drum-${dMatch.drum.id}`}
+                                      type="button"
+                                      onClick={() => handleSelectDrumAutocomplete(idx, dMatch)}
+                                      className="w-full px-2.5 py-1.5 text-left text-[11px] hover:bg-amber-50/70 dark:hover:bg-slate-800 flex items-center justify-between gap-2 border-b last:border-b-0 border-slate-100 dark:border-slate-800"
+                                    >
+                                      <span className="inline-flex items-center gap-1 shrink-0">
+                                        <span className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[9px] font-bold">
+                                          {t('lubAutoBadge')}
+                                        </span>
+                                        <span className="font-mono font-semibold text-blue-700 dark:text-blue-400">
+                                          {dMatch.code || dMatch.drum.containerId}
+                                        </span>
+                                      </span>
+                                      <span className="text-slate-500 truncate flex-1">
+                                        {dMatch.drum.oilGrade} · {dMatch.drum.rackLocation}
+                                      </span>
+                                      <span
+                                        className={`font-mono shrink-0 ${
+                                          dMatch.remainingLitres > 0
+                                            ? 'text-emerald-700 dark:text-emerald-400'
+                                            : 'text-red-600'
+                                        }`}
+                                      >
+                                        ({dMatch.remainingLitres} {dMatch.unitLabel})
+                                      </span>
+                                    </button>
+                                  ))}
                                 </div>
                               )}
 
-                              {typed && !matchedPart && suggestions.length === 0 && (
+                              {typed && !isMatchedItem && suggestions.length === 0 && drumSuggestions.length === 0 && (
                                 <p className="mt-1 text-[11px] text-red-600 font-medium">
                                   {t('partNotFoundErr')}
                                 </p>
@@ -1220,11 +1449,18 @@ export function VehicleRegisterView({
                             </td>
 
                             <td className="py-2 px-2">
-                              {matchedPart ? (
+                              {isMatchedItem ? (
                                 <div className="space-y-0.5 pt-1">
-                                  <p className="text-xs text-slate-800 dark:text-slate-200 font-medium line-clamp-1">
-                                    {matchedPart.description}
-                                  </p>
+                                  <div className="flex items-center gap-1.5">
+                                    {primaryDrum && (
+                                      <span className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[9px] font-bold shrink-0">
+                                        {t('lubAutoBadge')}
+                                      </span>
+                                    )}
+                                    <p className="text-xs text-slate-800 dark:text-slate-200 font-medium line-clamp-1">
+                                      {displayDescription}
+                                    </p>
+                                  </div>
                                   <p
                                     className={`font-mono text-[11px] ${
                                       totalAvail === 0
@@ -1232,7 +1468,7 @@ export function VehicleRegisterView({
                                         : 'text-emerald-700 dark:text-emerald-400 font-semibold'
                                     }`}
                                   >
-                                    {t('availPrefix')} {totalAvail} {matchedPart.unit}
+                                    {t('availPrefix')} {totalAvail} {displayUnit}
                                   </p>
                                 </div>
                               ) : (
@@ -1243,23 +1479,23 @@ export function VehicleRegisterView({
                             </td>
 
                             <td className="py-2 px-2">
-                              {matchedPart && partBalances.length > 1 ? (
+                              {isMatchedItem && rackOptions.length > 1 ? (
                                 <select
-                                  value={selectedRackBal?.rackId ?? ''}
+                                  value={selectedRackOpt?.value ?? ''}
                                   onChange={(e) => updateItemRow(idx, { rackId: e.target.value })}
                                   className="w-full min-h-[36px] px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
                                 >
-                                  {partBalances.map((b) => (
-                                    <option key={b.rackId} value={b.rackId}>
-                                      {b.rackCode} ({b.currentBalance})
+                                  {rackOptions.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
                                     </option>
                                   ))}
                                 </select>
-                              ) : matchedPart && selectedRackBal ? (
+                              ) : isMatchedItem && selectedRackOpt ? (
                                 <span className="inline-flex items-center px-2 py-1.5 mt-0.5 rounded-md bg-slate-100 dark:bg-slate-800 font-mono text-[11px] text-slate-700 dark:text-slate-200">
-                                  {selectedRackBal.rackCode} ({selectedRackBal.currentBalance})
+                                  {selectedRackOpt.badge}
                                 </span>
-                              ) : matchedPart ? (
+                              ) : isMatchedItem ? (
                                 <span className="inline-block pt-2 font-mono text-[11px] text-red-600 font-semibold">
                                   {t('vehOutOfStockBadge')}
                                 </span>
@@ -2568,12 +2804,19 @@ export function VehicleRegisterView({
                   p.partNumber.toLowerCase() === typed ||
                   p.barcode.toLowerCase() === typed
               );
+              const matchedDrum = !found
+                ? findMatchingActiveDrums(scanned.partNumber, lubricantDrums)[0]?.drum
+                : undefined;
               // Fill ONLY Part Number & Description (preserve Rack, Quantity, Category, Unit Price)
               return {
                 ...row,
                 partNumberInput: scanned.partNumber,
-                partId: found ? found.id : '',
-                description: scanned.description || found?.description || row.description,
+                partId: found ? found.id : matchedDrum ? matchedDrum.partId || matchedDrum.id : '',
+                description:
+                  scanned.description ||
+                  found?.description ||
+                  matchedDrum?.oilGrade ||
+                  row.description,
               };
             })
           );

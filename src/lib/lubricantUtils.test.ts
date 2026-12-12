@@ -9,10 +9,19 @@ import {
   createLubricantDrumRecord,
   deleteDispenseLogEntry,
   dispenseFromDrum,
+  extractDispenseIdFromMovementId,
+  extractDrumIdFromRackId,
+  findMatchingActiveDrums,
+  findMatchingActiveDrumsForPart,
   getDisplayOilGrade,
+  getDrumLevelIndicator,
+  isOilDrumRackId,
+  makeOilDispenseMovementId,
+  makeOilDrumRackId,
   previewDrumClosingVariance,
   reopenLubricantDrum,
   roundLubricantQty,
+  searchActiveDrumSuggestions,
   suggestContainerId,
   updateDispenseLogEntry,
   updateLubricantDrumDetails,
@@ -360,3 +369,252 @@ test('updateDispenseLogEntry, deleteDispenseLogEntry, and reopenLubricantDrum re
   assert.equal(drum.remainingLitres, 50);
   assert.equal(drum.dispenseLogs.length, 0);
 });
+
+test('getDrumLevelIndicator transitions progressively from full green (210L) through amber/orange to red', () => {
+  const full = getDrumLevelIndicator(
+    { remainingPercent: 100, displayRemainingLitres: 210 },
+    'ACTIVE'
+  );
+  assert.equal(full.widthPercent, 100);
+  assert.match(full.barClass, /bg-emerald-600/);
+
+  const midHigh = getDrumLevelIndicator(
+    { remainingPercent: 60, displayRemainingLitres: 126 },
+    'ACTIVE'
+  );
+  assert.equal(midHigh.widthPercent, 60);
+  assert.match(midHigh.barClass, /bg-green-500/);
+
+  const mid = getDrumLevelIndicator(
+    { remainingPercent: 45, displayRemainingLitres: 94.5 },
+    'ACTIVE'
+  );
+  assert.match(mid.barClass, /bg-lime-500/);
+
+  const amber = getDrumLevelIndicator(
+    { remainingPercent: 30, displayRemainingLitres: 63 },
+    'ACTIVE'
+  );
+  assert.match(amber.barClass, /bg-amber-500/);
+
+  const orange = getDrumLevelIndicator(
+    { remainingPercent: 18, displayRemainingLitres: 37.8 },
+    'ACTIVE'
+  );
+  assert.match(orange.barClass, /bg-orange-500/);
+
+  const critical = getDrumLevelIndicator(
+    { remainingPercent: 0.95, displayRemainingLitres: 2 },
+    'ACTIVE'
+  );
+  assert.equal(critical.widthPercent, 2);
+  assert.match(critical.barClass, /bg-red-600/);
+
+  const empty = getDrumLevelIndicator(
+    { remainingPercent: 0, displayRemainingLitres: 0 },
+    'ACTIVE'
+  );
+  assert.equal(empty.widthPercent, 0);
+  assert.match(empty.barClass, /bg-red-600/);
+
+  const closed = getDrumLevelIndicator(
+    { remainingPercent: 10, displayRemainingLitres: 21 },
+    'CLOSED'
+  );
+  assert.match(closed.barClass, /bg-slate-400/);
+});
+
+test('partial-opening 210L drum with 84L stock shows 40% fill instead of 100% and preserves 210L capacity across dispense/edit/top-up/close', () => {
+  // Opening a 210 L barrel that currently contains 84 L
+  let drum = createLubricantDrumRecord({
+    organizationId: 'org-1',
+    oilGrade: '15W40 CI4+ Engine Oil',
+    containerId: 'DRM-15W40-84L',
+    capacityLitres: 210,
+    openingStockLitres: 84,
+    unitLabel: 'L',
+    rackLocation: 'OIL-BAY-1',
+    openedDate: '2026-12-12',
+    unitRate: 310,
+    createdBy: 'Arvind',
+  });
+
+  assert.equal(drum.capacityLitres, 210);
+  assert.equal(drum.openingStockLitres, 84);
+  assert.equal(drum.remainingLitres, 84);
+
+  let metrics = computeDrumMetrics(drum);
+  assert.equal(metrics.displayRemainingLitres, 84);
+  assert.equal(metrics.remainingPercent, 40);
+  assert.equal(metrics.isLowLevel, false);
+
+  let indicator = getDrumLevelIndicator(metrics, drum.status);
+  assert.equal(indicator.widthPercent, 40);
+  assert.match(indicator.barClass, /bg-lime-500/);
+
+  // Dispense 45 L -> 39 L remaining (39 / 210 = 18.57% -> orange)
+  drum = dispenseFromDrum(drum, {
+    quantityLitres: 45,
+    date: '2026-12-12',
+    vehicleOrJobCard: 'RJ14-GC-2100',
+    issuedBy: 'Arvind',
+  });
+  metrics = computeDrumMetrics(drum);
+  assert.equal(metrics.displayRemainingLitres, 39);
+  assert.equal(metrics.remainingPercent, 18.57);
+  indicator = getDrumLevelIndicator(metrics, drum.status);
+  assert.match(indicator.barClass, /bg-orange-500/);
+
+  // Dispense 10 L more -> 29 L remaining (29 / 210 = 13.81% -> red + low level)
+  drum = dispenseFromDrum(drum, {
+    quantityLitres: 10,
+    date: '2026-12-12',
+    vehicleOrJobCard: 'RJ14-GC-2101',
+    issuedBy: 'Arvind',
+  });
+  metrics = computeDrumMetrics(drum);
+  assert.equal(metrics.displayRemainingLitres, 29);
+  assert.equal(metrics.remainingPercent, 13.81);
+  assert.equal(metrics.isLowLevel, true);
+  indicator = getDrumLevelIndicator(metrics, drum.status);
+  assert.match(indicator.barClass, /bg-red-600/);
+
+  // Top-up +20 L inside the 210 L drum -> remaining 49 L, pack capacity remains 210 L
+  drum = addStockToDrum(drum, {
+    addedLitres: 20,
+    date: '2026-12-12',
+    addedBy: 'Arvind',
+  });
+  assert.equal(drum.capacityLitres, 210);
+  assert.equal(drum.openingStockLitres, 104);
+  assert.equal(drum.remainingLitres, 49);
+
+  // Fixing a drum previously saved at 84/84 back to 210L capacity with 84L remaining
+  const edited = updateLubricantDrumDetails(drum, {
+    oilGrade: drum.oilGrade,
+    containerId: drum.containerId,
+    capacityLitres: 210,
+    openingStockLitres: 84 + 55, // alreadyIssued 55 + targetRem 84 = 139
+    unitLabel: 'L',
+    rackLocation: drum.rackLocation,
+    openedDate: drum.openedDate,
+    unitRate: drum.unitRate,
+  });
+  assert.equal(edited.capacityLitres, 210);
+  assert.equal(edited.remainingLitres, 84);
+  assert.equal(computeDrumMetrics(edited).remainingPercent, 40);
+
+  // Closing variance accounts for openingStockLitres accurately (84 - 2 = 82 => -2 SHORT)
+  const closed = closeDrumWithReconciliation(edited, {
+    actualLeftoverLitres: 82,
+    closedBy: 'Arvind',
+    closedDate: '2026-12-12',
+  });
+  assert.equal(closed.theoreticalRemainingLitres, 84);
+  assert.equal(closed.varianceLitres, -2);
+  assert.equal(closed.varianceStatus, 'SHORT');
+
+  const reopened = reopenLubricantDrum(closed);
+  assert.equal(reopened.remainingLitres, 84);
+  assert.equal(reopened.openingStockLitres, 139);
+});
+
+test('findMatchingActiveDrums, part links, suggestions, and oil_drum rack/movement prefix helpers auto-detect Oil Room drums cleanly', () => {
+  const closedDrum = closeDrumWithReconciliation(
+    createLubricantDrumRecord({
+      organizationId: 'org-1',
+      oilGrade: 'TMGOCI4P15W40',
+      partNumber: 'TMGOCI4P15W40',
+      containerId: 'DRM-15W40-OLD',
+      capacityLitres: 210,
+      rackLocation: 'OIL-ROOM',
+      openedDate: '2026-11-01',
+      unitRate: 320,
+      createdBy: 'Arvind',
+    }),
+    { actualLeftoverLitres: 0, closedBy: 'Arvind', closedDate: '2026-11-30' }
+  );
+
+  const activeLowDrum = dispenseFromDrum(
+    createLubricantDrumRecord({
+      organizationId: 'org-1',
+      oilGrade: 'TMGOCI4P 15W-40 Engine Oil',
+      partNumber: 'TMGOCI4P-15W40',
+      containerId: 'DRM-15W40-01',
+      capacityLitres: 210,
+      openingStockLitres: 20,
+      rackLocation: 'OIL-ROOM',
+      openedDate: '2026-12-01',
+      unitRate: 340,
+      createdBy: 'Arvind',
+    }),
+    { quantityLitres: 10, date: '2026-12-05', vehicleOrJobCard: 'JC-1', issuedBy: 'Arvind' }
+  );
+
+  const activeFullDrum = createLubricantDrumRecord({
+    organizationId: 'org-1',
+    oilGrade: 'TMGOCI4P15W40',
+    partNumber: 'TMGOCI4P15W40',
+    partId: 'part_oil_15w40',
+    containerId: 'DRM-15W40-02',
+    capacityLitres: 210,
+    openingStockLitres: 84,
+    rackLocation: 'OIL-ROOM',
+    openedDate: '2026-12-10',
+    unitRate: 350,
+    createdBy: 'Arvind',
+  });
+
+  const gearDrum = createLubricantDrumRecord({
+    organizationId: 'org-1',
+    oilGrade: '80W90 Gear Oil',
+    containerId: 'DRM-80W90-01',
+    capacityLitres: 50,
+    rackLocation: 'OIL-ROOM',
+    openedDate: '2026-12-10',
+    unitRate: 410,
+    createdBy: 'Arvind',
+  });
+
+  const allDrums = [closedDrum, activeLowDrum, activeFullDrum, gearDrum];
+
+  // Exact match by partNumber / grade prioritizes active exact match and excludes CLOSED drum
+  const directMatches = findMatchingActiveDrums('tmgoci4p15w40', allDrums);
+  assert.equal(directMatches.length, 2);
+  assert.equal(directMatches[0]?.drum.containerId, 'DRM-15W40-02');
+  assert.equal(directMatches[0]?.remainingLitres, 84);
+  assert.equal(directMatches[1]?.drum.containerId, 'DRM-15W40-01');
+  assert.equal(directMatches[1]?.remainingLitres, 10);
+
+  // Match by Container ID and normalized Grade
+  assert.equal(findMatchingActiveDrums('drm-80w90-01', allDrums)[0]?.drum.id, gearDrum.id);
+  assert.equal(findMatchingActiveDrums('80W90 Gear Oil', allDrums)[0]?.drum.id, gearDrum.id);
+
+  // Part-link matching finds linked active drums by partId / partNumber / barcode
+  const partLinkMatches = findMatchingActiveDrumsForPart(
+    { id: 'part_oil_15w40', partNumber: 'TMGOCI4P15W40', barcode: '8909990001' },
+    allDrums
+  );
+  assert.equal(partLinkMatches.length, 2);
+  assert.equal(partLinkMatches[0]?.drum.id, activeFullDrum.id);
+
+  // Autocomplete suggestions find active drums matching partial queries
+  const suggestions = searchActiveDrumSuggestions('15w40', allDrums, 5);
+  assert.equal(suggestions.length, 2);
+  assert.ok(suggestions.every((s) => s.drum.status === 'ACTIVE'));
+
+  // Rack & movement prefix helpers preserve round-trip IDs and enforce 128-char rule cap
+  const rackId = makeOilDrumRackId(activeFullDrum.id);
+  assert.equal(isOilDrumRackId(rackId), true);
+  assert.equal(isOilDrumRackId('org_rack_A1'), false);
+  assert.equal(extractDrumIdFromRackId(rackId), activeFullDrum.id);
+  assert.equal(extractDrumIdFromRackId('org_rack_A1'), '');
+
+  const moveId = makeOilDispenseMovementId('jcdisp_12345');
+  assert.equal(extractDispenseIdFromMovementId(moveId), 'jcdisp_12345');
+  assert.equal(extractDispenseIdFromMovementId('mov_regular'), '');
+  assert.ok(makeOilDrumRackId('x'.repeat(200)).length <= 128);
+  assert.ok(makeOilDispenseMovementId('y'.repeat(200)).length <= 128);
+});
+
+

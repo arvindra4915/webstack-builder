@@ -22,6 +22,7 @@ import {
   createEstimatePdfDocument,
   resolveEstimateBranding,
 } from './estimatePrint.ts';
+import { createLubricantDrumRecord } from './lubricantUtils.ts';
 import {
   createEstimate,
   deleteEstimateRecord,
@@ -612,6 +613,63 @@ test('buildJobCardTransferDraft pre-fills inventory parts, flags manual parts, a
 
   // CRITICAL STOCK SAFETY: Balance is 100% untouched
   assert.equal(balances[0].currentBalance, beforeBalance);
+});
+
+test('detectPartFromInventory & buildJobCardTransferDraft detect active Oil Room drums even when no regular rack exists', () => {
+  const oilDrum = createLubricantDrumRecord({
+    organizationId: 'org_test_1',
+    oilGrade: 'TMGOCI4P15W40',
+    partNumber: 'TMGOCI4P15W40',
+    containerId: 'DRM-15W40-01',
+    capacityLitres: 210,
+    openingStockLitres: 84,
+    unitLabel: 'L',
+    rackLocation: 'OIL-ROOM',
+    openedDate: '2026-12-12',
+    unitRate: 345,
+    createdBy: 'Admin',
+  });
+
+  // 1. Oil-only item (no Part doc, no StockBalance doc) is auto-detected from Oil Room drum
+  const detected = detectPartFromInventory('TMGOCI4P15W40', [], [], [], [oilDrum]);
+  assert.equal(detected.matchedPart, null);
+  assert.equal(detected.matchedDrum?.id, oilDrum.id);
+  assert.equal(detected.matchedVia, 'oilDrum');
+  assert.equal(detected.availableStock, 84);
+  assert.equal(detected.suggestedRate, 345);
+  assert.equal(detected.rackSummary.length, 1);
+  assert.equal(detected.rackSummary[0]?.rackId, `oil_drum__${oilDrum.id}`);
+
+  // 2. Estimate-to-Job-Card transfer prepares oil_drum__<id> item cleanly without skipping as manual part
+  const oilEstimate = makeEstimate({
+    items: [
+      {
+        id: 'oil_line_1',
+        partId: oilDrum.id,
+        partNumber: 'TMGOCI4P15W40',
+        description: 'TMGOCI4P15W40 (OIL-ROOM)',
+        quantity: 7.5,
+        rate: 345,
+        amount: 2587.5,
+        isManualPart: false,
+        referenceStockAtCreation: 84,
+      },
+    ],
+  });
+
+  const { draft, skippedManualParts } = buildJobCardTransferDraft(
+    oilEstimate,
+    ['oil_line_1'],
+    [],
+    [],
+    [oilDrum]
+  );
+
+  assert.equal(skippedManualParts.length, 0);
+  assert.equal(draft.items.length, 1);
+  assert.equal(draft.items[0]?.partNumber, 'TMGOCI4P15W40');
+  assert.equal(draft.items[0]?.quantity, 7.5);
+  assert.equal(draft.items[0]?.rackId, `oil_drum__${oilDrum.id}`);
 });
 
 test('buildEstimatePrintableHtml renders valid A4 quotation document with branding, items, and words', () => {

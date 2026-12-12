@@ -41,6 +41,10 @@ import {
   downloadEstimatePdf,
   resolveEstimateBranding,
 } from '../lib/estimatePrint.ts';
+import {
+  findMatchingActiveDrums,
+  getDrumDisplayCode,
+} from '../lib/lubricantUtils.ts';
 import type {
   CompanyProfile,
   Estimate,
@@ -50,6 +54,7 @@ import type {
   EstimateJobCardDraft,
   EstimateStatus,
   Language,
+  LubricantDrum,
   Organization,
   Part,
   StockBalance,
@@ -64,6 +69,7 @@ interface EstimateViewProps {
   currentUser: UserProfile;
   parts: Part[];
   balances: StockBalance[];
+  lubricantDrums?: LubricantDrum[];
   vehicleEntries: VehicleRegisterEntry[];
   estimates: Estimate[];
   settings: WorkspaceSettings | null;
@@ -162,6 +168,7 @@ export function EstimateView({
   language = 'en',
   parts,
   balances,
+  lubricantDrums = [],
   vehicleEntries,
   estimates,
   settings,
@@ -360,20 +367,29 @@ export function EstimateView({
     setRows(
       est.items.length > 0
         ? est.items.map((item) => {
-            const det = detectPartFromInventory(item.partNumber, parts, balances, vehicleEntries);
+            const det = detectPartFromInventory(
+              item.partNumber,
+              parts,
+              balances,
+              vehicleEntries,
+              lubricantDrums
+            );
             const itemGstOn = isComponent ? Boolean(item.gstEnabled) : legacyActive;
             const itemGstRateStr = isComponent
               ? String(item.gstRate && item.gstRate > 0 ? item.gstRate : 18)
               : legacyRateStr;
             return {
               id: item.id,
-              partId: item.partId || det.matchedPart?.id || '',
+              partId: item.partId || det.matchedPart?.id || det.matchedDrum?.partId || det.matchedDrum?.id || '',
               partNumber: item.partNumber,
               description: item.description,
               quantity: String(item.quantity),
               rate: String(item.rate),
               isManualPart: item.isManualPart,
-              referenceStock: det.matchedPart ? det.availableStock : item.referenceStockAtCreation,
+              referenceStock:
+                det.matchedPart || det.matchedDrum
+                  ? det.availableStock
+                  : item.referenceStockAtCreation,
               gstEnabled: itemGstOn,
               gstRate: itemGstRateStr,
             };
@@ -419,15 +435,28 @@ export function EstimateView({
   };
 
   const handleRowPartNumberChange = (rowId: string, rawVal: string) => {
-    const detection = detectPartFromInventory(rawVal, parts, balances, vehicleEntries);
+    const detection = detectPartFromInventory(
+      rawVal,
+      parts,
+      balances,
+      vehicleEntries,
+      lubricantDrums
+    );
 
     setRows((prev) =>
       prev.map((row) => {
         if (row.id !== rowId) return row;
-        if (detection.matchedPart) {
+        const resolvedId =
+          detection.matchedPart?.id ||
+          detection.matchedDrum?.partId ||
+          detection.matchedDrum?.id ||
+          '';
+        const resolvedDescription =
+          detection.matchedPart?.description || detection.matchedDrum?.oilGrade || '';
+        if (detection.matchedPart || detection.matchedDrum) {
           const currentRate = sanitizeNonNegativeNumber(row.rate);
           const nextRate =
-            currentRate > 0 && row.partId === detection.matchedPart.id
+            currentRate > 0 && row.partId === resolvedId
               ? row.rate
               : detection.suggestedRate > 0
                 ? String(detection.suggestedRate)
@@ -436,8 +465,8 @@ export function EstimateView({
           return {
             ...row,
             partNumber: rawVal,
-            partId: detection.matchedPart.id,
-            description: detection.matchedPart.description,
+            partId: resolvedId,
+            description: resolvedDescription,
             rate: nextRate,
             isManualPart: false,
             referenceStock: detection.availableStock,
@@ -662,12 +691,17 @@ export function EstimateView({
     if (est.status !== 'FINALIZED' && est.status !== 'ACCEPTED') return;
     const defaultSelected = new Set<string>();
     for (const item of est.items) {
-      const hasInventoryMatch =
+      const hasPartMatch =
         Boolean(item.partId && parts.some((p) => p.id === item.partId)) ||
         parts.some(
           (p) => p.partNumber.trim().toUpperCase() === item.partNumber.trim().toUpperCase()
         );
-      if (hasInventoryMatch) {
+      const hasDrumMatch =
+        Boolean(
+          item.partId &&
+            lubricantDrums.some((d) => d.status === 'ACTIVE' && d.id === item.partId)
+        ) || findMatchingActiveDrums(item.partNumber, lubricantDrums).length > 0;
+      if (hasPartMatch || hasDrumMatch) {
         defaultSelected.add(item.id);
       }
     }
@@ -691,7 +725,8 @@ export function EstimateView({
       transferEstimate,
       Array.from(selectedTransferIds),
       parts,
-      balances
+      balances,
+      lubricantDrums
     );
     if (draft.items.length === 0) return;
     setTransferEstimate(null);
@@ -850,13 +885,24 @@ export function EstimateView({
               </div>
             </div>
 
-            {/* Parts Datalist for Fast Auto-Detection */}
+            {/* Parts Datalist for Fast Auto-Detection (Spare Parts + Active Oil Drums) */}
             <datalist id="rs-estimate-parts-datalist">
               {parts.map((p) => (
                 <option key={p.id} value={p.partNumber}>
                   {p.description}
                 </option>
               ))}
+              {lubricantDrums
+                .filter((d) => d.status === 'ACTIVE')
+                .map((d) => {
+                  const code = getDrumDisplayCode(d);
+                  if (!code) return null;
+                  return (
+                    <option key={`oil-${d.id}`} value={code}>
+                      {`${d.oilGrade} · ${d.rackLocation}`}
+                    </option>
+                  );
+                })}
             </datalist>
 
             {/* Parts Selection Section */}
@@ -906,7 +952,13 @@ export function EstimateView({
                       const rowGstAmt = rowCalc?.gstAmount ?? 0;
                       const rowLineTotal = rowCalc?.lineTotal ?? lineAmount;
                       const rowDetection = row.partNumber.trim()
-                        ? detectPartFromInventory(row.partNumber, parts, balances, vehicleEntries)
+                        ? detectPartFromInventory(
+                            row.partNumber,
+                            parts,
+                            balances,
+                            vehicleEntries,
+                            lubricantDrums
+                          )
                         : null;
                       const rowSup = rowDetection?.supersession;
 
@@ -934,6 +986,11 @@ export function EstimateView({
                                         : 'bg-red-500'
                                   }`}
                                 />
+                                {rowDetection?.matchedDrum && !rowDetection.matchedPart && (
+                                  <span className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[9px] font-bold">
+                                    {t('lubAutoBadge')}
+                                  </span>
+                                )}
                                 <span className="text-slate-500 dark:text-slate-400">
                                   {t('estRefStockPrefix')}{' '}
                                   <strong className="font-mono text-slate-800 dark:text-slate-200">
@@ -2526,9 +2583,10 @@ export function EstimateView({
                     item.partNumber,
                     parts,
                     balances,
-                    vehicleEntries
+                    vehicleEntries,
+                    lubricantDrums
                   );
-                  const canTransferItem = Boolean(det.matchedPart);
+                  const canTransferItem = Boolean(det.matchedPart || det.matchedDrum);
                   const checked = selectedTransferIds.has(item.id);
                   return (
                     <label
