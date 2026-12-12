@@ -1,3 +1,5 @@
+import { getIstDateIso } from './dateUtils.ts';
+
 export interface DailyReportPrintRow {
   date: string;
   vehicleNumber: string;
@@ -38,7 +40,7 @@ export function buildDailyReportPrintableHtml(params: {
 }): string {
   const { reportDate, rows, totals, language = 'en' } = params;
   const isHi = language === 'hi';
-  const safeDate = escapeHtml(reportDate || new Date().toISOString().slice(0, 10));
+  const safeDate = escapeHtml(reportDate || getIstDateIso());
   const generatedAt = escapeHtml(new Date().toLocaleString(isHi ? 'hi-IN' : undefined));
 
   const bodyRows =
@@ -292,7 +294,7 @@ export function triggerPrintableIframePrint(html: string): Promise<boolean> {
 }
 
 export function downloadPrintableReportHtml(html: string, reportDate: string): void {
-  const safeDate = (reportDate || new Date().toISOString().slice(0, 10)).replace(/[^0-9-]/g, '');
+  const safeDate = (reportDate || getIstDateIso()).replace(/[^0-9-]/g, '');
   const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

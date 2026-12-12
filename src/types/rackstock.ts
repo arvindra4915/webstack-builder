@@ -65,10 +65,31 @@ export const PLATFORM_OWNER_EMAILS = [
 
 export const BOOTSTRAP_ADMIN_EMAILS = PLATFORM_OWNER_EMAILS;
 
+export const PROVISIONED_PLATFORM_OWNER_ACCOUNTS: Readonly<Record<string, string>> = {
+  yad72F0KCCUY0RFhbDlSAbo10In2: 'arvindsolanki7746@gmail.com',
+};
+
 export function isPlatformOwnerEmail(email: string | null | undefined): boolean {
   if (!email) return false;
   const cleaned = email.trim().toLowerCase();
   return PLATFORM_OWNER_EMAILS.some((e) => e.toLowerCase() === cleaned);
+}
+
+export function isVerifiedBootstrapOwnerIdentity(
+  uid: string | null | undefined,
+  email: string | null | undefined,
+  emailVerified: boolean | undefined
+): boolean {
+  if (!email) return false;
+  const cleanedEmail = email.trim().toLowerCase();
+  if (isPlatformOwnerEmail(cleanedEmail) && emailVerified === true) {
+    return true;
+  }
+  const cleanedUid = (uid ?? '').trim();
+  if (cleanedUid && PROVISIONED_PLATFORM_OWNER_ACCOUNTS[cleanedUid] === cleanedEmail) {
+    return true;
+  }
+  return false;
 }
 
 export function isBootstrapAdminEmail(email: string | null | undefined): boolean {
@@ -276,6 +297,13 @@ export interface WorkspaceSettings {
   warehouseCode: string;
   defaultMinStock: number;
   lowStockAlertPercent: number;
+  companyName?: string;
+  companyLogoDataUrl?: string;
+  companyAddress?: string;
+  companyPhone?: string;
+  companyGstin?: string;
+  companyTermsAndConditions?: string;
+  companyProfileUpdatedAt?: string | null;
   updatedBy: string;
   createdAt: string | null;
   updatedAt: string | null;
@@ -365,8 +393,12 @@ export interface BackupSnapshot {
     racks: number;
     stockBalances: number;
     movements: number;
+    lubricantDrums?: number;
+    estimates?: number;
+    vehicleEntries?: number;
   };
   settings: Omit<WorkspaceSettings, 'id' | 'createdAt' | 'updatedAt' | 'updatedBy'> | null;
+  companyProfile?: CompanyProfile | null;
   parts: Array<Omit<Part, 'createdAt' | 'updatedAt' | 'createdBy'>>;
   racks: Array<Omit<Rack, 'createdAt' | 'updatedAt' | 'createdBy'>>;
   stockBalances: Array<
@@ -375,6 +407,9 @@ export interface BackupSnapshot {
     }
   >;
   movements?: Array<Omit<Movement, 'createdAt'>>;
+  lubricantDrums?: LubricantDrum[];
+  estimates?: Estimate[];
+  vehicleEntries?: VehicleRegisterEntry[];
 }
 
 export type VehicleIssueType = 'FLOOR' | 'OTC';

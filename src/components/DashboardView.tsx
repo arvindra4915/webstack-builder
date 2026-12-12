@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight, Camera, ClipboardList, Clock, Search, TrendingUp } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
+import { getIstDateOffsetIso } from '../lib/dateUtils.ts';
 import { buildFsnSummaryMetrics, computePartFsnAgeing } from '../lib/fsnAgeingUtils.ts';
 import { computeStockStatus } from '../lib/inventoryService.ts';
 import {
@@ -129,7 +130,7 @@ export function DashboardView({
   }, [parts, balances, t]);
 
   const smartSummary = useMemo(() => {
-    const cutoff = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    const cutoff = getIstDateOffsetIso(-30);
     const issuedMap = new Map<string, number>();
     for (const m of movements) {
       if (m.type !== 'OUT') continue;

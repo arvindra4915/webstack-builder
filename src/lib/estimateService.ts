@@ -1,10 +1,12 @@
 import {
   deleteDoc,
   doc,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
+import { getIstDateIso } from './dateUtils.ts';
 import type {
   Estimate,
   EstimateGstType,
@@ -209,6 +211,85 @@ function normalizePayload(input: EstimateInputPayload) {
   };
 }
 
+function computeDateKeyAndMaxSeq(existingEstimateNumbers: string[], dateIso: string): {
+  dateKey: string;
+  localMaxSeq: number;
+} {
+  const istToday = getIstDateIso();
+  const clean = (dateIso || istToday).replace(/[^0-9]/g, '');
+  const dateKey = clean.length === 8 ? clean : istToday.replace(/-/g, '');
+  const prefix = `EST-${dateKey}-`;
+  let localMaxSeq = 0;
+  for (const raw of existingEstimateNumbers) {
+    const num = raw.trim().toUpperCase();
+    if (num.startsWith(prefix)) {
+      const parsed = Number.parseInt(num.slice(prefix.length), 10);
+      if (Number.isFinite(parsed) && parsed > localMaxSeq) {
+        localMaxSeq = parsed;
+      }
+    }
+  }
+  return { dateKey, localMaxSeq };
+}
+
+/**
+ * RS-15: Atomically reserves the next sequential Estimate Number for `(orgId, dateKey)`
+ * using `/estimateCounters/{orgId}_{YYYYMMDD}` inside a Firestore transaction, and writes
+ * the new Estimate document in the same transaction. Zero inventory collections touched.
+ */
+async function createEstimateAtomicallyWithCounter(params: {
+  orgId: string;
+  actorUid: string;
+  dateIso: string;
+  existingEstimateNumbers: string[];
+  estimateId: string;
+  buildDocData: (estimateNumber: string) => Record<string, unknown>;
+}): Promise<string> {
+  const { orgId, actorUid, dateIso, existingEstimateNumbers, estimateId, buildDocData } = params;
+  const { dateKey, localMaxSeq } = computeDateKeyAndMaxSeq(existingEstimateNumbers, dateIso);
+  const counterId = `${orgId}_${dateKey}`;
+  const counterRef = doc(db, 'estimateCounters', counterId);
+  const estimateRef = doc(db, 'estimates', estimateId);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const counterSnap = await tx.get(counterRef);
+      const prevSeq = counterSnap.exists() ? Number(counterSnap.data().nextSeq) || 0 : 0;
+      const nextSeq = Math.max(prevSeq, localMaxSeq) + 1;
+      const estimateNumber = `EST-${dateKey}-${String(nextSeq).padStart(4, '0')}`;
+
+      if (counterSnap.exists()) {
+        tx.update(counterRef, {
+          nextSeq,
+          updatedBy: actorUid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(counterRef, {
+          workspaceId: orgId,
+          organizationId: orgId,
+          dateKey,
+          nextSeq,
+          updatedBy: actorUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      tx.set(estimateRef, buildDocData(estimateNumber));
+      return estimateNumber;
+    });
+  } catch (err) {
+    // Offline fallback only when Firestore cannot execute transactions due to network unavailability
+    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+      const fallbackNum = generateEstimateNumber(existingEstimateNumbers, dateIso);
+      await setDoc(estimateRef, buildDocData(fallbackNum));
+      return fallbackNum;
+    }
+    throw err;
+  }
+}
+
 export async function createEstimate(
   actor: UserProfile,
   input: EstimateInputPayload,
@@ -220,25 +301,31 @@ export async function createEstimate(
 
   const orgId = resolveActorOrgId(actor);
   const normalized = normalizePayload(input);
-  const estimateNumber = generateEstimateNumber(existingEstimateNumbers, normalized.estimateDate);
   const estimateId = makeIdempotencyKey('est');
   const status: 'DRAFT' | 'FINALIZED' = input.status === 'FINALIZED' ? 'FINALIZED' : 'DRAFT';
 
   try {
-    await setDoc(doc(db, 'estimates', estimateId), {
-      workspaceId: orgId,
-      organizationId: orgId,
-      estimateNumber,
-      revisionNumber: 1,
-      sourceEstimateNumber: '',
-      ...normalized,
-      status,
-      convertedJobCardNumber: '',
-      convertedAt: '',
-      createdByUid: actor.uid,
-      createdBy: actor.displayName.trim().slice(0, 120) || 'User',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+    const estimateNumber = await createEstimateAtomicallyWithCounter({
+      orgId,
+      actorUid: actor.uid,
+      dateIso: normalized.estimateDate,
+      existingEstimateNumbers,
+      estimateId,
+      buildDocData: (allocatedNumber) => ({
+        workspaceId: orgId,
+        organizationId: orgId,
+        estimateNumber: allocatedNumber,
+        revisionNumber: 1,
+        sourceEstimateNumber: '',
+        ...normalized,
+        status,
+        convertedJobCardNumber: '',
+        convertedAt: '',
+        createdByUid: actor.uid,
+        createdBy: actor.displayName.trim().slice(0, 120) || 'User',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
     });
 
     await writeAuditLog(
@@ -355,8 +442,7 @@ export async function duplicateEstimate(
     throw new BusinessRuleError('INVALID_INPUT', 'Estimate does not belong to your store.');
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-  const estimateNumber = generateEstimateNumber(existingEstimateNumbers, today);
+  const today = getIstDateIso();
   const estimateId = makeIdempotencyKey('est');
   const nextRevision = Math.min(1000, Math.max(1, (source.revisionNumber || 1) + 1));
 
@@ -424,20 +510,27 @@ export async function duplicateEstimate(
   });
 
   try {
-    await setDoc(doc(db, 'estimates', estimateId), {
-      workspaceId: orgId,
-      organizationId: orgId,
-      estimateNumber,
-      revisionNumber: nextRevision,
-      sourceEstimateNumber: source.estimateNumber,
-      ...clonedPayload,
-      status: 'DRAFT',
-      convertedJobCardNumber: '',
-      convertedAt: '',
-      createdByUid: actor.uid,
-      createdBy: actor.displayName.trim().slice(0, 120) || 'User',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+    const estimateNumber = await createEstimateAtomicallyWithCounter({
+      orgId,
+      actorUid: actor.uid,
+      dateIso: today,
+      existingEstimateNumbers,
+      estimateId,
+      buildDocData: (allocatedNumber) => ({
+        workspaceId: orgId,
+        organizationId: orgId,
+        estimateNumber: allocatedNumber,
+        revisionNumber: nextRevision,
+        sourceEstimateNumber: source.estimateNumber,
+        ...clonedPayload,
+        status: 'DRAFT',
+        convertedJobCardNumber: '',
+        convertedAt: '',
+        createdByUid: actor.uid,
+        createdBy: actor.displayName.trim().slice(0, 120) || 'User',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
     });
 
     await writeAuditLog(

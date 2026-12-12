@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { triggerXlsxDownload } from './spreadsheetWorkbook.ts';
 import type {
   Language,
   LubricantDispenseLog,
@@ -7,6 +7,7 @@ import type {
   LubricantUnitLabel,
   LubricantVarianceStatus,
 } from '../types/rackstock.ts';
+import { getIstDateIso } from './dateUtils.ts';
 import {
   sanitizePartNumber,
   sanitizeRackCode,
@@ -967,57 +968,29 @@ export function exportLubricantAuditToExcel(params: {
   language?: Language;
   exportDate?: string;
 }): string {
-  const safeDate = (params.exportDate || new Date().toISOString().slice(0, 10)).replace(
+  const safeDate = (params.exportDate || getIstDateIso()).replace(
     /[^0-9-]/g,
     ''
   );
   const filename = `RackStock_Lubricant_Log_${safeDate}.xlsx`;
   const payload = buildLubricantExcelSheets(params);
 
-  const dispenseSheet = XLSX.utils.json_to_sheet(payload.dispenseRows, {
-    header: [...payload.dispenseHeaders],
-  });
-  dispenseSheet['!cols'] = [
-    { wch: 8 },
-    { wch: 13 },
-    { wch: 18 },
-    { wch: 24 },
-    { wch: 16 },
-    { wch: 14 },
-    { wch: 20 },
-    { wch: 14 },
-    { wch: 8 },
-    { wch: 13 },
-    { wch: 14 },
-    { wch: 24 },
-    { wch: 16 },
-  ];
-
-  const drumSheet = XLSX.utils.json_to_sheet(payload.drumRows, {
-    header: [...payload.drumHeaders],
-  });
-  drumSheet['!cols'] = [
-    { wch: 18 },
-    { wch: 24 },
-    { wch: 16 },
-    { wch: 14 },
-    { wch: 13 },
-    { wch: 13 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 8 },
-    { wch: 14 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 20 },
-    { wch: 16 },
-    { wch: 24 },
-  ];
-
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, dispenseSheet, payload.dispenseSheetName);
-  XLSX.utils.book_append_sheet(workbook, drumSheet, payload.drumSheetName);
-
-  XLSX.writeFile(workbook, filename);
+  triggerXlsxDownload(
+    [
+      {
+        name: payload.dispenseSheetName,
+        headers: payload.dispenseHeaders,
+        rows: payload.dispenseRows,
+        colWidths: [8, 13, 18, 24, 16, 14, 20, 14, 8, 13, 14, 24, 16],
+      },
+      {
+        name: payload.drumSheetName,
+        headers: payload.drumHeaders,
+        rows: payload.drumRows,
+        colWidths: [18, 24, 16, 14, 13, 13, 14, 14, 8, 14, 16, 16, 20, 16, 24],
+      },
+    ],
+    filename
+  );
   return filename;
 }

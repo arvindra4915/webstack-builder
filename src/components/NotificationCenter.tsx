@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Bell, ShieldCheck, Users, Package, X } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
@@ -22,47 +22,101 @@ export function NotificationCenter({
   onNavigate,
 }: NotificationCenterProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [permissionGranted, setPermissionGranted] = useState(false);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
+    () =>
+      typeof window !== 'undefined' && 'Notification' in window
+        ? Notification.permission
+        : 'unsupported'
+  );
+  const prevCountsRef = useRef<{
+    initialized: boolean;
+    pendingStoresCount: number;
+    pendingApprovalsCount: number;
+    lowStockCount: number;
+  }>({
+    initialized: false,
+    pendingStoresCount: 0,
+    pendingApprovalsCount: 0,
+    lowStockCount: 0,
+  });
 
   const totalAlerts = pendingStoresCount + pendingApprovalsCount + lowStockCount;
 
-  useEffect(() => {
-    if (typeof window !== 'undefined' && 'Notification' in window) {
-      if (Notification.permission === 'granted') {
-        setPermissionGranted(true);
-      } else if (Notification.permission !== 'denied') {
-        Notification.requestPermission().then((perm) => {
-          if (perm === 'granted') setPermissionGranted(true);
-        }).catch(() => {});
-      }
+  const handleEnableBrowserAlerts = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+    } catch {
+      // Ignore permission prompt failures
     }
-  }, []);
+  };
 
-  // Trigger browser push notification when new items arrive
+  // Trigger deduplicated browser notification ONLY when alert counts genuinely increase (never on initial mount)
   useEffect(() => {
-    if (!permissionGranted || totalAlerts === 0) return;
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      if (pendingStoresCount > 0) {
-        try {
-          new Notification(t('browserNotifPlatformTitle'), {
-            body: `${pendingStoresCount} ${t('notifPendingStoresMsg')}`,
-            icon: '/icon.svg',
-          });
-        } catch {
-          // Ignore
-        }
-      } else if (pendingApprovalsCount > 0) {
-        try {
-          new Notification(t('browserNotifStoreTitle'), {
-            body: `${pendingApprovalsCount} ${t('notifPendingApprovalsMsg')}`,
-            icon: '/icon.svg',
-          });
-        } catch {
-          // Ignore
-        }
+    const prev = prevCountsRef.current;
+    if (!prev.initialized) {
+      prevCountsRef.current = {
+        initialized: true,
+        pendingStoresCount,
+        pendingApprovalsCount,
+        lowStockCount,
+      };
+      return;
+    }
+
+    const storesIncreased = pendingStoresCount > prev.pendingStoresCount;
+    const approvalsIncreased = pendingApprovalsCount > prev.pendingApprovalsCount;
+    const lowStockIncreased = lowStockCount > prev.lowStockCount;
+
+    prevCountsRef.current = {
+      initialized: true,
+      pendingStoresCount,
+      pendingApprovalsCount,
+      lowStockCount,
+    };
+
+    if (
+      notifPermission !== 'granted' ||
+      typeof window === 'undefined' ||
+      !('Notification' in window) ||
+      Notification.permission !== 'granted'
+    ) {
+      return;
+    }
+
+    if (storesIncreased) {
+      try {
+        new Notification(t('browserNotifPlatformTitle'), {
+          body: `${pendingStoresCount} ${t('notifPendingStoresMsg')}`,
+          icon: '/icon.svg',
+          tag: 'rackstock-pending-stores',
+        });
+      } catch {
+        // Ignore
+      }
+    } else if (approvalsIncreased) {
+      try {
+        new Notification(t('browserNotifStoreTitle'), {
+          body: `${pendingApprovalsCount} ${t('notifPendingApprovalsMsg')}`,
+          icon: '/icon.svg',
+          tag: 'rackstock-pending-approvals',
+        });
+      } catch {
+        // Ignore
+      }
+    } else if (lowStockIncreased) {
+      try {
+        new Notification(t('notificationsAndAlertsTitle'), {
+          body: `${lowStockCount} ${t('notifLowStockAlertTitle')}`,
+          icon: '/icon.svg',
+          tag: 'rackstock-low-stock',
+        });
+      } catch {
+        // Ignore
       }
     }
-  }, [pendingStoresCount, pendingApprovalsCount, permissionGranted, t]);
+  }, [pendingStoresCount, pendingApprovalsCount, lowStockCount, notifPermission, t]);
 
   return (
     <div className="relative">
@@ -112,6 +166,21 @@ export function NotificationCenter({
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {notifPermission === 'default' && (
+              <div className="px-4 py-2.5 border-b border-slate-200/70 dark:border-slate-800 bg-blue-50/60 dark:bg-blue-950/30 flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-slate-600 dark:text-slate-300">
+                  Enable desktop alert popups for new requests
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleEnableBrowserAlerts()}
+                  className="px-2.5 py-1 rounded-md bg-blue-700 hover:bg-blue-800 text-white font-semibold shrink-0"
+                >
+                  Enable
+                </button>
+              </div>
+            )}
 
             <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
               {totalAlerts === 0 ? (

@@ -34,10 +34,14 @@ export class ErrorBoundary extends Component<Props, State> {
       return this.props.children;
     }
 
-    const lang =
-      typeof window !== 'undefined' && window.localStorage.getItem('rackstock_lang') === 'hi'
-        ? 'hi'
-        : 'en';
+    let lang: 'en' | 'hi' = 'en';
+    try {
+      if (typeof window !== 'undefined' && window.localStorage.getItem('rackstock_lang') === 'hi') {
+        lang = 'hi';
+      }
+    } catch {
+      lang = 'en';
+    }
     const tr = TRANSLATIONS[lang];
 
     let readable = this.state.message || tr.unexpectedErrorFallback;

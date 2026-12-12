@@ -23,7 +23,29 @@ import {
 import type { Firestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+function canUseBrowserStorage(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const probeKey = '__rackstock_storage_probe__';
+    window.localStorage.setItem(probeKey, '1');
+    window.localStorage.removeItem(probeKey);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function canUseIndexedDb(): boolean {
+  try {
+    return typeof indexedDB !== 'undefined' && indexedDB !== null;
+  } catch {
+    return false;
+  }
+}
+
 const app = initializeApp(firebaseConfig);
+const storageAccessible = canUseBrowserStorage();
+const idbAccessible = canUseIndexedDb();
 
 function createFirestoreInstance(): Firestore {
   const isBrowser = typeof window !== 'undefined';
@@ -33,39 +55,41 @@ function createFirestoreInstance(): Firestore {
       }
     : {};
 
-  try {
-    return initializeFirestore(
-      app,
-      {
-        ...(isBrowser
-          ? {
-              localCache: persistentLocalCache({
-                tabManager: persistentMultipleTabManager(),
-              }),
-            }
-          : {}),
-        ...transportSettings,
-      },
-      firebaseConfig.firestoreDatabaseId
-    );
-  } catch {
+  if (isBrowser && storageAccessible && idbAccessible) {
     try {
       return initializeFirestore(
         app,
         {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
           ...transportSettings,
         },
         firebaseConfig.firestoreDatabaseId
       );
     } catch {
-      return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+      // Fall back cleanly to in-memory Firestore cache when persistent cache is unsupported
     }
+  }
+
+  try {
+    return initializeFirestore(
+      app,
+      {
+        ...transportSettings,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
 }
 
 export const db = createFirestoreInstance();
 export const auth = getAuth(app);
-setPersistence(auth, browserLocalPersistence).catch(() => {});
+if (storageAccessible) {
+  setPersistence(auth, browserLocalPersistence).catch(() => {});
+}
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 export {

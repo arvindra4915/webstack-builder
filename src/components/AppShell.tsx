@@ -62,6 +62,9 @@ interface AppShellProps {
   isPinLocked?: boolean;
   onLockSession?: () => void;
   onOpenUnlockModal?: () => void;
+  pwaUpdateAvailable?: boolean;
+  onApplyPwaUpdate?: () => void;
+  onDismissPwaUpdate?: () => void;
   children: ReactNode;
 }
 
@@ -130,6 +133,9 @@ export function AppShell({
   isPinLocked = false,
   onLockSession,
   onOpenUnlockModal,
+  pwaUpdateAvailable = false,
+  onApplyPwaUpdate,
+  onDismissPwaUpdate,
   children,
 }: AppShellProps) {
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
@@ -377,27 +383,6 @@ export function AppShell({
             </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            {isPlatformOwnerRole(user.role) && pendingStoresCount > 0 && (
-              <button
-                type="button"
-                onClick={() => onSelectSection('platform')}
-                className="rs-btn-secondary min-h-[32px] px-2.5 py-1 rounded-lg bg-amber-100/90 dark:bg-amber-950/70 border border-amber-300/80 dark:border-amber-800 text-amber-900 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5"
-                title={t('pendingStoresAlert')}
-              >
-                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="font-mono tabular-nums">{pendingStoresCount}</span>
-              </button>
-            )}
-            {pendingApprovalsCount > 0 && (
-              <button
-                type="button"
-                onClick={() => onSelectSection('users')}
-                className="rs-btn-secondary min-h-[32px] px-2.5 py-1 rounded-lg bg-amber-100/90 dark:bg-amber-950/70 border border-amber-300/80 dark:border-amber-800 text-amber-900 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5"
-              >
-                <Bell className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="font-mono tabular-nums">{pendingApprovalsCount}</span>
-              </button>
-            )}
             <NotificationCenter
               t={t}
               user={user}
@@ -555,6 +540,36 @@ export function AppShell({
           </div>
         </header>
 
+        {/* Non-destructive PWA Update Prompt Banner (RS-11) */}
+        {pwaUpdateAvailable && (
+          <div className="bg-blue-50/95 dark:bg-blue-950/60 border-b border-blue-200/80 dark:border-blue-900 px-3 sm:px-5 py-2.5 text-xs text-blue-950 dark:text-blue-100 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
+            <span className="inline-flex items-center gap-2 font-medium">
+              <RefreshCw className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span>A newer version of RackStock is ready. Save any open form before reloading.</span>
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {onApplyPwaUpdate && (
+                <button
+                  type="button"
+                  onClick={onApplyPwaUpdate}
+                  className="px-3 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors"
+                >
+                  Reload Now
+                </button>
+              )}
+              {onDismissPwaUpdate && (
+                <button
+                  type="button"
+                  onClick={onDismissPwaUpdate}
+                  className="px-2.5 py-1 rounded-lg border border-blue-300/80 dark:border-blue-800 hover:bg-blue-100/70 dark:hover:bg-blue-900/40 text-xs font-medium transition-colors"
+                >
+                  Later
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Live Offline Banner */}
         {!isOnline && (
           <div className="bg-amber-50/90 dark:bg-amber-950/40 border-b border-amber-200/80 dark:border-amber-900 px-3 sm:px-5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 print:hidden">
@@ -671,7 +686,14 @@ export function AppShell({
                     className="absolute top-0 left-3 right-3 h-0.5 bg-blue-700 dark:bg-blue-400 rounded-full"
                   />
                 )}
-                <Icon className="w-5 h-5" aria-hidden="true" />
+                <span className="relative inline-flex">
+                  <Icon className="w-5 h-5" aria-hidden="true" />
+                  {tab.id === 'inventory' && lowLubricantCount > 0 && (
+                    <span className="absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-600 text-white text-[9px] font-mono font-bold flex items-center justify-center tabular-nums">
+                      {lowLubricantCount}
+                    </span>
+                  )}
+                </span>
                 <span className="text-[10px] font-medium truncate max-w-full px-0.5">
                   {t(tab.labelKey)}
                 </span>

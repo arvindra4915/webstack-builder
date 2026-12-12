@@ -109,7 +109,11 @@ const STORE_LABELS: Record<BulkStoreName, string> = {
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
 export function isIndexedDbAvailable(): boolean {
-  return typeof indexedDB !== 'undefined' && indexedDB !== null;
+  try {
+    return typeof indexedDB !== 'undefined' && indexedDB !== null;
+  } catch {
+    return false;
+  }
 }
 
 export function estimateJsonBytes(value: unknown): number {
@@ -158,6 +162,19 @@ function openRackStockDb(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise;
 
   dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(db);
+    };
+
+    const timer = setTimeout(() => {
+      dbPromise = null;
+      finish(null);
+    }, 2500);
+
     try {
       const request = indexedDB.open(RACKSTOCK_IDB_NAME, RACKSTOCK_IDB_VERSION);
 
@@ -181,20 +198,21 @@ function openRackStockDb(): Promise<IDBDatabase | null> {
           db.close();
           dbPromise = null;
         };
-        resolve(db);
+        finish(db);
       };
 
       request.onerror = () => {
         dbPromise = null;
-        resolve(null);
+        finish(null);
       };
 
       request.onblocked = () => {
-        resolve(null);
+        dbPromise = null;
+        finish(null);
       };
     } catch {
       dbPromise = null;
-      resolve(null);
+      finish(null);
     }
   });
 

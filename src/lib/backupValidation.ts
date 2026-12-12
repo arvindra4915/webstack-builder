@@ -65,10 +65,14 @@ function extractChecksumPayload(snapshot: BackupSnapshot): Record<string, unknow
     exportedBy: snapshot.exportedBy,
     counts: snapshot.counts,
     settings: snapshot.settings ?? null,
+    ...(snapshot.companyProfile !== undefined ? { companyProfile: snapshot.companyProfile } : {}),
     parts: snapshot.parts,
     racks: snapshot.racks,
     stockBalances: snapshot.stockBalances,
     movements: snapshot.movements ?? [],
+    ...(snapshot.lubricantDrums !== undefined ? { lubricantDrums: snapshot.lubricantDrums } : {}),
+    ...(snapshot.estimates !== undefined ? { estimates: snapshot.estimates } : {}),
+    ...(snapshot.vehicleEntries !== undefined ? { vehicleEntries: snapshot.vehicleEntries } : {}),
   };
 }
 
@@ -146,11 +150,26 @@ export async function validateAndParseBackupJson(rawText: string): Promise<Valid
   if (parsed.movements !== undefined && !Array.isArray(parsed.movements)) {
     throw new Error('Invalid backup schema: movements must be an array.');
   }
+  if (parsed.lubricantDrums !== undefined && !Array.isArray(parsed.lubricantDrums)) {
+    throw new Error('Invalid backup schema: lubricantDrums must be an array.');
+  }
+  if (parsed.estimates !== undefined && !Array.isArray(parsed.estimates)) {
+    throw new Error('Invalid backup schema: estimates must be an array.');
+  }
+  if (parsed.vehicleEntries !== undefined && !Array.isArray(parsed.vehicleEntries)) {
+    throw new Error('Invalid backup schema: vehicleEntries must be an array.');
+  }
 
   if (
     parsed.parts.length > MAX_BACKUP_RECORDS_PER_COLLECTION ||
     parsed.racks.length > MAX_BACKUP_RECORDS_PER_COLLECTION ||
-    parsed.stockBalances.length > MAX_BACKUP_RECORDS_PER_COLLECTION
+    parsed.stockBalances.length > MAX_BACKUP_RECORDS_PER_COLLECTION ||
+    (Array.isArray(parsed.lubricantDrums) &&
+      parsed.lubricantDrums.length > MAX_BACKUP_RECORDS_PER_COLLECTION) ||
+    (Array.isArray(parsed.estimates) &&
+      parsed.estimates.length > MAX_BACKUP_RECORDS_PER_COLLECTION) ||
+    (Array.isArray(parsed.vehicleEntries) &&
+      parsed.vehicleEntries.length > MAX_BACKUP_RECORDS_PER_COLLECTION)
   ) {
     throw new Error('Backup exceeds maximum safe record limits.');
   }
@@ -161,7 +180,16 @@ export async function validateAndParseBackupJson(rawText: string): Promise<Valid
     if (
       (typeof c.parts === 'number' && c.parts !== parsed.parts.length) ||
       (typeof c.racks === 'number' && c.racks !== parsed.racks.length) ||
-      (typeof c.stockBalances === 'number' && c.stockBalances !== parsed.stockBalances.length)
+      (typeof c.stockBalances === 'number' && c.stockBalances !== parsed.stockBalances.length) ||
+      (typeof c.lubricantDrums === 'number' &&
+        Array.isArray(parsed.lubricantDrums) &&
+        c.lubricantDrums !== parsed.lubricantDrums.length) ||
+      (typeof c.estimates === 'number' &&
+        Array.isArray(parsed.estimates) &&
+        c.estimates !== parsed.estimates.length) ||
+      (typeof c.vehicleEntries === 'number' &&
+        Array.isArray(parsed.vehicleEntries) &&
+        c.vehicleEntries !== parsed.vehicleEntries.length)
     ) {
       throw new Error('Backup record counts do not match file contents. File may be truncated or tampered.');
     }
@@ -338,14 +366,29 @@ export async function validateAndParseBackupJson(rawText: string): Promise<Valid
       racks: sanitizedRacks.length,
       stockBalances: sanitizedBalances.length,
       movements: Array.isArray(parsed.movements) ? parsed.movements.length : 0,
+      ...(Array.isArray(parsed.lubricantDrums) ? { lubricantDrums: parsed.lubricantDrums.length } : {}),
+      ...(Array.isArray(parsed.estimates) ? { estimates: parsed.estimates.length } : {}),
+      ...(Array.isArray(parsed.vehicleEntries) ? { vehicleEntries: parsed.vehicleEntries.length } : {}),
     },
     settings: sanitizedSettings,
+    ...(isPlainRecord(parsed.companyProfile)
+      ? { companyProfile: parsed.companyProfile as unknown as BackupSnapshot['companyProfile'] }
+      : {}),
     parts: sanitizedParts,
     racks: sanitizedRacks,
     stockBalances: sanitizedBalances,
     movements: Array.isArray(parsed.movements)
       ? (parsed.movements as BackupSnapshot['movements'])
       : undefined,
+    ...(Array.isArray(parsed.lubricantDrums)
+      ? { lubricantDrums: parsed.lubricantDrums as BackupSnapshot['lubricantDrums'] }
+      : {}),
+    ...(Array.isArray(parsed.estimates)
+      ? { estimates: parsed.estimates as BackupSnapshot['estimates'] }
+      : {}),
+    ...(Array.isArray(parsed.vehicleEntries)
+      ? { vehicleEntries: parsed.vehicleEntries as BackupSnapshot['vehicleEntries'] }
+      : {}),
     checksum:
       checksumVerified && parsed.checksum
         ? {

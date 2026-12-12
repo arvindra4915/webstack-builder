@@ -1,7 +1,13 @@
-import * as XLSX from 'xlsx';
+import {
+  readSpreadsheetMatrixFromBuffer,
+  triggerXlsxDownload,
+  type WorkbookSheetSpec,
+} from './spreadsheetWorkbook.ts';
 import type {
   ExcelImportRow,
   ExcelReconciliationItem,
+  LubricantDrum,
+  Movement,
   Part,
   Rack,
   StockBalance,
@@ -113,24 +119,17 @@ export function exportInventoryToExcel(
     };
   });
 
-  const worksheet = XLSX.utils.json_to_sheet(rows, {
-    header: [...EXCEL_EXPORT_COLUMNS],
-  });
-
-  worksheet['!cols'] = [
-    { wch: 18 },
-    { wch: 32 },
-    { wch: 14 },
-    { wch: 12 },
-    { wch: 12 },
-    { wch: 16 },
-    { wch: 15 },
-    { wch: 14 },
-  ];
-
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'RackStock Inventory');
-  XLSX.writeFile(workbook, filename);
+  triggerXlsxDownload(
+    [
+      {
+        name: 'RackStock Inventory',
+        headers: EXCEL_EXPORT_COLUMNS,
+        rows,
+        colWidths: [18, 32, 14, 12, 12, 16, 15, 14],
+      },
+    ],
+    filename
+  );
 }
 
 export function downloadExcelImportTemplate(): void {
@@ -162,20 +161,29 @@ export function downloadExcelImportTemplate(): void {
       Unit: 'PCS',
     },
   ];
-  const worksheet = XLSX.utils.json_to_sheet(sampleRows);
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Import Template');
-  XLSX.writeFile(workbook, 'rackstock-import-template.xlsx');
+  triggerXlsxDownload(
+    [
+      {
+        name: 'Import Template',
+        rows: sampleRows,
+        colWidths: [18, 32, 14, 12, 12, 16, 15, 14, 18, 14, 10],
+      },
+    ],
+    'rackstock-import-template.xlsx'
+  );
 }
+
+const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function getColumnValue(
   raw: Record<string, unknown>,
   candidates: string[]
 ): string {
-  const normalizedEntries = Object.entries(raw).map(([k, v]) => [
-    normalizeHeaderName(k),
-    v,
-  ] as const);
+  const normalizedEntries: Array<readonly [string, unknown]> = [];
+  for (const key of Object.keys(raw)) {
+    if (FORBIDDEN_PROTO_KEYS.has(key)) continue;
+    normalizedEntries.push([normalizeHeaderName(key), raw[key]] as const);
+  }
 
   for (const candidate of candidates) {
     const target = normalizeHeaderName(candidate);
@@ -238,39 +246,15 @@ export async function parseExcelFile(
     );
   }
 
-  let workbook: XLSX.WorkBook;
-  try {
-    workbook = XLSX.read(buffer, {
-      type: 'array',
-      cellDates: true,
-      cellNF: false,
-      cellText: false,
-    });
-  } catch {
-    throw new Error(
-      isHi
-        ? 'स्प्रेडशीट पढ़ी नहीं जा सकी। कृपया सुनिश्चित करें कि यह मान्य Excel या CSV दस्तावेज़ है।'
-        : 'Could not parse spreadsheet. Please ensure the file is a valid Excel or CSV document.'
-    );
-  }
-
-  const firstSheet = workbook.SheetNames[0];
-  if (!firstSheet) {
+  const matrix = await readSpreadsheetMatrixFromBuffer(buffer, file.name || '', language);
+  if (matrix.length === 0) {
     throw new Error(
       isHi ? 'अपलोड की गई स्प्रेडशीट में कोई वर्कशीट नहीं है।' : 'The uploaded spreadsheet contains no worksheets.'
     );
   }
 
-  const sheet = workbook.Sheets[firstSheet];
-
-  // Validate header row strictly before reading data rows
-  const headerMatrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-    header: 1,
-    range: 0,
-    blankrows: false,
-  });
-  const firstRowHeaders = Array.isArray(headerMatrix[0])
-    ? headerMatrix[0].map((cell) => sanitizeSpreadsheetInputCell(cell, 80))
+  const firstRowHeaders = Array.isArray(matrix[0])
+    ? matrix[0].map((cell) => sanitizeSpreadsheetInputCell(cell, 80))
     : [];
 
   if (firstRowHeaders.filter(Boolean).length === 0) {
@@ -288,22 +272,30 @@ export async function parseExcelFile(
     );
   }
 
-  const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
-    defval: '',
-  });
-
-  if (jsonRows.length === 0) {
+  const dataRows = matrix.slice(1);
+  if (dataRows.length === 0) {
     throw new Error(
       isHi ? 'स्प्रेडशीट में हेडर हैं लेकिन डेटा पंक्तियाँ नहीं हैं।' : 'The spreadsheet contains headers but no data rows.'
     );
   }
-  if (jsonRows.length > MAX_EXCEL_IMPORT_ROWS) {
+  if (dataRows.length > MAX_EXCEL_IMPORT_ROWS) {
     throw new Error(
       isHi
         ? `स्प्रेडशीट ${MAX_EXCEL_IMPORT_ROWS.toLocaleString()} पंक्तियों की अधिकतम सीमा से अधिक है।`
         : `Spreadsheet exceeds maximum limit of ${MAX_EXCEL_IMPORT_ROWS.toLocaleString()} rows.`
     );
   }
+
+  const jsonRows: Array<Record<string, unknown>> = dataRows.map((rowArr) => {
+    const obj: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    for (let c = 0; c < firstRowHeaders.length; c++) {
+      const headerKey = firstRowHeaders[c];
+      if (!headerKey || FORBIDDEN_PROTO_KEYS.has(headerKey)) continue;
+      const val = Array.isArray(rowArr) ? rowArr[c] : '';
+      obj[headerKey] = val === null || val === undefined ? '' : val;
+    }
+    return obj;
+  });
 
   return jsonRows.map((raw, idx) => {
     const partNumber = sanitizePartNumber(
@@ -621,26 +613,232 @@ export function exportVehicleRegisterToExcel(
     'FMS': e.fmsPrice > 0 ? e.fmsPrice : '',
   }));
 
-  const worksheet = XLSX.utils.json_to_sheet(rows, {
-    header: [...VEHICLE_REGISTER_EXPORT_COLUMNS],
+  triggerXlsxDownload(
+    [
+      {
+        name: 'Vehicle Register',
+        headers: VEHICLE_REGISTER_EXPORT_COLUMNS,
+        rows,
+        colWidths: [14, 16, 16, 32, 10, 16, 13, 12, 12, 12, 12],
+      },
+    ],
+    filename
+  );
+}
+
+export interface ReportsWorkbookInput {
+  parts: Part[];
+  racks: Rack[];
+  balances: StockBalance[];
+  movements: Movement[];
+  lubricantDrums?: LubricantDrum[];
+}
+
+/**
+ * Exports a comprehensive multi-sheet Excel report workbook (Summary & Valuation, Low Stock,
+ * Rack Utilization, Movement Summary, Lubricant Drums, and Full Inventory Stock) (RS-09).
+ */
+export function exportReportsWorkbookToExcel(
+  input: ReportsWorkbookInput,
+  filename = 'rackstock-report.xlsx'
+): void {
+  const { parts, racks, balances, movements, lubricantDrums = [] } = input;
+  const partMap = new Map(parts.map((p) => [p.id, p]));
+  const sheets: WorkbookSheetSpec[] = [];
+
+  // Compute movement totals & stock valuation
+  let totalIn = 0;
+  let totalOut = 0;
+  let transfers = 0;
+  let adjustments = 0;
+  for (const m of movements) {
+    if (m.type === 'IN') totalIn += Math.abs(m.quantity);
+    else if (m.type === 'OUT') totalOut += Math.abs(m.quantity);
+    else if (m.type === 'TRANSFER_OUT') transfers += Math.abs(m.quantity);
+    else if (m.type === 'ADJUSTMENT') adjustments += 1;
+  }
+
+  let totalUnits = 0;
+  let totalPartsStockValue = 0;
+  let outOfStockCount = 0;
+  let lowStockCount = 0;
+  const totalsByPart = new Map<string, number>();
+
+  const lowStockSheetRows: Array<Record<string, string | number>> = [];
+  for (const b of balances) {
+    totalUnits += b.currentBalance;
+    totalsByPart.set(b.partId, (totalsByPart.get(b.partId) ?? 0) + b.currentBalance);
+    const part = partMap.get(b.partId);
+    const rate = Number(part?.unitPrice ?? part?.sellingRate ?? 0) || 0;
+    totalPartsStockValue += b.currentBalance * rate;
+    const effMin = b.rackMinStock > 0 ? b.rackMinStock : part?.partMinStock ?? 0;
+    const st = computeStockStatus(b.currentBalance, effMin);
+    if (st === 'out_of_stock') outOfStockCount += 1;
+    else if (st === 'low_stock') lowStockCount += 1;
+
+    if (st === 'out_of_stock' || st === 'low_stock') {
+      lowStockSheetRows.push({
+        Scope: 'Rack',
+        'Part Number': sanitizeSpreadsheetCell(b.partNumber),
+        'Part Description': sanitizeSpreadsheetCell(b.partDescription),
+        'Rack / Scope': sanitizeSpreadsheetCell(b.rackCode),
+        'Current Balance': b.currentBalance,
+        'Minimum Stock': effMin,
+        Shortfall: Math.max(0, effMin - b.currentBalance),
+        Status: st === 'out_of_stock' ? 'Out of Stock' : 'Low Stock',
+      });
+    }
+  }
+
+  for (const p of parts) {
+    const total = totalsByPart.get(p.id) ?? 0;
+    if (p.partMinStock > 0 && total <= p.partMinStock) {
+      lowStockSheetRows.push({
+        Scope: 'Part Total',
+        'Part Number': sanitizeSpreadsheetCell(p.partNumber),
+        'Part Description': sanitizeSpreadsheetCell(p.description),
+        'Rack / Scope': 'All Racks',
+        'Current Balance': total,
+        'Minimum Stock': p.partMinStock,
+        Shortfall: Math.max(0, p.partMinStock - total),
+        Status: total <= 0 ? 'Out of Stock' : 'Low Stock',
+      });
+    }
+  }
+
+  const activeDrums = lubricantDrums.filter((d) => d.status === 'ACTIVE');
+  const totalLubricantRemaining = activeDrums.reduce(
+    (sum, d) => sum + Math.max(0, Number(d.remainingLitres) || 0),
+    0
+  );
+  const totalLubricantValue = activeDrums.reduce(
+    (sum, d) => sum + Math.max(0, Number(d.remainingLitres) || 0) * Math.max(0, Number(d.unitRate) || 0),
+    0
+  );
+
+  // Sheet 1: Summary & Valuation
+  const summaryRows = [
+    { Metric: 'Total Parts in Catalog', Value: parts.length },
+    { Metric: 'Total Active Racks', Value: racks.filter((r) => r.active).length },
+    { Metric: 'Total Stocked Units', Value: Math.round(totalUnits * 1000) / 1000 },
+    { Metric: 'Estimated Parts Stock Value (INR)', Value: Math.round(totalPartsStockValue * 100) / 100 },
+    { Metric: 'Out of Stock Rack Entries', Value: outOfStockCount },
+    { Metric: 'Low Stock Rack Entries', Value: lowStockCount },
+    { Metric: 'Total Stock IN Units', Value: totalIn },
+    { Metric: 'Total Stock OUT Units', Value: totalOut },
+    { Metric: 'Total Stock Transfer Units', Value: transfers },
+    { Metric: 'Total Stock Adjustments (Count)', Value: adjustments },
+    { Metric: 'Active Bulk Lubricant Drums', Value: activeDrums.length },
+    { Metric: 'Active Lubricant Remaining (L/Kg)', Value: Math.round(totalLubricantRemaining * 100) / 100 },
+    { Metric: 'Estimated Lubricant Stock Value (INR)', Value: Math.round(totalLubricantValue * 100) / 100 },
+    {
+      Metric: 'Combined Estimated Inventory Value (INR)',
+      Value: Math.round((totalPartsStockValue + totalLubricantValue) * 100) / 100,
+    },
+  ];
+  sheets.push({
+    name: 'Summary & Valuation',
+    rows: summaryRows,
+    colWidths: [38, 20],
   });
 
-  worksheet['!cols'] = [
-    { wch: 14 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 32 },
-    { wch: 10 },
-    { wch: 16 },
-    { wch: 13 },
-    { wch: 12 },
-    { wch: 12 },
-    { wch: 12 },
-    { wch: 12 },
-  ];
+  // Sheet 2: Low Stock
+  sheets.push({
+    name: 'Low Stock',
+    rows:
+      lowStockSheetRows.length > 0
+        ? lowStockSheetRows
+        : [
+            {
+              Scope: 'None',
+              'Part Number': '',
+              'Part Description': 'All items above minimum stock',
+              'Rack / Scope': '',
+              'Current Balance': 0,
+              'Minimum Stock': 0,
+              Shortfall: 0,
+              Status: 'OK',
+            },
+          ],
+    colWidths: [12, 18, 32, 14, 16, 14, 12, 14],
+  });
 
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Vehicle Register');
-  XLSX.writeFile(workbook, filename);
+  // Sheet 3: Rack Utilization
+  const rackRows = racks.map((r) => {
+    const rackBals = balances.filter((b) => b.rackId === r.id);
+    const distinctParts = new Set(rackBals.map((b) => b.partId)).size;
+    const unitsStored = rackBals.reduce((s, b) => s + b.currentBalance, 0);
+    const rackValue = rackBals.reduce((s, b) => {
+      const p = partMap.get(b.partId);
+      const rate = Number(p?.unitPrice ?? p?.sellingRate ?? 0) || 0;
+      return s + b.currentBalance * rate;
+    }, 0);
+    return {
+      'Rack Code': sanitizeSpreadsheetCell(r.code),
+      'Rack Name': sanitizeSpreadsheetCell(r.name),
+      Zone: sanitizeSpreadsheetCell(r.zone || ''),
+      Status: r.active ? 'Active' : 'Inactive',
+      'Distinct Parts': distinctParts,
+      'Units Stored': unitsStored,
+      'Estimated Value (INR)': Math.round(rackValue * 100) / 100,
+    };
+  });
+  sheets.push({
+    name: 'Rack Utilization',
+    rows: rackRows,
+    colWidths: [14, 22, 14, 10, 15, 14, 20],
+  });
+
+  // Sheet 4: Lubricant Drums (if present)
+  if (lubricantDrums.length > 0) {
+    const drumRows = lubricantDrums.map((d) => ({
+      'Drum Code': sanitizeSpreadsheetCell(d.containerId),
+      'Oil Grade': sanitizeSpreadsheetCell(d.oilGrade),
+      'Part Number': sanitizeSpreadsheetCell(d.partNumber || ''),
+      'Rack / Bay': sanitizeSpreadsheetCell(d.rackLocation),
+      Status: d.status,
+      Unit: d.unitLabel,
+      'Pack Capacity': d.capacityLitres,
+      'Remaining Qty': d.remainingLitres,
+      'Issued Qty': d.totalIssuedLitres,
+      'Unit Rate (INR)': d.unitRate ?? 0,
+      'Remaining Value (INR)':
+        Math.round(
+          Math.max(0, d.remainingLitres) * Math.max(0, d.unitRate ?? 0) * 100
+        ) / 100,
+    }));
+    sheets.push({
+      name: 'Lubricant Drums',
+      rows: drumRows,
+      colWidths: [18, 22, 16, 14, 10, 8, 14, 14, 14, 15, 18],
+    });
+  }
+
+  // Sheet 5: Full Inventory Stock
+  const invRows = balances.map((b) => {
+    const part = partMap.get(b.partId);
+    const effectiveMin = b.rackMinStock > 0 ? b.rackMinStock : part?.partMinStock ?? 0;
+    const rate = Number(part?.unitPrice ?? part?.sellingRate ?? 0) || 0;
+    return {
+      'Part Number': sanitizeSpreadsheetCell(b.partNumber),
+      'Part Description': sanitizeSpreadsheetCell(b.partDescription),
+      'Rack Number': sanitizeSpreadsheetCell(b.rackCode),
+      'Total IN': b.totalIn,
+      'Total OUT': b.totalOut,
+      'Current Balance': b.currentBalance,
+      'Minimum Stock': effectiveMin,
+      'Unit Price (INR)': rate,
+      'Stock Value (INR)': Math.round(b.currentBalance * rate * 100) / 100,
+      'Stock Status': statusToExportText(b.currentBalance, effectiveMin),
+    };
+  });
+  sheets.push({
+    name: 'Inventory Stock',
+    rows: invRows,
+    colWidths: [18, 32, 14, 12, 12, 16, 15, 15, 16, 14],
+  });
+
+  triggerXlsxDownload(sheets, filename);
 }
+
 

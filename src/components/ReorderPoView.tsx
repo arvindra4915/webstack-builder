@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
 import { triggerPrintableIframePrint } from '../lib/dailyReportPrint.ts';
+import { getIstDateIso } from '../lib/dateUtils.ts';
 import {
   deletePoDraftFromIdb,
   readPoDraftsFromIdb,
@@ -64,7 +65,7 @@ interface ReorderPoViewProps {
 }
 
 function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  return getIstDateIso();
 }
 
 export function ReorderPoView({

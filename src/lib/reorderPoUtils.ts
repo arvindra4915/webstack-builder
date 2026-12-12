@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { triggerXlsxDownload } from './spreadsheetWorkbook.ts';
 import type {
   CompanyProfile,
   FsnCategory,
@@ -11,6 +11,7 @@ import type {
   StockBalance,
   VehicleRegisterEntry,
 } from '../types/rackstock.ts';
+import { getIstDateIso } from './dateUtils.ts';
 import { computePartFsnAgeing } from './fsnAgeingUtils.ts';
 
 export interface ReorderCandidate extends PoDraftItem {
@@ -141,7 +142,7 @@ export function computeReorderCandidates(params: {
 }
 
 export function generatePoNumber(existingDrafts: readonly PoDraftSnapshot[], dateIso: string): string {
-  const cleanDate = (dateIso || new Date().toISOString().slice(0, 10)).replace(/[^0-9]/g, '').slice(0, 8);
+  const cleanDate = (dateIso || getIstDateIso()).replace(/[^0-9]/g, '').slice(0, 8);
   const prefix = `PO-${cleanDate}-`;
   let maxSeq = 0;
   for (const draft of existingDrafts) {
@@ -175,43 +176,36 @@ export function exportPoDraftToExcel(params: {
   supplierNote?: string;
 }): string {
   const { items, draftDate, poNumber, supplierNote } = params;
-  const safeDate = (draftDate || new Date().toISOString().slice(0, 10)).replace(/[^0-9-]/g, '');
+  const safeDate = (draftDate || getIstDateIso()).replace(/[^0-9-]/g, '');
   const filename = `RackStock_PO_Draft_${safeDate}.xlsx`;
 
   const rows = buildPoExcelRows(items);
-  const worksheet = XLSX.utils.json_to_sheet(rows, {
-    header: [...PO_EXCEL_COLUMNS],
-  });
-
-  worksheet['!cols'] = [
-    { wch: 7 },
-    { wch: 20 },
-    { wch: 36 },
-    { wch: 14 },
-    { wch: 12 },
-    { wch: 12 },
-    { wch: 24 },
-    { wch: 26 },
-  ];
-
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'PO Draft');
-
   const totalUnits = items.reduce((acc, item) => acc + item.orderQty, 0);
   const vorCount = items.filter((item) => item.orderType === 'VOR').length;
 
-  const summarySheet = XLSX.utils.json_to_sheet([
-    { Field: 'PO Draft Number', Value: sanitizeSpreadsheetCell(poNumber) },
-    { Field: 'Draft Date', Value: safeDate },
-    { Field: 'Supplier / Reference', Value: sanitizeSpreadsheetCell(supplierNote || '—') },
-    { Field: 'Selected Parts', Value: items.length },
-    { Field: 'Total Order Units', Value: totalUnits },
-    { Field: 'VOR Urgent Items', Value: vorCount },
-  ]);
-  summarySheet['!cols'] = [{ wch: 26 }, { wch: 36 }];
-  XLSX.utils.book_append_sheet(workbook, summarySheet, 'PO Summary');
-
-  XLSX.writeFile(workbook, filename);
+  triggerXlsxDownload(
+    [
+      {
+        name: 'PO Draft',
+        headers: PO_EXCEL_COLUMNS,
+        rows,
+        colWidths: [7, 20, 36, 14, 12, 12, 24, 26],
+      },
+      {
+        name: 'PO Summary',
+        rows: [
+          { Field: 'PO Draft Number', Value: sanitizeSpreadsheetCell(poNumber) },
+          { Field: 'Draft Date', Value: safeDate },
+          { Field: 'Supplier / Reference', Value: sanitizeSpreadsheetCell(supplierNote || '—') },
+          { Field: 'Selected Parts', Value: items.length },
+          { Field: 'Total Order Units', Value: totalUnits },
+          { Field: 'VOR Urgent Items', Value: vorCount },
+        ],
+        colWidths: [26, 36],
+      },
+    ],
+    filename
+  );
   return filename;
 }
 
@@ -226,7 +220,7 @@ export function buildPoDraftPrintableHtml(params: {
   const { poNumber, draftDate, supplierNote, items, branding, language = 'en' } = params;
   const isHi = language === 'hi';
   const safePo = escapeHtml(poNumber);
-  const safeDate = escapeHtml(draftDate || new Date().toISOString().slice(0, 10));
+  const safeDate = escapeHtml(draftDate || getIstDateIso());
   const generatedAt = escapeHtml(new Date().toLocaleString(isHi ? 'hi-IN' : 'en-IN'));
 
   const totalUnits = items.reduce((acc, i) => acc + i.orderQty, 0);
@@ -472,7 +466,7 @@ export function buildPoDraftPrintableHtml(params: {
 }
 
 export function downloadPrintablePoHtml(html: string, draftDate: string): void {
-  const safeDate = (draftDate || new Date().toISOString().slice(0, 10)).replace(/[^0-9-]/g, '');
+  const safeDate = (draftDate || getIstDateIso()).replace(/[^0-9-]/g, '');
   const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

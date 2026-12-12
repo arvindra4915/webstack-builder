@@ -661,7 +661,7 @@ const EN_TRANSLATIONS = {
   confirmDeleteRackBody:
     'Delete this Rack Number? Transfer or clear stocked parts from this rack first.',
   confirmDeleteUserBody:
-    'Are you sure you want to permanently delete this user profile from RackStock?',
+    'Are you sure you want to permanently remove this user profile from RackStock? This deletes their Firestore profile and revokes store access immediately. Note: Firebase Authentication login credentials cannot be deleted from the browser — remove the email/password login separately in Firebase Console (or via a server-side Admin SDK Cloud Function).',
   confirmDeleteVehicleBody:
     'Are you sure you want to cancel this Job Card part issue and reverse its stock deduction?',
   savedSuccessfully: 'Saved successfully.',
@@ -2066,7 +2066,7 @@ const HI_TRANSLATIONS: Record<keyof typeof EN_TRANSLATIONS, string> = {
   confirmDeleteRackBody:
     'क्या आप इस रैक नंबर को हटाना चाहते हैं? पहले इस रैक का स्टॉक किसी अन्य रैक में स्थानांतरित करें।',
   confirmDeleteUserBody:
-    'क्या आप वाकई इस उपयोगकर्ता प्रोफ़ाइल को रैकस्टॉक से स्थायी रूप से हटाना चाहते हैं?',
+    'क्या आप वाकई इस उपयोगकर्ता प्रोफ़ाइल को रैकस्टॉक से हटाना चाहते हैं? इससे उनका Firestore प्रोफ़ाइल स्थायी रूप से हट जाएगा और स्टोर एक्सेस तुरंत बंद हो जाएगा। ध्यान दें: Firebase Authentication लॉगिन क्रेडेंशियल ब्राउज़र से नहीं हटाए जा सकते — उन्हें Firebase Console (या सर्वर-साइड Admin SDK Cloud Function) से अलग से हटाएं।',
   confirmDeleteVehicleBody:
     'क्या आप वाकई इस जॉब कार्ड पार्ट निर्गम को रद्द करना और इसकी स्टॉक कटौती वापस करना चाहते हैं?',
   savedSuccessfully: 'सफलतापूर्वक सहेजा गया।',

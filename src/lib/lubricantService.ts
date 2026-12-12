@@ -12,7 +12,7 @@ import type {
   LubricantVarianceStatus,
   UserProfile,
 } from '../types/rackstock.ts';
-import { OperationType, db, handleFirestoreError } from './firebase.ts';
+import { OperationType, auth, db, handleFirestoreError } from './firebase.ts';
 import {
   sanitizePartNumber,
   sanitizeRackCode,
@@ -329,23 +329,24 @@ export async function saveLubricantDrumRecord(
     );
   }
 
+  const actorUid = auth.currentUser?.uid || actor.uid;
   const orgId = resolveActorOrgId(actor);
   const docId = sanitizeDrumDocId(drum.id);
   const drumRef = doc(db, 'lubricantDrums', docId);
-  const basePayload = buildLubricantFirestorePayload(orgId, actor, drum, docId);
+  const basePayload = buildLubricantFirestorePayload(orgId, { ...actor, uid: actorUid }, drum, docId);
 
   let isNew = false;
-  let preservedCreatedByUid = actor.uid;
+  let preservedCreatedByUid = actorUid;
 
   try {
     await runTransaction(db, async (tx) => {
       const existingSnap = await tx.get(drumRef);
       if (!existingSnap.exists()) {
         isNew = true;
-        preservedCreatedByUid = actor.uid;
+        preservedCreatedByUid = actorUid;
         tx.set(drumRef, {
           ...basePayload,
-          createdByUid: actor.uid,
+          createdByUid: actorUid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -355,7 +356,7 @@ export async function saveLubricantDrumRecord(
         preservedCreatedByUid =
           typeof existingData.createdByUid === 'string' && existingData.createdByUid
             ? existingData.createdByUid
-            : actor.uid;
+            : actorUid;
         tx.set(drumRef, {
           ...basePayload,
           createdByUid: preservedCreatedByUid,
@@ -368,7 +369,7 @@ export async function saveLubricantDrumRecord(
     if (!options?.skipAuditLog) {
       const action = options?.actionLabel || (isNew ? 'DRUM_CREATED' : 'DRUM_UPDATED');
       await writeAuditLog(
-        actor,
+        { ...actor, uid: actorUid },
         action,
         'lubricantDrum',
         docId,
@@ -385,6 +386,22 @@ export async function saveLubricantDrumRecord(
     };
   } catch (error) {
     if (error instanceof BusinessRuleError) throw error;
+    console.error(
+      'LubricantDrum save diagnostic:',
+      JSON.stringify({
+        docId,
+        orgId,
+        actorRole: actor.role,
+        isNew,
+        status: basePayload.status,
+        unitLabel: basePayload.unitLabel,
+        capacityLitres: basePayload.capacityLitres,
+        unitRate: basePayload.unitRate,
+        openedDate: basePayload.openedDate,
+        rackLocation: basePayload.rackLocation,
+        keyCount: Object.keys(basePayload).length + 2,
+      })
+    );
     handleFirestoreError(
       error,
       isNew ? OperationType.CREATE : OperationType.UPDATE,

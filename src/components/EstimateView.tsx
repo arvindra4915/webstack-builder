@@ -35,6 +35,7 @@ import {
   sanitizeNonNegativeNumber,
   sanitizePositiveQuantity,
 } from '../lib/estimateCalculations.ts';
+import { getIstDateIso } from '../lib/dateUtils.ts';
 import {
   buildEstimatePrintableHtml,
   downloadEstimatePdf,
@@ -184,7 +185,7 @@ export function EstimateView({
   // Editor state
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingEstimate, setEditingEstimate] = useState<Estimate | null>(null);
-  const [estimateDate, setEstimateDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [estimateDate, setEstimateDate] = useState(() => getIstDateIso());
   const [vehicleNumber, setVehicleNumber] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerMobile, setCustomerMobile] = useState('');
@@ -316,7 +317,7 @@ export function EstimateView({
 
   const resetEditor = () => {
     setEditingEstimate(null);
-    setEstimateDate(new Date().toISOString().slice(0, 10));
+    setEstimateDate(getIstDateIso());
     setVehicleNumber('');
     setCustomerName('');
     setCustomerMobile('');
@@ -352,7 +353,7 @@ export function EstimateView({
     const legacyRateStr = String(est.gstRate > 0 ? est.gstRate : 18);
 
     setEditingEstimate(est);
-    setEstimateDate(est.estimateDate || new Date().toISOString().slice(0, 10));
+    setEstimateDate(est.estimateDate || getIstDateIso());
     setVehicleNumber(est.vehicleNumber);
     setCustomerName(est.customerName);
     setCustomerMobile(est.customerMobile || '');
@@ -653,7 +654,7 @@ export function EstimateView({
 
   const handleDownloadPdf = (est: Estimate) => {
     setPrintNotice(null);
-    downloadEstimatePdf(est, branding);
+    void downloadEstimatePdf(est, branding, language);
   };
 
   const openTransferModal = (est: Estimate) => {

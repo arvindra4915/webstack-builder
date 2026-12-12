@@ -6,6 +6,8 @@
  * JSON backup download or Excel inventory export.
  */
 
+import type { Language } from '../types/rackstock.ts';
+
 const STORAGE_PREFIX = 'rackstock_backup_tracker_v1::';
 
 export interface BackupTrackerState {
@@ -99,8 +101,6 @@ export function markBackupCompleted(
   };
   return writeBackupTracker(organizationId, next);
 }
-
-import type { Language } from '../types/rackstock.ts';
 
 export function formatRelativeBackupTime(
   iso: string | null,

@@ -778,6 +778,34 @@
         "lowStockAlertPercent": {
           "type": "number"
         },
+        "companyName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "companyLogoDataUrl": {
+          "type": "string",
+          "maxLength": 185000
+        },
+        "companyAddress": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "companyPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "companyGstin": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "companyTermsAndConditions": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "companyProfileUpdatedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
         "updatedBy": {
           "type": "string",
           "maxLength": 128,
@@ -1180,6 +1208,51 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "EstimateCounter": {
+      "title": "EstimateCounter",
+      "description": "Tenant-isolated per-date monotonic counter for collision-free sequential Estimate numbering.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizationId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^[0-9]{8}$"
+        },
+        "nextSeq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "organizationId",
+        "dateKey",
+        "nextSeq",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1230,6 +1303,10 @@
     "/estimates/{estimateId}": {
       "schema": { "$ref": "#/entities/Estimate" },
       "description": "Tenant-isolated customer Estimate / Quotation snapshots."
+    },
+    "/estimateCounters/{counterId}": {
+      "schema": { "$ref": "#/entities/EstimateCounter" },
+      "description": "Tenant-isolated per-date monotonic counter for collision-free Estimate numbering."
     },
     "/lubricantDrums/{drumId}": {
       "schema": { "$ref": "#/entities/LubricantDrum" },

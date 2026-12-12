@@ -11,6 +11,7 @@ import type {
   StockBalance,
   VehicleRegisterEntry,
 } from '../types/rackstock.ts';
+import { getIstDateIso } from './dateUtils.ts';
 import {
   resolveSupersessionInfo,
   type PartMatchSource,
@@ -104,8 +105,9 @@ function computeComponentTax(
 } {
   const safeRate = gstEnabled ? sanitizeGstRate(gstRate) : 0;
   if (!gstEnabled || safeRate <= 0 || taxableBase <= 0) {
+    // RS-16: 0% GST or disabled GST is strictly non-taxable so taxableAmount and rateBreakdown stay consistent
     return {
-      taxableAmount: gstEnabled && taxableBase > 0 ? roundCurrency(taxableBase) : 0,
+      taxableAmount: 0,
       cgstAmount: 0,
       sgstAmount: 0,
       igstAmount: 0,
@@ -340,25 +342,23 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
     const netBase = roundCurrency(Math.max(0, comp.baseAmount - disc));
     const tax = computeComponentTax(netBase, comp.gstEnabled, comp.gstRate, input.gstType);
 
-    if (comp.gstEnabled && netBase > 0) {
+    if (comp.gstEnabled && comp.gstRate > 0 && netBase > 0) {
       totalTaxable = roundCurrency(totalTaxable + tax.taxableAmount);
-      if (comp.gstRate > 0) {
-        activeRates.add(comp.gstRate);
-        const existingSlab = slabMap.get(comp.gstRate) ?? {
-          gstRate: comp.gstRate,
-          taxableAmount: 0,
-          cgstAmount: 0,
-          sgstAmount: 0,
-          igstAmount: 0,
-          gstAmount: 0,
-        };
-        existingSlab.taxableAmount = roundCurrency(existingSlab.taxableAmount + tax.taxableAmount);
-        existingSlab.cgstAmount = roundCurrency(existingSlab.cgstAmount + tax.cgstAmount);
-        existingSlab.sgstAmount = roundCurrency(existingSlab.sgstAmount + tax.sgstAmount);
-        existingSlab.igstAmount = roundCurrency(existingSlab.igstAmount + tax.igstAmount);
-        existingSlab.gstAmount = roundCurrency(existingSlab.gstAmount + tax.gstAmount);
-        slabMap.set(comp.gstRate, existingSlab);
-      }
+      activeRates.add(comp.gstRate);
+      const existingSlab = slabMap.get(comp.gstRate) ?? {
+        gstRate: comp.gstRate,
+        taxableAmount: 0,
+        cgstAmount: 0,
+        sgstAmount: 0,
+        igstAmount: 0,
+        gstAmount: 0,
+      };
+      existingSlab.taxableAmount = roundCurrency(existingSlab.taxableAmount + tax.taxableAmount);
+      existingSlab.cgstAmount = roundCurrency(existingSlab.cgstAmount + tax.cgstAmount);
+      existingSlab.sgstAmount = roundCurrency(existingSlab.sgstAmount + tax.sgstAmount);
+      existingSlab.igstAmount = roundCurrency(existingSlab.igstAmount + tax.igstAmount);
+      existingSlab.gstAmount = roundCurrency(existingSlab.gstAmount + tax.gstAmount);
+      slabMap.set(comp.gstRate, existingSlab);
     } else {
       totalNonTaxable = roundCurrency(totalNonTaxable + netBase);
     }
@@ -690,8 +690,9 @@ export function generateEstimateNumber(
   existingEstimateNumbers: string[],
   dateIso?: string
 ): string {
-  const cleanDate = (dateIso || new Date().toISOString().slice(0, 10)).replace(/[^0-9]/g, '');
-  const datePart = cleanDate.length === 8 ? cleanDate : new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const istToday = getIstDateIso();
+  const cleanDate = (dateIso || istToday).replace(/[^0-9]/g, '');
+  const datePart = cleanDate.length === 8 ? cleanDate : istToday.replace(/-/g, '');
   const prefix = `EST-${datePart}-`;
   const existingSet = new Set(existingEstimateNumbers.map((n) => n.trim().toUpperCase()));
 
@@ -867,7 +868,7 @@ export function buildJobCardTransferDraft(
       partId: matchedPart.id,
       partNumber: matchedPart.partNumber,
       description: item.description || matchedPart.description,
-      quantity: Math.max(1, Math.round(item.quantity)),
+      quantity: sanitizePositiveQuantity(item.quantity) || 1,
       unitPrice: sanitizeNonNegativeNumber(item.rate),
       rackId: bestRack?.rackId ?? '',
     });

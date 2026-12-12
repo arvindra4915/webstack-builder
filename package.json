@@ -13,11 +13,13 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/lib/barcodeParser.test.ts src/lib/cameraCleanup.test.ts src/lib/estimateCalculations.test.ts src/lib/multiTenant.test.ts src/lib/securityHardening.test.ts src/lib/stockLedger.test.ts src/lib/reorderPoUtils.test.ts src/lib/partLinkingUtils.test.ts src/lib/lubricantUtils.test.ts src/lib/fsnAgeingUtils.test.ts src/lib/rackSelectionUtils.test.ts",
+    "test": "tsx --test src/lib/barcodeParser.test.ts src/lib/cameraCleanup.test.ts src/lib/estimateCalculations.test.ts src/lib/multiTenant.test.ts src/lib/securityHardening.test.ts src/lib/stockLedger.test.ts src/lib/reorderPoUtils.test.ts src/lib/partLinkingUtils.test.ts src/lib/lubricantUtils.test.ts src/lib/fsnAgeingUtils.test.ts src/lib/rackSelectionUtils.test.ts src/lib/auditRegressions.test.ts src/lib/userDeletionSecurity.test.ts",
+    "test:rules": "firebase emulators:exec --only firestore --project rackstock-rules-test \"npx tsx firestore.rules.test.ts\"",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
     "barcode-detector": "^3.2.5",
@@ -31,9 +33,15 @@
     "motion": "^12.23.24",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "read-excel-file": "^9.3.26",
     "vite": "^8.3.0",
     "vite-plugin-pwa": "^2.0.0",
-    "xlsx": "^0.18.5"
+    "write-excel-file": "^4.1.13",
+    "xls-reader": "^1.0.0"
+  },
+  "overrides": {
+    "glob": "^14.0.9",
+    "minimatch": "^11.0.12"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

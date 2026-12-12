@@ -8,15 +8,20 @@ import {
   validateAndParseBackupJson,
 } from '../lib/backupValidation.ts';
 import type { ValidatedBackupResult } from '../lib/backupValidation.ts';
+import { getIstDateIso } from '../lib/dateUtils.ts';
 import { isAdminRole } from '../lib/inventoryService.ts';
 import type {
   BackupSnapshot,
+  CompanyProfile,
+  Estimate,
   Language,
+  LubricantDrum,
   Movement,
   Part,
   Rack,
   StockBalance,
   UserProfile,
+  VehicleRegisterEntry,
   WorkspaceSettings,
 } from '../types/rackstock.ts';
 
@@ -28,6 +33,10 @@ interface BackupRestoreViewProps {
   racks: Rack[];
   balances: StockBalance[];
   movements: Movement[];
+  lubricantDrums?: LubricantDrum[];
+  estimates?: Estimate[];
+  vehicleEntries?: VehicleRegisterEntry[];
+  companyProfile?: CompanyProfile | null;
   settings: WorkspaceSettings | null;
   backupStatus?: BackupTrackerState;
   saving: boolean;
@@ -43,6 +52,10 @@ export function BackupRestoreView({
   racks,
   balances,
   movements,
+  lubricantDrums = [],
+  estimates = [],
+  vehicleEntries = [],
+  companyProfile = null,
   settings,
   backupStatus,
   saving,
@@ -80,6 +93,9 @@ export function BackupRestoreView({
           racks: racks.length,
           stockBalances: balances.length,
           movements: movements.length,
+          lubricantDrums: lubricantDrums.length,
+          estimates: estimates.length,
+          vehicleEntries: vehicleEntries.length,
         },
         settings: settings
           ? {
@@ -91,12 +107,16 @@ export function BackupRestoreView({
               lowStockAlertPercent: settings.lowStockAlertPercent,
             }
           : null,
+        companyProfile,
         parts: parts.map(({ createdAt: _c, updatedAt: _u, createdBy: _cb, ...rest }) => rest),
         racks: racks.map(({ createdAt: _c, updatedAt: _u, createdBy: _cb, ...rest }) => rest),
         stockBalances: balances.map(
           ({ createdAt: _c, updatedAt: _u, updatedBy: _ub, ...rest }) => rest
         ),
         movements: movements.map(({ createdAt: _c, ...rest }) => rest),
+        lubricantDrums,
+        estimates,
+        vehicleEntries,
       };
 
       const signedSnapshot = await signBackupSnapshot(baseSnapshot);
@@ -107,7 +127,7 @@ export function BackupRestoreView({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `rackstock-backup-${orgId}-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `rackstock-backup-${orgId}-${getIstDateIso()}.json`;
       a.click();
       URL.revokeObjectURL(url);
       await onExportBackupLogged();
@@ -192,7 +212,8 @@ export function BackupRestoreView({
             </p>
             <p className="text-xs font-mono tabular-nums text-slate-500 pt-1">
               {parts.length} {t('distinctParts')} · {racks.length} {t('kpiRacks')} ·{' '}
-              {movements.length} {t('tabMovements')}
+              {movements.length} {t('tabMovements')} · {lubricantDrums.length} Oil Drums ·{' '}
+              {estimates.length} Estimates · {vehicleEntries.length} Job Cards
             </p>
           </div>
           <div>
@@ -262,7 +283,7 @@ export function BackupRestoreView({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-sm">
             <div>
               <p className="text-xs text-slate-500">{t('distinctParts')}</p>
               <p className="font-mono font-semibold tabular-nums">
@@ -279,6 +300,24 @@ export function BackupRestoreView({
               <p className="text-xs text-slate-500">{t('currentBalance')}</p>
               <p className="font-mono font-semibold tabular-nums">
                 {parsedSnapshot.stockBalances.length}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Oil Drums</p>
+              <p className="font-mono font-semibold tabular-nums">
+                {parsedSnapshot.lubricantDrums?.length ?? 0}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Estimates</p>
+              <p className="font-mono font-semibold tabular-nums">
+                {parsedSnapshot.estimates?.length ?? 0}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Job Cards</p>
+              <p className="font-mono font-semibold tabular-nums">
+                {parsedSnapshot.vehicleEntries?.length ?? 0}
               </p>
             </div>
           </div>

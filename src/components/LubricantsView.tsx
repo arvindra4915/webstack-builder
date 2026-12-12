@@ -35,6 +35,7 @@ import {
   updateDispenseLogEntry,
   updateLubricantDrumDetails,
 } from '../lib/lubricantUtils.ts';
+import { getIstDateIso, getIstMonthIso } from '../lib/dateUtils.ts';
 import { sanitizeRackCode } from '../lib/inputSanitizer.ts';
 import { resolveRackSelection } from '../lib/rackSelectionUtils.ts';
 import type {
@@ -65,11 +66,11 @@ interface LubricantsViewProps {
 }
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return getIstDateIso();
 }
 
 function currentMonthIso(): string {
-  return new Date().toISOString().slice(0, 7);
+  return getIstMonthIso();
 }
 
 export function LubricantsView({

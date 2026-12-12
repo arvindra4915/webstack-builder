@@ -1,5 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, updateProfile } from 'firebase/auth';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import {
@@ -18,24 +24,50 @@ import { AppShell } from './components/AppShell.tsx';
 import { RS_EASE } from './components/MotionPrimitives.tsx';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import type { RegisterStorePayload } from './components/AuthScreen.tsx';
-import { BackupRestoreView } from './components/BackupRestoreView.tsx';
 import { BarcodeScannerModal } from './components/BarcodeScannerModal.tsx';
 import { DashboardView } from './components/DashboardView.tsx';
-import { EstimateView } from './components/EstimateView.tsx';
-import { ExcelView } from './components/ExcelView.tsx';
-import { FsnAgeingView } from './components/FsnAgeingView.tsx';
 import { InventoryView } from './components/InventoryView.tsx';
-import { LubricantsView } from './components/LubricantsView.tsx';
-import { MovementHistoryView } from './components/MovementHistoryView.tsx';
-import { PlatformOwnerView } from './components/PlatformOwnerView.tsx';
-import { RacksView } from './components/RacksView.tsx';
-import { ReorderPoView } from './components/ReorderPoView.tsx';
-import { ReportsView } from './components/ReportsView.tsx';
 import { SessionPinModal } from './components/SessionPinModal.tsx';
-import { SettingsView } from './components/SettingsView.tsx';
 import { StockOperationsView } from './components/StockOperationsView.tsx';
-import { UsersView } from './components/UsersView.tsx';
 import { VehicleRegisterView } from './components/VehicleRegisterView.tsx';
+
+// Route-level code splitting for heavy secondary views (RS-20)
+const BackupRestoreView = lazy(() =>
+  import('./components/BackupRestoreView.tsx').then((m) => ({ default: m.BackupRestoreView }))
+);
+const EstimateView = lazy(() =>
+  import('./components/EstimateView.tsx').then((m) => ({ default: m.EstimateView }))
+);
+const ExcelView = lazy(() =>
+  import('./components/ExcelView.tsx').then((m) => ({ default: m.ExcelView }))
+);
+const FsnAgeingView = lazy(() =>
+  import('./components/FsnAgeingView.tsx').then((m) => ({ default: m.FsnAgeingView }))
+);
+const LubricantsView = lazy(() =>
+  import('./components/LubricantsView.tsx').then((m) => ({ default: m.LubricantsView }))
+);
+const MovementHistoryView = lazy(() =>
+  import('./components/MovementHistoryView.tsx').then((m) => ({ default: m.MovementHistoryView }))
+);
+const PlatformOwnerView = lazy(() =>
+  import('./components/PlatformOwnerView.tsx').then((m) => ({ default: m.PlatformOwnerView }))
+);
+const RacksView = lazy(() =>
+  import('./components/RacksView.tsx').then((m) => ({ default: m.RacksView }))
+);
+const ReorderPoView = lazy(() =>
+  import('./components/ReorderPoView.tsx').then((m) => ({ default: m.ReorderPoView }))
+);
+const ReportsView = lazy(() =>
+  import('./components/ReportsView.tsx').then((m) => ({ default: m.ReportsView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView.tsx').then((m) => ({ default: m.SettingsView }))
+);
+const UsersView = lazy(() =>
+  import('./components/UsersView.tsx').then((m) => ({ default: m.UsersView }))
+);
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import { createTranslator } from './i18n/translations.ts';
 import {
@@ -54,7 +86,6 @@ import {
   createEstimate,
   deleteEstimateRecord,
   duplicateEstimate,
-  markEstimateConverted,
   updateDraftEstimate,
   updateEstimateStatus,
 } from './lib/estimateService.ts';
@@ -77,6 +108,7 @@ import {
   applyExcelReconciliation,
   approveUserAccount,
   clearAllInventoryData,
+  computeStockStatus,
   deletePartRecord,
   deleteRackRecord,
   deleteStockBalanceRecord,
@@ -144,6 +176,7 @@ import {
   OWNER_ORGANIZATION_ID,
   deriveAccountStatus,
   isPlatformOwnerEmail,
+  isVerifiedBootstrapOwnerIdentity,
   normalizeUserRole,
 } from './types/rackstock.ts';
 import type {
@@ -195,13 +228,21 @@ interface ToastState {
 
 function readInitialLanguage(): Language {
   if (typeof window === 'undefined') return 'en';
-  return window.localStorage.getItem('rackstock_lang') === 'hi' ? 'hi' : 'en';
+  try {
+    return window.localStorage.getItem('rackstock_lang') === 'hi' ? 'hi' : 'en';
+  } catch {
+    return 'en';
+  }
 }
 
 function readInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'system';
-  const stored = window.localStorage.getItem('rackstock_theme');
-  return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
+  try {
+    const stored = window.localStorage.getItem('rackstock_theme');
+    return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
+  } catch {
+    return 'system';
+  }
 }
 
 export default function App() {
@@ -254,24 +295,69 @@ export default function App() {
     ...EMPTY_BACKUP_TRACKER,
   }));
 
+  // Non-destructive PWA update prompt state (RS-11)
+  const [pwaUpdateAvailable, setPwaUpdateAvailable] = useState(false);
+  const pwaUpdateFnRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
+
+  const handleApplyPwaUpdate = useCallback(() => {
+    setPwaUpdateAvailable(false);
+    if (pwaUpdateFnRef.current) {
+      void pwaUpdateFnRef.current(true);
+    } else {
+      window.location.reload();
+    }
+  }, []);
+
+  const handleDismissPwaUpdate = useCallback(() => {
+    setPwaUpdateAvailable(false);
+  }, []);
+
+  useEffect(() => {
+    const onPwaUpdate = (event: Event) => {
+      const customEvent = event as CustomEvent<{
+        updateSW?: (reloadPage?: boolean) => Promise<void>;
+      }>;
+      if (typeof customEvent.detail?.updateSW === 'function') {
+        pwaUpdateFnRef.current = customEvent.detail.updateSW;
+      }
+      setPwaUpdateAvailable(true);
+    };
+    window.addEventListener('rackstock:pwa-update-available', onPwaUpdate);
+    return () => {
+      window.removeEventListener('rackstock:pwa-update-available', onPwaUpdate);
+    };
+  }, []);
+
   // Handle mobile hardware back button (popstate)
   useEffect(() => {
     if (!sessionUnlocked) return;
 
-    window.history.pushState({ section: activeSection, scanner: scannerOpen }, '');
+    try {
+      window.history.pushState({ section: activeSection, scanner: scannerOpen }, '');
+    } catch {
+      // Ignore history API restrictions in sandboxed iframes
+    }
 
     const handlePopState = () => {
       if (!sessionUnlocked) return;
 
       if (scannerOpen) {
         setScannerOpen(false);
-        window.history.pushState({ section: activeSection, scanner: false }, '');
+        try {
+          window.history.pushState({ section: activeSection, scanner: false }, '');
+        } catch {
+          // Ignore
+        }
         return;
       }
 
       if (activeSection !== 'dashboard') {
         setActiveSection('dashboard');
-        window.history.pushState({ section: 'dashboard', scanner: false }, '');
+        try {
+          window.history.pushState({ section: 'dashboard', scanner: false }, '');
+        } catch {
+          // Ignore
+        }
         return;
       }
     };
@@ -329,21 +415,20 @@ export default function App() {
     [parts, racks, balances, partsLoaded, racksLoaded]
   );
 
-  // O(N + M) memoized low-stock count (avoids O(N * M) recalculation on every tab switch)
+  // O(N + M) memoized low-stock count aligned with computeStockStatus across all views (RS-02)
   const lowStockCount = useMemo(() => {
     const qtyByPartId = new Map<string, number>();
     for (const b of activeBalances) {
       qtyByPartId.set(b.partId, (qtyByPartId.get(b.partId) ?? 0) + b.currentBalance);
     }
-    const defaultMin = settings?.defaultMinStock || 5;
     let count = 0;
     for (const part of parts) {
       const totalQty = qtyByPartId.get(part.id) ?? 0;
-      const minStock = part.partMinStock || defaultMin;
-      if (totalQty <= minStock) count += 1;
+      const status = computeStockStatus(totalQty, part.partMinStock);
+      if (status === 'out_of_stock' || status === 'low_stock') count += 1;
     }
     return count;
-  }, [parts, activeBalances, settings?.defaultMinStock]);
+  }, [parts, activeBalances]);
 
   const deadStockCount = useMemo(() => {
     const records = computePartFsnAgeing({
@@ -447,6 +532,11 @@ export default function App() {
     let profileUnsub: (() => void) | null = null;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let resubTimerId: ReturnType<typeof setTimeout> | null = null;
+    let authBootTimeoutId: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      if (!effectDisposed) {
+        setAuthReady(true);
+      }
+    }, 5000);
 
     const detachProfileListener = () => {
       if (resubTimerId) {
@@ -461,6 +551,10 @@ export default function App() {
 
     const authUnsub = onAuthStateChanged(auth, (fbUser) => {
       const runSeq = ++authRunSeq;
+      if (authBootTimeoutId) {
+        clearTimeout(authBootTimeoutId);
+        authBootTimeoutId = null;
+      }
       detachProfileListener();
       if (timeoutId) {
         clearTimeout(timeoutId);
@@ -512,14 +606,18 @@ export default function App() {
             if (!snap.exists()) return;
             const d = snap.data();
             const email = String(d.email ?? fbUser.email ?? '');
-            const isOwner = isPlatformOwnerEmail(email);
+            const isOwner = isVerifiedBootstrapOwnerIdentity(
+              fbUser.uid,
+              email,
+              fbUser.emailVerified
+            );
             const rawStatus = String(d.approvalStatus ?? '');
             const approvalStatus: UserApprovalStatus =
               rawStatus === 'pending' || rawStatus === 'approved' || rawStatus === 'rejected'
                 ? rawStatus
                 : 'approved';
             const active = isOwner ? true : Boolean(d.active);
-            const role = normalizeUserRole(d.role, email);
+            const role = normalizeUserRole(d.role, isOwner ? email : undefined);
             const rawOrgId = String(d.organizationId ?? '').trim();
             const isLegacyActiveOwnerStaff =
               !rawOrgId && active && approvalStatus === 'approved';
@@ -533,7 +631,7 @@ export default function App() {
               : deriveAccountStatus(d.accountStatus, active, approvalStatus);
 
             setUserProfile({
-              uid: String(d.uid ?? fbUser.uid),
+              uid: fbUser.uid,
               email,
               displayName: String(d.displayName ?? fbUser.displayName ?? email.split('@')[0] ?? 'User'),
               mobile: d.mobile ? String(d.mobile) : undefined,
@@ -584,7 +682,11 @@ export default function App() {
       const fallbackTimer = setTimeout(() => {
         if (effectDisposed || runSeq !== authRunSeq) return;
         const email = fbUser.email ?? 'user@rackstock.local';
-        const isOwner = isPlatformOwnerEmail(email);
+        const isOwner = isVerifiedBootstrapOwnerIdentity(
+          fbUser.uid,
+          email,
+          fbUser.emailVerified
+        );
         const defaultProf: UserProfile = {
           uid: fbUser.uid,
           email,
@@ -640,7 +742,11 @@ export default function App() {
             timeoutId = null;
           }
           const email = fbUser.email ?? 'user@rackstock.local';
-          const isOwner = isPlatformOwnerEmail(email);
+          const isOwner = isVerifiedBootstrapOwnerIdentity(
+            fbUser.uid,
+            email,
+            fbUser.emailVerified
+          );
           const defaultProf: UserProfile = {
             uid: fbUser.uid,
             email,
@@ -663,6 +769,7 @@ export default function App() {
 
     return () => {
       effectDisposed = true;
+      if (authBootTimeoutId) clearTimeout(authBootTimeoutId);
       if (timeoutId) clearTimeout(timeoutId);
       detachProfileListener();
       authUnsub();
@@ -1134,6 +1241,17 @@ export default function App() {
             warehouseCode: String(data.warehouseCode ?? 'WH-01'),
             defaultMinStock: Number(data.defaultMinStock) || 0,
             lowStockAlertPercent: Number(data.lowStockAlertPercent) || 20,
+            companyName: data.companyName ? String(data.companyName) : undefined,
+            companyLogoDataUrl: data.companyLogoDataUrl ? String(data.companyLogoDataUrl) : undefined,
+            companyAddress: data.companyAddress ? String(data.companyAddress) : undefined,
+            companyPhone: data.companyPhone ? String(data.companyPhone) : undefined,
+            companyGstin: data.companyGstin ? String(data.companyGstin) : undefined,
+            companyTermsAndConditions: data.companyTermsAndConditions
+              ? String(data.companyTermsAndConditions)
+              : undefined,
+            companyProfileUpdatedAt: data.companyProfileUpdatedAt
+              ? String(data.companyProfileUpdatedAt)
+              : undefined,
             updatedBy: String(data.updatedBy ?? ''),
             createdAt: timestampToIso(data.createdAt),
             updatedAt: timestampToIso(data.updatedAt),
@@ -1780,6 +1898,10 @@ export default function App() {
     }
   };
 
+  const handleForgotPassword = async (email: string) => {
+    await sendPasswordResetEmail(auth, email.trim());
+  };
+
   const handleContinueRemembered = () => {
     if (authUser && userProfile) {
       if (userProfile.email) {
@@ -2019,10 +2141,26 @@ export default function App() {
         noteInventoryMutated();
         showToast(t('deletedSuccessfully'), 'success');
       } else if (deleteTarget.type === 'user') {
-        await deleteUserAccount(userProfile, deleteTarget.item);
-        showToast(t('toastUserDeleted'), 'success');
+        const res = await deleteUserAccount(userProfile, deleteTarget.item);
+        showToast(
+          res.authRemovalRequired
+            ? language === 'hi'
+              ? `${t('toastUserDeleted')} (Firebase Auth अकाउंट हटाने के लिए Firebase Console उपयोग करें)`
+              : `${t('toastUserDeleted')} Remove their login in Firebase Console if permanent auth deletion is needed.`
+            : t('toastUserDeleted'),
+          'success'
+        );
       } else if (deleteTarget.type === 'vehicleEntry') {
-        await deleteVehicleRegisterEntry(userProfile, deleteTarget.item);
+        if (!isOnline) {
+          showToast(
+            language === 'hi'
+              ? 'जॉब कार्ड डिलीट करने के लिए इंटरनेट कनेक्शन आवश्यक है।'
+              : 'An active internet connection is required to delete a Job Card entry.',
+            'error'
+          );
+          return;
+        }
+        await deleteVehicleRegisterEntry(userProfile, deleteTarget.item, activeBalances);
         noteInventoryMutated();
         showToast(t('deletedSuccessfully'), 'success');
       }
@@ -2123,6 +2261,15 @@ export default function App() {
       showToast(t('toastLockExcelImport'), 'info');
       return;
     }
+    if (!isOnline) {
+      showToast(
+        language === 'hi'
+          ? 'Excel इम्पोर्ट करने के लिए इंटरनेट कनेक्शन आवश्यक है।'
+          : 'An active internet connection is required to apply Excel reconciliation.',
+        'error'
+      );
+      return;
+    }
     setSaving(true);
     try {
       const { appliedCount } = await applyExcelReconciliation(
@@ -2165,6 +2312,11 @@ export default function App() {
     updates: { displayName?: string; mobile?: string; role?: UserRole; active?: boolean }
   ) => {
     if (!userProfile) return;
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockEditSettings'), 'info');
+      return;
+    }
     setSaving(true);
     try {
       await updateUserRoleOrStatus(userProfile, target, updates);
@@ -2180,6 +2332,11 @@ export default function App() {
 
   const handleApproveUser = async (target: UserProfile, role: UserRole) => {
     if (!userProfile) return;
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockEditSettings'), 'info');
+      return;
+    }
     setSaving(true);
     try {
       await approveUserAccount(userProfile, target, role);
@@ -2194,6 +2351,11 @@ export default function App() {
 
   const handleRejectUser = async (target: UserProfile) => {
     if (!userProfile) return;
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockEditSettings'), 'info');
+      return;
+    }
     setSaving(true);
     try {
       await rejectUserAccount(userProfile, target);
@@ -2214,6 +2376,11 @@ export default function App() {
     password?: string;
   }) => {
     if (!userProfile) return;
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockEditSettings'), 'info');
+      return;
+    }
     setSaving(true);
     try {
       await createUserAccount(userProfile, input);
@@ -2230,6 +2397,11 @@ export default function App() {
   // Platform Owner Governance Actions
   const handleApproveStore = async (req: StoreRegistrationRequest) => {
     if (!userProfile) return;
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockEditSettings'), 'info');
+      return;
+    }
     setSaving(true);
     try {
       await approveStoreRegistration(userProfile, req);
@@ -2243,6 +2415,11 @@ export default function App() {
 
   const handleRejectStore = async (req: StoreRegistrationRequest, reason: string) => {
     if (!userProfile) return;
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockEditSettings'), 'info');
+      return;
+    }
     setSaving(true);
     try {
       await rejectStoreRegistration(userProfile, req, reason);
@@ -2256,6 +2433,11 @@ export default function App() {
 
   const handleSetOrganizationStatus = async (org: Organization, status: StoreStatus) => {
     if (!userProfile) return;
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockEditSettings'), 'info');
+      return;
+    }
     setSaving(true);
     try {
       await setOrganizationStatus(userProfile, org, status);
@@ -2272,6 +2454,11 @@ export default function App() {
 
   const handleToggleSupportAccess = async (grant: boolean) => {
     if (!userProfile || !currentOrganization) return;
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockEditSettings'), 'info');
+      return;
+    }
     setSaving(true);
     try {
       await setStoreSupportAccess(userProfile, currentOrganization, grant, 60);
@@ -2285,6 +2472,11 @@ export default function App() {
 
   const handleRunOwnerMigration = async () => {
     if (!userProfile) return;
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockEditSettings'), 'info');
+      return;
+    }
     setSaving(true);
     try {
       const report = await ensureOwnerOrganizationAndMigrate(
@@ -2302,17 +2494,23 @@ export default function App() {
 
   const handleResetUser = async (target: UserProfile) => {
     if (!userProfile) return;
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockEditSettings'), 'info');
+      return;
+    }
     setSaving(true);
     try {
       const res = await resetUserAccount(userProfile, target);
-      showToast(
-        res.resetEmailSent
-          ? `${t('toastResetEmailSent')} ${target.email}.`
-          : t('toastUserSettingsReset'),
-        'success'
-      );
-    } catch {
-      showToast(t('errorGeneric'), 'error');
+      if (res.resetEmailSent) {
+        showToast(`${t('toastResetEmailSent')} ${target.email}.`, 'success');
+      } else if (res.resetEmailError) {
+        showToast(`${t('toastUserSettingsReset')} (${res.resetEmailError})`, 'info');
+      } else {
+        showToast(t('toastUserSettingsReset'), 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('errorGeneric'), 'error');
     } finally {
       setSaving(false);
     }
@@ -2320,6 +2518,11 @@ export default function App() {
 
   const handleDeleteUser = async (target: UserProfile) => {
     if (!userProfile) return;
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockDeleteRecords'), 'info');
+      return;
+    }
     setDeleteTarget({ type: 'user', item: target });
   };
 
@@ -2348,6 +2551,15 @@ export default function App() {
       showToast(t('toastLockRestoreBackup'), 'info');
       return;
     }
+    if (!isOnline) {
+      showToast(
+        language === 'hi'
+          ? 'बैकअप रीस्टोर करने के लिए इंटरनेट कनेक्शन आवश्यक है।'
+          : 'An active internet connection is required to restore a backup.',
+        'error'
+      );
+      return;
+    }
     setSaving(true);
     try {
       await restoreFromBackupSnapshot(userProfile, snapshot, {
@@ -2355,6 +2567,9 @@ export default function App() {
         racks: new Set(racks.map((r) => r.id)),
         balances: new Set(balances.map((b) => b.id)),
         hasSettings: settings !== null,
+        lubricantDrums: new Set(lubricantDrums.map((d) => d.id)),
+        vehicleEntries: new Set(vehicleEntries.map((v) => v.id)),
+        estimates: new Set(estimates.map((e) => e.id)),
       });
       noteInventoryMutated();
       showToast(t('restoreSuccessToast'), 'success');
@@ -2424,7 +2639,11 @@ export default function App() {
       amcPrice: number;
       fmsPrice: number;
       rackId?: string;
-    }>
+    }>,
+    options?: {
+      linkedEstimateId?: string;
+      linkedEstimateNumber?: string;
+    }
   ) => {
     if (!userProfile) return;
     if (isPinLocked) {
@@ -2432,14 +2651,29 @@ export default function App() {
       showToast(t('toastLockLogVehicle'), 'info');
       return;
     }
+    if (!isOnline) {
+      const offlineMsg =
+        language === 'hi'
+          ? 'जॉब कार्ड एंट्री सेव करने के लिए इंटरनेट कनेक्शन आवश्यक है।'
+          : 'An active internet connection is required to save Job Card entries.';
+      showToast(offlineMsg, 'error');
+      throw new Error(offlineMsg);
+    }
     setSaving(true);
     try {
-      const res = await saveVehicleRegisterEntries(userProfile, items, activeBalances);
+      const res = await saveVehicleRegisterEntries(userProfile, items, activeBalances, options);
       if (res.savedCount === 0 && res.skippedDuplicates > 0) {
         showToast(t('errDuplicateTx'), 'info');
       } else {
         noteInventoryMutated();
-        showToast(t('savedSuccessfully'), 'success');
+        if (res.estimateConverted && options?.linkedEstimateNumber && items[0]?.jobCardNumber) {
+          showToast(
+            `${options.linkedEstimateNumber} — ${t('toastEstConverted')} ${items[0].jobCardNumber}`,
+            'success'
+          );
+        } else {
+          showToast(t('savedSuccessfully'), 'success');
+        }
       }
     } catch (err) {
       if (err instanceof BusinessRuleError && err.code === 'INSUFFICIENT_STOCK') {
@@ -2474,9 +2708,17 @@ export default function App() {
       showToast(t('toastLockEditVehicle'), 'info');
       return;
     }
+    if (!isOnline) {
+      const offlineMsg =
+        language === 'hi'
+          ? 'जॉब कार्ड अपडेट करने के लिए इंटरनेट कनेक्शन आवश्यक है।'
+          : 'An active internet connection is required to update a Job Card entry.';
+      showToast(offlineMsg, 'error');
+      throw new Error(offlineMsg);
+    }
     setSaving(true);
     try {
-      await updateVehicleRegisterEntry(userProfile, entry, updates, idempotencyKey);
+      await updateVehicleRegisterEntry(userProfile, entry, updates, idempotencyKey, activeBalances);
       noteInventoryMutated();
       showToast(t('savedSuccessfully'), 'success');
     } catch (err) {
@@ -2530,6 +2772,10 @@ export default function App() {
 
   const handleUpdateDraftEstimate = async (existing: Estimate, input: EstimateInputPayload) => {
     if (!userProfile) throw new Error(t('errNotSignedIn'));
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      throw new Error(t('toastLockCreateEstimate'));
+    }
     if (!canOperate) throw new Error(t('errStaffCannotEditEst'));
     setSaving(true);
     try {
@@ -2554,6 +2800,10 @@ export default function App() {
     nextStatus: Exclude<EstimateStatus, 'DRAFT' | 'CONVERTED'>
   ) => {
     if (!userProfile) throw new Error(t('errNotSignedIn'));
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      throw new Error(t('toastLockCreateEstimate'));
+    }
     if (!canOperate) {
       throw new Error(t('errStaffCannotStatusEst'));
     }
@@ -2578,6 +2828,10 @@ export default function App() {
 
   const handleDuplicateEstimate = async (source: Estimate) => {
     if (!userProfile) throw new Error(t('errNotSignedIn'));
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      throw new Error(t('toastLockCreateEstimate'));
+    }
     if (!canOperate) throw new Error(t('errStaffCannotDupEst'));
     setSaving(true);
     try {
@@ -2602,6 +2856,10 @@ export default function App() {
 
   const handleDeleteEstimate = async (estimate: Estimate) => {
     if (!userProfile) throw new Error(t('errNotSignedIn'));
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      throw new Error(t('toastLockDeleteRecords'));
+    }
     if (!canOperate) throw new Error(t('errStaffCannotDelEst'));
     setSaving(true);
     try {
@@ -2617,31 +2875,16 @@ export default function App() {
   };
 
   const handleTransferEstimateToJobCard = (draft: EstimateJobCardDraft) => {
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockLogVehicle'), 'info');
+      return;
+    }
     if (!canOperate) return;
     setEstimateTransferDraft(draft);
     setVehicleSubTab('register');
     setActiveSection('vehicleRegister');
     showToast(`${draft.estimateNumber}: ${t('toastEstPreFilled')}`, 'info');
-  };
-
-  const handleEstimateJobCardSaved = async (estimateId: string, jobCardNumber: string) => {
-    if (!userProfile || !canOperate) return;
-    const target = estimates.find((e) => e.id === estimateId);
-    if (!target || target.status === 'CONVERTED') return;
-    try {
-      await markEstimateConverted(userProfile, target, jobCardNumber);
-      showToast(
-        `${target.estimateNumber} — ${t('toastEstConverted')} ${jobCardNumber}`,
-        'success'
-      );
-    } catch (err) {
-      showToast(
-        err instanceof Error
-          ? `${t('toastEstConvertWarn')} (${err.message})`
-          : t('toastEstConvertWarn'),
-        'info'
-      );
-    }
   };
 
   // --- Lubricants & Drums Cloud Handlers (Cross-device Firestore sync + IDB cache) ---
@@ -2701,46 +2944,68 @@ export default function App() {
     }
   };
 
+
+  // Show helpful slow-loading hint only after 1.5s so fast boots stay clean
+  const isAuthBootLoading = !authReady || (Boolean(authUser) && !userProfile && !authError);
+  const [showSlowLoadingHint, setShowSlowLoadingHint] = useState(false);
+
+  useEffect(() => {
+    if (!isAuthBootLoading) {
+      setShowSlowLoadingHint(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowSlowLoadingHint(true), 1500);
+    return () => window.clearTimeout(timer);
+  }, [isAuthBootLoading]);
+
   // Surface fatal Firestore rule/connection errors to ErrorBoundary
   if (fatalError) {
     throw fatalError;
   }
 
   // Initial auth loading screen
-  if (!authReady || (authUser && !userProfile && !authError)) {
+  if (isAuthBootLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 p-5">
         <div className="text-center space-y-4 max-w-sm">
           <div className="w-8 h-8 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto" />
           <p className="text-sm font-medium">{t('loading')}</p>
-          <p className="text-xs text-slate-400">{t('loadingTakingLonger')}</p>
-          <button
-            type="button"
-            onClick={() => {
-              if (authUser) {
-                const email = authUser.email ?? 'user@rackstock.local';
-                const isOwner = isPlatformOwnerEmail(email);
-                setUserProfile({
-                  uid: authUser.uid,
-                  email,
-                  displayName: authUser.displayName ?? email.split('@')[0] ?? 'User',
-                  role: isOwner ? 'PLATFORM_OWNER' : 'STORE_STAFF',
-                  organizationId: isOwner ? OWNER_ORGANIZATION_ID : '',
-                  active: isOwner,
-                  accountStatus: isOwner ? 'ACTIVE' : 'PENDING',
-                  approvalStatus: isOwner ? 'approved' : 'pending',
-                  language,
-                  theme,
-                  createdAt: new Date().toISOString(),
-                  updatedAt: new Date().toISOString(),
-                });
-              }
-              setAuthReady(true);
-            }}
-            className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-medium transition-colors"
-          >
-            {t('retryContinueBtn')}
-          </button>
+          {showSlowLoadingHint && (
+            <>
+              <p className="text-xs text-slate-400">{t('loadingTakingLonger')}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  if (authUser) {
+                    const email = authUser.email ?? 'user@rackstock.local';
+                    const isOwner = isVerifiedBootstrapOwnerIdentity(
+                      authUser.uid,
+                      email,
+                      authUser.emailVerified
+                    );
+                    setUserProfile({
+                      uid: authUser.uid,
+                      email,
+                      displayName: authUser.displayName ?? email.split('@')[0] ?? 'User',
+                      role: isOwner ? 'PLATFORM_OWNER' : 'STORE_STAFF',
+                      organizationId: isOwner ? OWNER_ORGANIZATION_ID : '',
+                      active: isOwner,
+                      accountStatus: isOwner ? 'ACTIVE' : 'PENDING',
+                      approvalStatus: isOwner ? 'approved' : 'pending',
+                      language,
+                      theme,
+                      createdAt: new Date().toISOString(),
+                      updatedAt: new Date().toISOString(),
+                    });
+                  }
+                  setAuthReady(true);
+                }}
+                className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-medium transition-colors"
+              >
+                {t('retryContinueBtn')}
+              </button>
+            </>
+          )}
         </div>
       </div>
     );
@@ -2769,6 +3034,9 @@ export default function App() {
         onRegisterStore={handleRegisterStore}
         onGoogleSignIn={handleGoogleSignIn}
         onSignOut={handleSignOut}
+        pwaUpdateAvailable={pwaUpdateAvailable}
+        onApplyPwaUpdate={handleApplyPwaUpdate}
+        onDismissPwaUpdate={handleDismissPwaUpdate}
       />
     );
   }
@@ -2794,6 +3062,10 @@ export default function App() {
         onSignIn={handleEmailPasswordSignIn}
         onRegisterStore={handleRegisterStore}
         onGoogleSignIn={handleGoogleSignIn}
+        onForgotPassword={handleForgotPassword}
+        pwaUpdateAvailable={pwaUpdateAvailable}
+        onApplyPwaUpdate={handleApplyPwaUpdate}
+        onDismissPwaUpdate={handleDismissPwaUpdate}
       />
     );
   }
@@ -2815,6 +3087,9 @@ export default function App() {
         onRegisterStore={handleRegisterStore}
         onGoogleSignIn={handleGoogleSignIn}
         onSignOut={handleSignOut}
+        pwaUpdateAvailable={pwaUpdateAvailable}
+        onApplyPwaUpdate={handleApplyPwaUpdate}
+        onDismissPwaUpdate={handleDismissPwaUpdate}
       />
     );
   }
@@ -2835,6 +3110,9 @@ export default function App() {
         onRegisterStore={handleRegisterStore}
         onGoogleSignIn={handleGoogleSignIn}
         onSignOut={handleSignOut}
+        pwaUpdateAvailable={pwaUpdateAvailable}
+        onApplyPwaUpdate={handleApplyPwaUpdate}
+        onDismissPwaUpdate={handleDismissPwaUpdate}
       />
     );
   }
@@ -2872,7 +3150,17 @@ export default function App() {
         isPinLocked={isPinLocked}
         onLockSession={() => handleLockSession('manual')}
         onOpenUnlockModal={() => setPinModalOpen(true)}
+        pwaUpdateAvailable={pwaUpdateAvailable}
+        onApplyPwaUpdate={handleApplyPwaUpdate}
+        onDismissPwaUpdate={handleDismissPwaUpdate}
       >
+        <Suspense
+          fallback={
+            <div className="w-full py-16 flex items-center justify-center">
+              <div className="w-6 h-6 border-2 border-blue-700 border-t-transparent rounded-full animate-spin" />
+            </div>
+          }
+        >
         <motion.div
           key={activeSection}
           initial={{ opacity: 0, y: 4 }}
@@ -3159,7 +3447,6 @@ export default function App() {
                 onDeleteEntry={handleDeleteVehicleEntry}
                 estimateDraft={estimateTransferDraft}
                 onClearEstimateDraft={handleClearEstimateDraft}
-                onEstimateJobCardSaved={handleEstimateJobCardSaved}
               />
             )}
 
@@ -3237,6 +3524,7 @@ export default function App() {
             racks={racks}
             balances={activeBalances}
             movements={movements}
+            lubricantDrums={lubricantDrums}
           />
         )}
 
@@ -3278,6 +3566,10 @@ export default function App() {
             racks={racks}
             balances={activeBalances}
             movements={movements}
+            lubricantDrums={lubricantDrums}
+            estimates={estimates}
+            vehicleEntries={vehicleEntries}
+            companyProfile={effectiveCompanyProfile}
             settings={settings}
             backupStatus={backupStatus}
             saving={saving}
@@ -3327,6 +3619,7 @@ export default function App() {
           />
         )}
         </motion.div>
+        </Suspense>
       </AppShell>
 
       {/* Session PIN Lock / Unlock Modal */}

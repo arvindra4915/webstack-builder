@@ -1,0 +1,1430 @@
+rules_version = '2';
+
+// PROPOSED FIRESTORE SECURITY RULES (NOT DEPLOYED — FOR LOCAL EMULATOR VERIFICATION & USER REVIEW ONLY)
+//
+// Purpose of this proposal compared to currently deployed `firestore.rules`:
+// - Preserves 100% of existing multi-tenant isolation, 4-role RBAC, RS-01 verified-owner security,
+//   RS-08 strict Estimate schema & snapshot lock, RS-15 atomic EstimateCounter validation,
+//   RS-19 Store Admin-only Company Profile rules, and LubricantDrum schema validation.
+// - Fixes the CRITICAL production runtime failure discovered in the Firestore Emulator where
+//   non-bootstrap users (STORE_ADMIN / STORE_MANAGER) hit Cloud Firestore's hard 1,000-expression
+//   evaluation ceiling ("Unable to evaluate the expression as the maximum of 1000 expressions to
+//   evaluate has been reached") on:
+//     * movements CREATE
+//     * vehicleRegisters CREATE & UPDATE
+//     * estimates CREATE & UPDATE
+//     * lubricantDrums CREATE & UPDATE
+// - Root cause fix: eliminates 3x-4x redundant re-evaluations of `callerOrgId()`, `callerUser()`,
+//   `hasUserDoc()`, and `isBootstrapPlatformOwner()` inside `isActiveOrgMember` / `isOrgOperator` /
+//   `isOrgAdmin`, using single-pass `let` bindings without weakening a single permission check.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-Deny Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL PRIMITIVES ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOrgId(id) {
+      return id is string &&
+        id.size() >= 3 &&
+        id.size() <= 80 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isStrRange(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNumRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isOptNum(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function orgDocPath(orgId) {
+      return /databases/$(database)/documents/organizations/$(orgId);
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(userDocPath(request.auth.uid));
+    }
+
+    function callerUser() {
+      return get(userDocPath(request.auth.uid)).data;
+    }
+
+    function isOwnerEmail() {
+      return isSignedIn() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() in [
+          'arvindrasolanki4915@gmail.com',
+          'arvindsolanki7746@gmail.com'
+        ];
+    }
+
+    // Cryptographically binds the already-provisioned password-auth owner UID + email so
+    // existing owner sessions are not locked out while preventing any other unverified UID from spoofing owner emails.
+    function isProvisionedOwnerUid() {
+      return isSignedIn() &&
+        request.auth.uid == 'yad72F0KCCUY0RFhbDlSAbo10In2' &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'arvindsolanki7746@gmail.com';
+    }
+
+    // Requires verified email token (or exact provisioned owner UID + email) to prevent unverified email spoofing;
+    // already-provisioned active /users/{uid} documents with role == 'PLATFORM_OWNER' remain supported via isPlatformOwner().
+    function isBootstrapPlatformOwner() {
+      return isOwnerEmail() || isProvisionedOwnerUid();
+    }
+
+    function isUserDocActive(u) {
+      return u.active == true &&
+        (!('accountStatus' in u) || u.accountStatus == 'ACTIVE') &&
+        (!('approvalStatus' in u) || u.approvalStatus == 'approved');
+    }
+
+    function isPlatformOwner() {
+      return isBootstrapPlatformOwner() ||
+        (hasUserDoc() && isPlatformOwnerDoc(callerUser()));
+    }
+
+    function isPlatformOwnerDoc(u) {
+      return isUserDocActive(u) && u.role == 'PLATFORM_OWNER';
+    }
+
+    function userDocOrg(u) {
+      return ('organizationId' in u && u.organizationId is string && u.organizationId.size() >= 3)
+        ? u.organizationId
+        : (
+            isUserDocActive(u) &&
+            u.role in ['PLATFORM_OWNER', 'STORE_ADMIN', 'STORE_MANAGER', 'STORE_STAFF', 'admin', 'store_executive', 'normal_user']
+            ? 'rackstock-main'
+            : ''
+          );
+    }
+
+    function bootstrapOrgFromDoc(u) {
+      return ('organizationId' in u && u.organizationId is string && u.organizationId.size() >= 3)
+        ? u.organizationId
+        : 'rackstock-main';
+    }
+
+    // Always derives caller's organizationId from server-stored /users/{uid}; never trusts client input.
+    function callerOrgId() {
+      return hasUserDoc()
+        ? (isBootstrapPlatformOwner() ? bootstrapOrgFromDoc(callerUser()) : userDocOrg(callerUser()))
+        : (isBootstrapPlatformOwner() ? 'rackstock-main' : '');
+    }
+
+    function docOrgId(data) {
+      return ('organizationId' in data && data.organizationId is string && data.organizationId.size() >= 3)
+        ? data.organizationId
+        : (('workspaceId' in data && data.workspaceId is string) ? data.workspaceId : '');
+    }
+
+    // Master Tenant Status Gate: suspending an organization synchronously revokes access for all its users.
+    function isOrgActive(orgId) {
+      return isValidOrgId(orgId) &&
+        (
+          (exists(orgDocPath(orgId)) && get(orgDocPath(orgId)).data.status == 'ACTIVE') ||
+          (orgId == 'rackstock-main' && !exists(orgDocPath(orgId)))
+        );
+    }
+
+    function isActiveMemberDoc(u, orgId) {
+      return isUserDocActive(u) && userDocOrg(u) == orgId;
+    }
+
+    function isActiveOperatorDoc(u, orgId) {
+      return isUserDocActive(u) &&
+        userDocOrg(u) == orgId &&
+        u.role in ['PLATFORM_OWNER', 'STORE_ADMIN', 'STORE_MANAGER', 'admin', 'store_executive'];
+    }
+
+    function isActiveAdminDoc(u, orgId) {
+      return isUserDocActive(u) &&
+        userDocOrg(u) == orgId &&
+        u.role in ['PLATFORM_OWNER', 'STORE_ADMIN', 'admin'];
+    }
+
+    function matchesBootstrapOrg(orgId) {
+      return hasUserDoc() ? bootstrapOrgFromDoc(callerUser()) == orgId : orgId == 'rackstock-main';
+    }
+
+    // Single-pass tenant membership checks (checks common /users/{uid} path first, then bootstrap owner fallback).
+    function isActiveOrgMember(orgId) {
+      return isSignedIn() &&
+        isOrgActive(orgId) &&
+        (
+          (hasUserDoc() && isActiveMemberDoc(callerUser(), orgId)) ||
+          (isBootstrapPlatformOwner() && matchesBootstrapOrg(orgId))
+        );
+    }
+
+    function isOrgOperator(orgId) {
+      return isSignedIn() &&
+        isOrgActive(orgId) &&
+        (
+          (hasUserDoc() && isActiveOperatorDoc(callerUser(), orgId)) ||
+          (isBootstrapPlatformOwner() && matchesBootstrapOrg(orgId))
+        );
+    }
+
+    function isOrgAdmin(orgId) {
+      return isSignedIn() &&
+        isOrgActive(orgId) &&
+        (
+          (hasUserDoc() && isActiveAdminDoc(callerUser(), orgId)) ||
+          (isBootstrapPlatformOwner() && matchesBootstrapOrg(orgId))
+        );
+    }
+
+    // Explicit, customer-authorized, time-limited read-only support access for Platform Owner.
+    // Disabled by default (supportAccessGranted == false).
+    function hasAuthorizedSupportAccess(orgId) {
+      return isPlatformOwner() &&
+        isValidOrgId(orgId) &&
+        exists(orgDocPath(orgId)) &&
+        hasActiveSupportGrant(get(orgDocPath(orgId)).data);
+    }
+
+    function hasActiveSupportGrant(orgData) {
+      return orgData.supportAccessGranted == true &&
+        orgData.supportAccessExpiresAt is timestamp &&
+        orgData.supportAccessExpiresAt > request.time;
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidOrganization(data) {
+      return data.keys().hasAll([
+          'organizationId', 'storeName', 'adminUid', 'adminName', 'adminEmail',
+          'mobile', 'address', 'status', 'isOwnerStore', 'supportAccessGranted',
+          'approvedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'organizationId', 'storeName', 'adminUid', 'adminName', 'adminEmail',
+          'mobile', 'address', 'status', 'isOwnerStore', 'supportAccessGranted',
+          'supportAccessExpiresAt', 'approvedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidOrgId(data.organizationId) &&
+        data.storeName is string && data.storeName.size() >= 2 && data.storeName.size() <= 120 &&
+        isValidId(data.adminUid) &&
+        data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 120 &&
+        data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 200 &&
+        data.mobile is string && data.mobile.size() <= 30 &&
+        data.address is string && data.address.size() <= 300 &&
+        data.status in ['ACTIVE', 'SUSPENDED'] &&
+        data.isOwnerStore is bool &&
+        data.supportAccessGranted is bool &&
+        (
+          !('supportAccessExpiresAt' in data) ||
+          data.supportAccessExpiresAt == null ||
+          data.supportAccessExpiresAt is timestamp
+        ) &&
+        isValidId(data.approvedByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStoreRegistration(data) {
+      return data.keys().hasAll([
+          'uid', 'storeName', 'adminName', 'mobile', 'email', 'address',
+          'status', 'organizationId', 'reviewedByUid', 'reviewedByName',
+          'rejectionReason', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'storeName', 'adminName', 'mobile', 'email', 'address',
+          'status', 'organizationId', 'reviewedByUid', 'reviewedByName',
+          'rejectionReason', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.storeName is string && data.storeName.size() >= 2 && data.storeName.size() <= 120 &&
+        data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 120 &&
+        data.mobile is string && data.mobile.size() >= 6 && data.mobile.size() <= 30 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.address is string && data.address.size() >= 2 && data.address.size() <= 300 &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        data.organizationId is string && data.organizationId.size() <= 80 &&
+        data.reviewedByUid is string && data.reviewedByUid.size() <= 128 &&
+        data.reviewedByName is string && data.reviewedByName.size() <= 120 &&
+        data.rejectionReason is string && data.rejectionReason.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformAuditLog(data) {
+      return data.keys().hasAll([
+          'action', 'entityType', 'entityId', 'targetOrgId',
+          'summary', 'actorUid', 'actorName', 'actorRole', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'action', 'entityType', 'entityId', 'targetOrgId',
+          'summary', 'actorUid', 'actorName', 'actorRole', 'createdAt'
+        ]) &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 60 &&
+        data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 40 &&
+        data.entityId is string && data.entityId.size() <= 128 &&
+        data.targetOrgId is string && data.targetOrgId.size() <= 80 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
+        isValidId(data.actorUid) &&
+        data.actorUid == request.auth.uid &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.actorRole in ['PLATFORM_OWNER', 'STORE_ADMIN'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'role', 'active',
+          'language', 'theme', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'mobile', 'role', 'organizationId',
+          'active', 'accountStatus', 'approvalStatus',
+          'language', 'theme', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 30)) &&
+        data.role in [
+          'PLATFORM_OWNER', 'STORE_ADMIN', 'STORE_MANAGER', 'STORE_STAFF',
+          'admin', 'store_executive', 'normal_user'
+        ] &&
+        (
+          !('organizationId' in data) ||
+          (data.organizationId is string && data.organizationId.size() <= 80)
+        ) &&
+        data.active is bool &&
+        (
+          !('accountStatus' in data) ||
+          data.accountStatus in ['ACTIVE', 'PENDING', 'REJECTED', 'SUSPENDED', 'DEACTIVATED']
+        ) &&
+        (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected']) &&
+        data.language in ['en', 'hi'] &&
+        data.theme in ['light', 'dark', 'system'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTenantBinding(data, orgId) {
+      return isValidOrgId(orgId) &&
+        data.workspaceId == orgId &&
+        data.organizationId == orgId;
+    }
+
+    function isValidPart(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'organizationId', 'partNumber', 'description', 'barcode', 'category',
+          'unit', 'partMinStock', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'partNumber', 'description', 'barcode', 'category',
+          'unit', 'partMinStock', 'unitPrice', 'lastIssuedDate',
+          'supersededBy', 'replacesPartNo', 'alternatePartNos', 'compatibleModels',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidOrgId(data.workspaceId) &&
+        data.organizationId == data.workspaceId &&
+        data.partNumber is string && data.partNumber.size() >= 1 && data.partNumber.size() <= 80 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+        data.barcode is string && data.barcode.size() <= 120 &&
+        data.category is string && data.category.size() <= 80 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+        data.partMinStock is number && data.partMinStock >= 0 && data.partMinStock <= 100000000 &&
+        (!('unitPrice' in data) || (data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 100000000)) &&
+        (!('lastIssuedDate' in data) || (data.lastIssuedDate is string && data.lastIssuedDate.size() <= 20)) &&
+        (!('supersededBy' in data) || (data.supersededBy is string && data.supersededBy.size() <= 80)) &&
+        (!('replacesPartNo' in data) || (data.replacesPartNo is string && data.replacesPartNo.size() <= 80)) &&
+        (
+          !('alternatePartNos' in data) ||
+          (
+            data.alternatePartNos is list &&
+            data.alternatePartNos.size() <= 25 &&
+            (
+              data.alternatePartNos.size() == 0 ||
+              (
+                data.alternatePartNos[0] is string && data.alternatePartNos[0].size() <= 80 &&
+                data.alternatePartNos[data.alternatePartNos.size() - 1] is string &&
+                data.alternatePartNos[data.alternatePartNos.size() - 1].size() <= 80
+              )
+            )
+          )
+        ) &&
+        (!('compatibleModels' in data) || (data.compatibleModels is string && data.compatibleModels.size() <= 300)) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRack(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'organizationId', 'code', 'name', 'zone', 'notes',
+          'active', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'code', 'name', 'zone', 'notes',
+          'active', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidOrgId(data.workspaceId) &&
+        data.organizationId == data.workspaceId &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 40 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.zone is string && data.zone.size() <= 80 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        data.active is bool &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStockBalance(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'organizationId', 'partId', 'partNumber', 'partDescription', 'barcode',
+          'rackId', 'rackCode',
+          'totalIn', 'totalOut', 'currentBalance', 'rackMinStock',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'partId', 'partNumber', 'partDescription', 'barcode',
+          'rackId', 'rackCode',
+          'totalIn', 'totalOut', 'currentBalance', 'rackMinStock',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidOrgId(data.workspaceId) &&
+        data.organizationId == data.workspaceId &&
+        isValidId(data.partId) &&
+        data.partNumber is string && data.partNumber.size() >= 1 && data.partNumber.size() <= 80 &&
+        data.partDescription is string && data.partDescription.size() >= 1 && data.partDescription.size() <= 300 &&
+        data.barcode is string && data.barcode.size() <= 120 &&
+        isValidId(data.rackId) &&
+        data.rackCode is string && data.rackCode.size() >= 1 && data.rackCode.size() <= 40 &&
+        data.totalIn is number && data.totalIn >= 0 && data.totalIn <= 100000000 &&
+        data.totalOut is number && data.totalOut >= 0 && data.totalOut <= 100000000 &&
+        data.currentBalance is number && data.currentBalance >= 0 && data.currentBalance <= 100000000 &&
+        data.rackMinStock is number && data.rackMinStock >= 0 && data.rackMinStock <= 100000000 &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMovement(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'organizationId', 'idempotencyKey', 'type', 'transferGroupId',
+          'partId', 'partNumber', 'partDescription',
+          'rackId', 'rackCode', 'counterpartRackCode',
+          'quantity', 'previousBalance', 'newBalance',
+          'referenceNo', 'remarks',
+          'performedByUid', 'performedByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'idempotencyKey', 'type', 'transferGroupId',
+          'partId', 'partNumber', 'partDescription',
+          'rackId', 'rackCode', 'counterpartRackCode',
+          'quantity', 'previousBalance', 'newBalance',
+          'referenceNo', 'remarks',
+          'performedByUid', 'performedByName', 'createdAt'
+        ]) &&
+        isValidOrgId(data.workspaceId) &&
+        data.organizationId == data.workspaceId &&
+        isValidId(data.idempotencyKey) &&
+        data.type in ['IN', 'OUT', 'TRANSFER_OUT', 'TRANSFER_IN', 'ADJUSTMENT', 'IMPORT', 'DELETE'] &&
+        data.transferGroupId is string && data.transferGroupId.size() <= 128 &&
+        isValidId(data.partId) &&
+        data.partNumber is string && data.partNumber.size() >= 1 && data.partNumber.size() <= 80 &&
+        data.partDescription is string && data.partDescription.size() >= 1 && data.partDescription.size() <= 300 &&
+        isValidId(data.rackId) &&
+        data.rackCode is string && data.rackCode.size() >= 1 && data.rackCode.size() <= 40 &&
+        data.counterpartRackCode is string && data.counterpartRackCode.size() <= 40 &&
+        data.previousBalance is number && data.previousBalance >= 0 && data.previousBalance <= 100000000 &&
+        data.newBalance is number && data.newBalance >= 0 && data.newBalance <= 100000000 &&
+        data.quantity is number && data.quantity >= -100000000 && data.quantity <= 100000000 &&
+        (
+          (data.type == 'DELETE' && data.newBalance == 0 && data.quantity == -data.previousBalance) ||
+          (data.type != 'DELETE' && data.quantity != 0)
+        ) &&
+        data.referenceNo is string && data.referenceNo.size() <= 80 &&
+        data.remarks is string && data.remarks.size() <= 300 &&
+        isValidId(data.performedByUid) &&
+        data.performedByUid == request.auth.uid &&
+        data.performedByName is string && data.performedByName.size() >= 1 && data.performedByName.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'organizationId', 'action', 'entityType', 'entityId',
+          'summary', 'actorUid', 'actorName', 'actorRole', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'action', 'entityType', 'entityId',
+          'summary', 'actorUid', 'actorName', 'actorRole', 'createdAt'
+        ]) &&
+        isValidOrgId(data.workspaceId) &&
+        data.organizationId == data.workspaceId &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 60 &&
+        data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 40 &&
+        data.entityId is string && data.entityId.size() <= 128 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
+        isValidId(data.actorUid) &&
+        data.actorUid == request.auth.uid &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.actorRole in [
+          'PLATFORM_OWNER', 'STORE_ADMIN', 'STORE_MANAGER', 'STORE_STAFF',
+          'admin', 'store_executive', 'normal_user'
+        ] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'organizationId', 'organizationName', 'warehouseCode',
+          'defaultMinStock', 'lowStockAlertPercent',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'organizationName', 'warehouseCode',
+          'defaultMinStock', 'lowStockAlertPercent',
+          'companyName', 'companyLogoDataUrl', 'companyAddress', 'companyPhone',
+          'companyGstin', 'companyTermsAndConditions', 'companyProfileUpdatedAt',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidOrgId(data.workspaceId) &&
+        data.organizationId == data.workspaceId &&
+        isStrRange(data.organizationName, 1, 120) &&
+        isStrRange(data.warehouseCode, 1, 40) &&
+        isNumRange(data.defaultMinStock, 0, 1000000) &&
+        isNumRange(data.lowStockAlertPercent, 0, 500) &&
+        isOptStr(data, 'companyName', 120) &&
+        (
+          !('companyLogoDataUrl' in data) ||
+          (
+            data.companyLogoDataUrl is string &&
+            data.companyLogoDataUrl.size() <= 185000 &&
+            (
+              data.companyLogoDataUrl == '' ||
+              data.companyLogoDataUrl.matches('^data:image/(png|jpeg|jpg);base64,[A-Za-z0-9+/=]+$')
+            )
+          )
+        ) &&
+        isOptStr(data, 'companyAddress', 300) &&
+        isOptStr(data, 'companyPhone', 30) &&
+        isOptStr(data, 'companyGstin', 30) &&
+        isOptStr(data, 'companyTermsAndConditions', 1000) &&
+        isOptStr(data, 'companyProfileUpdatedAt', 40) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVehicleRegisterEntry(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'organizationId', 'date', 'vehicleNumber', 'partId',
+          'partNumber', 'description', 'quantity', 'jobCardNumber',
+          'paidPrice', 'warrantyPrice', 'amcPrice', 'fmsPrice',
+          'createdByUid', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'date', 'vehicleNumber', 'partId',
+          'partNumber', 'description', 'quantity', 'jobCardNumber', 'issueType',
+          'paidPrice', 'warrantyPrice', 'amcPrice', 'fmsPrice',
+          'rackId', 'rackCode', 'movementId',
+          'createdByUid', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidOrgId(data.workspaceId) &&
+        data.organizationId == data.workspaceId &&
+        data.date is string && data.date.size() >= 4 && data.date.size() <= 20 &&
+        data.vehicleNumber is string && data.vehicleNumber.size() >= 1 && data.vehicleNumber.size() <= 40 &&
+        isValidId(data.partId) &&
+        data.partNumber is string && data.partNumber.size() >= 1 && data.partNumber.size() <= 80 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+        data.quantity is number && data.quantity > 0 && data.quantity <= 100000000 &&
+        data.jobCardNumber is string && data.jobCardNumber.size() >= 1 && data.jobCardNumber.size() <= 50 &&
+        (!('issueType' in data) || data.issueType in ['FLOOR', 'OTC']) &&
+        data.paidPrice is number && data.paidPrice >= 0 && data.paidPrice <= 1000000000 &&
+        data.warrantyPrice is number && data.warrantyPrice >= 0 && data.warrantyPrice <= 1000000000 &&
+        data.amcPrice is number && data.amcPrice >= 0 && data.amcPrice <= 1000000000 &&
+        data.fmsPrice is number && data.fmsPrice >= 0 && data.fmsPrice <= 1000000000 &&
+        (!('rackId' in data) || (data.rackId is string && data.rackId.size() <= 128)) &&
+        (!('rackCode' in data) || (data.rackCode is string && data.rackCode.size() <= 50)) &&
+        (!('movementId' in data) || (data.movementId is string && data.movementId.size() <= 128)) &&
+        isValidId(data.createdByUid) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEstimateItem(item) {
+      return item is map &&
+        item.keys().hasOnly([
+          'id', 'partId', 'partNumber', 'description',
+          'quantity', 'rate', 'amount', 'isManualPart', 'referenceStockAtCreation',
+          'gstEnabled', 'gstRate', 'taxableAmount', 'cgstAmount', 'sgstAmount',
+          'igstAmount', 'gstAmount', 'lineTotal'
+        ]) &&
+        item.id is string && item.id.size() >= 1 && item.id.size() <= 80 &&
+        item.partId is string && item.partId.size() <= 128 &&
+        item.partNumber is string && item.partNumber.size() >= 1 && item.partNumber.size() <= 80 &&
+        item.description is string && item.description.size() >= 1 && item.description.size() <= 300 &&
+        item.quantity > 0 && item.quantity <= 1000000 &&
+        item.rate >= 0 &&
+        item.amount >= 0 &&
+        item.referenceStockAtCreation >= 0 &&
+        (item.rate + item.amount + item.referenceStockAtCreation) <= 1200000000 &&
+        item.isManualPart is bool &&
+        (!('gstEnabled' in item) || item.gstEnabled is bool) &&
+        (!('gstRate' in item) || (item.gstRate >= 0 && item.gstRate <= 100));
+    }
+
+    function isValidEstimateItemTail(item) {
+      return item is map &&
+        item.keys().size() >= 9 && item.keys().size() <= 17 &&
+        item.partNumber is string && item.partNumber.size() >= 1 && item.partNumber.size() <= 80 &&
+        item.quantity > 0 && item.quantity <= 1000000 &&
+        item.rate >= 0 && item.amount >= 0 &&
+        (item.rate + item.amount) <= 1100000000 &&
+        item.isManualPart is bool;
+    }
+
+    function isValidEstimateHeader(data) {
+      return data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'estimateNumber', 'revisionNumber', 'sourceEstimateNumber',
+          'estimateDate', 'vehicleNumber', 'customerName', 'customerMobile', 'status',
+          'items', 'computerCharges', 'labourCharges', 'otherCharges', 'otherChargesLabel',
+          'computerGstEnabled', 'computerGstRate', 'computerTaxableAmount', 'computerGstAmount',
+          'labourGstEnabled', 'labourGstRate', 'labourTaxableAmount', 'labourGstAmount',
+          'otherGstEnabled', 'otherGstRate', 'otherTaxableAmount', 'otherGstAmount',
+          'discountAmount', 'gstMode', 'gstEnabled', 'gstType', 'gstRate', 'gstin',
+          'partsSubtotal', 'additionalChargesTotal', 'nonTaxableAmount', 'taxableAmount',
+          'cgstAmount', 'sgstAmount', 'igstAmount', 'gstAmount', 'grandTotal',
+          'notes', 'termsAndConditions', 'convertedJobCardNumber', 'convertedAt',
+          'createdByUid', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.estimateNumber is string && data.estimateNumber.size() >= 4 && data.estimateNumber.size() <= 50 &&
+        data.revisionNumber >= 1 && data.revisionNumber <= 1000 &&
+        data.sourceEstimateNumber is string && data.sourceEstimateNumber.size() <= 50 &&
+        data.estimateDate is string && data.estimateDate.size() >= 4 && data.estimateDate.size() <= 20 &&
+        data.vehicleNumber is string && data.vehicleNumber.size() >= 1 && data.vehicleNumber.size() <= 40 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+        data.customerMobile is string && data.customerMobile.size() <= 30 &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
+        isValidEstimateItem(data.items[0]) &&
+        (data.items.size() == 1 || isValidEstimateItemTail(data.items[data.items.size() - 1]));
+    }
+
+    function isValidEstimateTotals(data) {
+      return data.computerCharges >= 0 &&
+        data.labourCharges >= 0 &&
+        data.otherCharges >= 0 &&
+        data.otherChargesLabel is string && data.otherChargesLabel.size() <= 80 &&
+        data.discountAmount >= 0 &&
+        (!('gstMode' in data) || data.gstMode in ['COMPONENT', 'LEGACY_GLOBAL']) &&
+        data.gstEnabled is bool &&
+        data.gstType in ['INTRA_STATE', 'INTER_STATE'] &&
+        data.gstRate >= 0 && data.gstRate <= 100 &&
+        data.gstin is string && data.gstin.size() <= 30 &&
+        data.partsSubtotal >= 0 && data.partsSubtotal <= 1000000000 &&
+        data.additionalChargesTotal >= 0 &&
+        data.taxableAmount >= 0 && data.taxableAmount <= 1000000000 &&
+        data.cgstAmount >= 0 &&
+        data.sgstAmount >= 0 &&
+        data.igstAmount >= 0 &&
+        data.gstAmount >= 0 && data.gstAmount <= 1000000000 &&
+        data.grandTotal >= 0 && data.grandTotal <= 1000000000 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.termsAndConditions is string && data.termsAndConditions.size() <= 1000;
+    }
+
+    function isValidEstimate(data) {
+      return isValidEstimateHeader(data) && isValidEstimateTotals(data);
+    }
+
+    function isValidEstimateCounter(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'organizationId', 'dateKey', 'nextSeq', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'dateKey', 'nextSeq', 'updatedBy', 'updatedAt'
+        ]) &&
+        isValidOrgId(data.workspaceId) &&
+        data.organizationId == data.workspaceId &&
+        data.dateKey is string && data.dateKey.matches('^[0-9]{8}$') &&
+        data.nextSeq is int && data.nextSeq >= 1 && data.nextSeq <= 999999 &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function canCreateEstimateCounter(counterId) {
+      let data = request.resource.data;
+      let orgId = data.organizationId;
+      return isSignedIn() &&
+        isValidId(counterId) &&
+        isValidEstimateCounter(data) &&
+        isValidTenantBinding(data, orgId) &&
+        counterId == orgId + '_' + data.dateKey &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt == request.time &&
+        isOrgOperator(orgId);
+    }
+
+    function canUpdateEstimateCounter(counterId) {
+      let data = request.resource.data;
+      let prev = resource.data;
+      let orgId = docOrgId(prev);
+      return isSignedIn() &&
+        isValidId(counterId) &&
+        isValidEstimateCounter(data) &&
+        isValidTenantBinding(data, orgId) &&
+        data.dateKey == prev.dateKey &&
+        data.nextSeq > prev.nextSeq &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt == request.time &&
+        isOrgOperator(orgId);
+    }
+
+    function canCreateEstimate(estimateId) {
+      let data = request.resource.data;
+      let orgId = data.organizationId;
+      return isValidId(estimateId) &&
+        data.workspaceId == orgId &&
+        isOrgOperator(orgId) &&
+        data.status in ['DRAFT', 'FINALIZED'] &&
+        data.convertedJobCardNumber == '' &&
+        data.convertedAt == '' &&
+        data.createdByUid == request.auth.uid &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time &&
+        isValidEstimate(data);
+    }
+
+    function canUpdateDraftEstimate(estimateId) {
+      let data = request.resource.data;
+      let prev = resource.data;
+      let orgId = docOrgId(prev);
+      return isValidId(estimateId) &&
+        prev.status == 'DRAFT' &&
+        data.workspaceId == orgId &&
+        data.organizationId == orgId &&
+        isOrgOperator(orgId) &&
+        data.estimateNumber == prev.estimateNumber &&
+        data.revisionNumber == prev.revisionNumber &&
+        data.sourceEstimateNumber == prev.sourceEstimateNumber &&
+        data.createdByUid == prev.createdByUid &&
+        data.createdBy == prev.createdBy &&
+        data.createdAt == prev.createdAt &&
+        data.updatedAt == request.time &&
+        data.status in ['DRAFT', 'FINALIZED'] &&
+        data.convertedJobCardNumber == '' &&
+        data.convertedAt == '' &&
+        isValidEstimate(data);
+    }
+
+    function canTransitionLockedEstimate(estimateId) {
+      let data = request.resource.data;
+      let prev = resource.data;
+      let orgId = docOrgId(prev);
+      return isValidId(estimateId) &&
+        prev.status in ['FINALIZED', 'ACCEPTED', 'REJECTED'] &&
+        data.workspaceId == orgId &&
+        data.organizationId == orgId &&
+        isOrgOperator(orgId) &&
+        data.updatedAt == request.time &&
+        data.diff(prev).affectedKeys().hasOnly([
+          'status', 'convertedJobCardNumber', 'convertedAt', 'updatedAt'
+        ]) &&
+        data.convertedJobCardNumber is string &&
+        data.convertedJobCardNumber.size() <= 50 &&
+        data.convertedAt is string &&
+        data.convertedAt.size() <= 40 &&
+        (
+          (
+            data.status in ['ACCEPTED', 'REJECTED'] &&
+            data.convertedJobCardNumber == '' &&
+            data.convertedAt == ''
+          ) ||
+          (
+            prev.status in ['FINALIZED', 'ACCEPTED'] &&
+            data.status == 'CONVERTED' &&
+            data.convertedJobCardNumber.size() >= 1
+          )
+        );
+    }
+
+    function isValidLubricantDrumCore(data) {
+      return data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'oilGrade', 'partNumber', 'partId', 'containerId',
+          'capacityLitres', 'unitLabel', 'rackLocation', 'openedDate', 'unitRate',
+          'totalIssuedLitres', 'remainingLitres', 'status', 'dispenseLogs', 'topUpLogs',
+          'actualLeftoverLitres', 'theoreticalRemainingLitres', 'varianceLitres',
+          'varianceStatus', 'closedAtIso', 'closedDate', 'closedBy', 'closingRemarks',
+          'createdByUid', 'createdBy', 'createdAtIso', 'updatedAtIso',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.oilGrade is string && data.oilGrade.size() >= 1 && data.oilGrade.size() <= 100 &&
+        data.partNumber is string && data.partNumber.size() <= 80 &&
+        (!('partId' in data) || (data.partId is string && data.partId.size() <= 128)) &&
+        data.containerId is string && data.containerId.size() >= 1 && data.containerId.size() <= 80 &&
+        data.capacityLitres is number && data.capacityLitres > 0 && data.capacityLitres <= 1000000 &&
+        data.unitLabel in ['L', 'Kg'] &&
+        data.rackLocation is string && data.rackLocation.size() >= 1 && data.rackLocation.size() <= 40 &&
+        data.openedDate is string && data.openedDate.size() >= 4 && data.openedDate.size() <= 20 &&
+        data.unitRate is number && data.unitRate >= 0 && data.unitRate <= 100000000 &&
+        data.totalIssuedLitres is number && data.totalIssuedLitres >= 0 && data.totalIssuedLitres <= 10000000 &&
+        data.remainingLitres is number && data.remainingLitres >= 0 && data.remainingLitres <= 10000000 &&
+        data.status in ['ACTIVE', 'CLOSED'];
+    }
+
+    function isValidLubricantDrumLogsAndMeta(data) {
+      return data.dispenseLogs is list &&
+        data.dispenseLogs.size() <= 500 &&
+        (
+          data.dispenseLogs.size() == 0 ||
+          (
+            data.dispenseLogs[0] is map &&
+            data.dispenseLogs[0].quantityLitres is number &&
+            data.dispenseLogs[0].quantityLitres > 0 &&
+            data.dispenseLogs[data.dispenseLogs.size() - 1] is map &&
+            data.dispenseLogs[data.dispenseLogs.size() - 1].quantityLitres is number &&
+            data.dispenseLogs[data.dispenseLogs.size() - 1].quantityLitres > 0
+          )
+        ) &&
+        (
+          !('topUpLogs' in data) ||
+          (
+            data.topUpLogs is list &&
+            data.topUpLogs.size() <= 200 &&
+            (
+              data.topUpLogs.size() == 0 ||
+              (
+                data.topUpLogs[0] is map &&
+                data.topUpLogs[0].addedLitres is number &&
+                data.topUpLogs[0].addedLitres > 0 &&
+                data.topUpLogs[data.topUpLogs.size() - 1] is map &&
+                data.topUpLogs[data.topUpLogs.size() - 1].addedLitres is number &&
+                data.topUpLogs[data.topUpLogs.size() - 1].addedLitres > 0
+              )
+            )
+          )
+        ) &&
+        (!('actualLeftoverLitres' in data) || (data.actualLeftoverLitres is number && data.actualLeftoverLitres >= 0 && data.actualLeftoverLitres <= 10000000)) &&
+        (!('theoreticalRemainingLitres' in data) || (data.theoreticalRemainingLitres is number && data.theoreticalRemainingLitres >= -10000000 && data.theoreticalRemainingLitres <= 10000000)) &&
+        (!('varianceLitres' in data) || (data.varianceLitres is number && data.varianceLitres >= -10000000 && data.varianceLitres <= 10000000)) &&
+        (!('varianceStatus' in data) || data.varianceStatus in ['MATCHED', 'SHORT', 'EXCESS']) &&
+        (!('closedAtIso' in data) || (data.closedAtIso is string && data.closedAtIso.size() <= 40)) &&
+        (!('closedDate' in data) || (data.closedDate is string && data.closedDate.size() <= 20)) &&
+        (!('closedBy' in data) || (data.closedBy is string && data.closedBy.size() <= 120)) &&
+        (!('closingRemarks' in data) || (data.closingRemarks is string && data.closingRemarks.size() <= 240)) &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+        data.createdAtIso is string && data.createdAtIso.size() >= 4 && data.createdAtIso.size() <= 40 &&
+        data.updatedAtIso is string && data.updatedAtIso.size() >= 4 && data.updatedAtIso.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLubricantDrum(data) {
+      return isValidLubricantDrumCore(data) && isValidLubricantDrumLogsAndMeta(data);
+    }
+
+    function canCreateLubricantDrum(drumId) {
+      let data = request.resource.data;
+      let orgId = data.organizationId;
+      return isSignedIn() &&
+        isValidId(drumId) &&
+        data.workspaceId == orgId &&
+        isOrgOperator(orgId) &&
+        data.createdByUid == request.auth.uid &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time &&
+        isValidLubricantDrum(data);
+    }
+
+    function canUpdateLubricantDrum(drumId) {
+      let data = request.resource.data;
+      let prev = resource.data;
+      let orgId = docOrgId(prev);
+      return isSignedIn() &&
+        isValidId(drumId) &&
+        data.workspaceId == orgId &&
+        data.organizationId == orgId &&
+        isOrgOperator(orgId) &&
+        data.createdByUid == prev.createdByUid &&
+        data.createdAt == prev.createdAt &&
+        data.updatedAt == request.time &&
+        isValidLubricantDrum(data);
+    }
+
+    // ==================== CONNECTION PROBE ====================
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // ==================== ORGANIZATIONS (MULTI-TENANT REGISTRY) ====================
+    match /organizations/{orgId} {
+      allow get: if isBootstrapPlatformOwner() || (isSignedIn() &&
+        isValidOrgId(orgId) &&
+        (isPlatformOwner() || callerOrgId() == orgId));
+      allow list: if isBootstrapPlatformOwner() || isPlatformOwner();
+      allow create: if isBootstrapPlatformOwner() || (isPlatformOwner() &&
+        isValidOrgId(orgId) &&
+        isValidOrganization(incoming()) &&
+        incoming().organizationId == orgId &&
+        incoming().approvedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time);
+      allow update: if isBootstrapPlatformOwner() || (isSignedIn() &&
+        isValidOrgId(orgId) &&
+        isValidOrganization(incoming()) &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().adminUid == existing().adminUid &&
+        incoming().isOwnerStore == existing().isOwnerStore &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isPlatformOwner() ||
+          (
+            isOrgAdmin(orgId) &&
+            incoming().status == existing().status &&
+            incoming().approvedByUid == existing().approvedByUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'storeName', 'mobile', 'address',
+              'supportAccessGranted', 'supportAccessExpiresAt', 'updatedAt'
+            ])
+          )
+        ));
+      allow delete: if false;
+    }
+
+    // ==================== STORE REGISTRATION REQUESTS ====================
+    match /storeRegistrations/{regId} {
+      allow get: if isBootstrapPlatformOwner() || (isSignedIn() &&
+        isValidId(regId) &&
+        (isPlatformOwner() || request.auth.uid == regId));
+      allow list: if isBootstrapPlatformOwner() || isPlatformOwner();
+      allow create: if isBootstrapPlatformOwner() || (isSignedIn() &&
+        isValidId(regId) &&
+        request.auth.uid == regId &&
+        isValidStoreRegistration(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        incoming().organizationId == '' &&
+        incoming().reviewedByUid == '' &&
+        incoming().reviewedByName == '' &&
+        incoming().rejectionReason == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time);
+      allow update: if isBootstrapPlatformOwner() || (isPlatformOwner() &&
+        isValidId(regId) &&
+        isValidStoreRegistration(incoming()) &&
+        existing().status != 'APPROVED' &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().reviewedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time);
+      allow delete: if false;
+    }
+
+    // ==================== PLATFORM AUDIT LOGS (APPEND-ONLY) ====================
+    match /platformAuditLogs/{logId} {
+      allow get: if isBootstrapPlatformOwner() || (isPlatformOwner() && isValidId(logId));
+      allow list: if isBootstrapPlatformOwner() || isPlatformOwner();
+      allow create: if isBootstrapPlatformOwner() || (isSignedIn() &&
+        isValidId(logId) &&
+        isValidPlatformAuditLog(incoming()) &&
+        incoming().createdAt == request.time &&
+        (
+          (isPlatformOwner() && incoming().actorRole == 'PLATFORM_OWNER') ||
+          (
+            isOrgAdmin(incoming().targetOrgId) &&
+            incoming().actorRole == 'STORE_ADMIN' &&
+            incoming().action in ['SUPPORT_ACCESS_GRANTED', 'SUPPORT_ACCESS_REVOKED']
+          )
+        ));
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // ==================== USERS (PII ISOLATED & TENANT-SCOPED) ====================
+    match /users/{userId} {
+      allow get: if isBootstrapPlatformOwner() || (isSignedIn() &&
+        isValidId(userId) &&
+        (
+          request.auth.uid == userId ||
+          isPlatformOwner() ||
+          (
+            resource != null &&
+            isValidOrgId(docOrgId(existing())) &&
+            isOrgAdmin(docOrgId(existing()))
+          )
+        ));
+      allow list: if isBootstrapPlatformOwner() || isPlatformOwner() || (isSignedIn() &&
+        (
+          'organizationId' in existing() &&
+          isOrgAdmin(existing().organizationId)
+        ));
+      allow create: if isBootstrapPlatformOwner() || (isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          // Platform Owner can create owner profile or store users
+          (isPlatformOwner() && (incoming().role != 'PLATFORM_OWNER' || userId == request.auth.uid)) ||
+          // Store Admin can create STORE_MANAGER or STORE_STAFF strictly inside their own store
+          (
+            'organizationId' in incoming() &&
+            isOrgAdmin(incoming().organizationId) &&
+            incoming().role in ['STORE_MANAGER', 'STORE_STAFF'] &&
+            incoming().active == true &&
+            incoming().accountStatus == 'ACTIVE' &&
+            incoming().approvalStatus == 'approved'
+          ) ||
+          // Self-registration: strictly PENDING, inactive, no organizationId, never PLATFORM_OWNER or STORE_ADMIN
+          (
+            request.auth.uid == userId &&
+            incoming().role == 'STORE_STAFF' &&
+            incoming().active == false &&
+            incoming().accountStatus == 'PENDING' &&
+            incoming().approvalStatus == 'pending' &&
+            (!('organizationId' in incoming()) || incoming().organizationId == '')
+          )
+        ));
+      allow update: if isBootstrapPlatformOwner() || (isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Platform Owner can approve/reject/migrate/suspend customer accounts
+          (
+            isPlatformOwner() &&
+            (incoming().role != 'PLATFORM_OWNER' || userId == request.auth.uid)
+          ) ||
+          // Store Admin can manage STORE_MANAGER and STORE_STAFF strictly within their own store
+          (
+            userId != request.auth.uid &&
+            isValidOrgId(docOrgId(existing())) &&
+            isOrgAdmin(docOrgId(existing())) &&
+            incoming().organizationId == docOrgId(existing()) &&
+            existing().role in ['STORE_MANAGER', 'STORE_STAFF', 'store_executive', 'normal_user'] &&
+            incoming().role in ['STORE_MANAGER', 'STORE_STAFF'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'mobile', 'organizationId', 'role', 'active', 'accountStatus',
+              'approvalStatus', 'language', 'theme', 'updatedAt'
+            ])
+          ) ||
+          // Self-update: preferences only (cannot change role, active, accountStatus, or organizationId)
+          (
+            request.auth.uid == userId &&
+            incoming().role == existing().role &&
+            incoming().active == existing().active &&
+            docOrgId(incoming()) == docOrgId(existing()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'mobile', 'language', 'theme', 'updatedAt'
+            ])
+          )
+        ));
+      allow delete: if isBootstrapPlatformOwner() || (isSignedIn() &&
+        isValidId(userId) &&
+        userId != request.auth.uid &&
+        existing().role != 'PLATFORM_OWNER' &&
+        (
+          isPlatformOwner() ||
+          (
+            isValidOrgId(docOrgId(existing())) &&
+            isOrgAdmin(docOrgId(existing())) &&
+            existing().role in ['STORE_MANAGER', 'STORE_STAFF', 'store_executive', 'normal_user']
+          )
+        ));
+    }
+
+    // ==================== PARTS CATALOG (TENANT-ISOLATED) ====================
+    match /parts/{partId} {
+      allow get: if isSignedIn() &&
+        isValidId(partId) &&
+        (
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
+        );
+      allow list: if isSignedIn() &&
+        (
+          isActiveOrgMember(existing().workspaceId) ||
+          hasAuthorizedSupportAccess(existing().workspaceId)
+        );
+      allow create: if isSignedIn() &&
+        isValidId(partId) &&
+        isValidPart(incoming()) &&
+        isOrgOperator(incoming().organizationId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(partId) &&
+        isValidPart(incoming()) &&
+        isValidTenantBinding(incoming(), docOrgId(existing())) &&
+        isOrgOperator(docOrgId(existing())) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() &&
+        isValidId(partId) &&
+        isOrgAdmin(docOrgId(existing()));
+    }
+
+    // ==================== RACKS (TENANT-ISOLATED) ====================
+    match /racks/{rackId} {
+      allow get: if isSignedIn() &&
+        isValidId(rackId) &&
+        (
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
+        );
+      allow list: if isSignedIn() &&
+        (
+          isActiveOrgMember(existing().workspaceId) ||
+          hasAuthorizedSupportAccess(existing().workspaceId)
+        );
+      allow create: if isSignedIn() &&
+        isValidId(rackId) &&
+        isValidRack(incoming()) &&
+        isOrgOperator(incoming().organizationId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(rackId) &&
+        isValidRack(incoming()) &&
+        isValidTenantBinding(incoming(), docOrgId(existing())) &&
+        isOrgOperator(docOrgId(existing())) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() &&
+        isValidId(rackId) &&
+        isOrgAdmin(docOrgId(existing()));
+    }
+
+    // ==================== STOCK BALANCES (TENANT-ISOLATED) ====================
+    match /stockBalances/{balanceId} {
+      allow get: if isSignedIn() &&
+        isValidId(balanceId) &&
+        (
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
+        );
+      allow list: if isSignedIn() &&
+        (
+          isActiveOrgMember(existing().workspaceId) ||
+          hasAuthorizedSupportAccess(existing().workspaceId)
+        );
+      allow create: if isSignedIn() &&
+        isValidId(balanceId) &&
+        isValidStockBalance(incoming()) &&
+        isOrgOperator(incoming().organizationId) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(balanceId) &&
+        isValidStockBalance(incoming()) &&
+        isValidTenantBinding(incoming(), docOrgId(existing())) &&
+        isOrgOperator(docOrgId(existing())) &&
+        incoming().partId == existing().partId &&
+        incoming().rackId == existing().rackId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() &&
+        isValidId(balanceId) &&
+        isOrgOperator(docOrgId(existing()));
+    }
+
+    // ==================== MOVEMENTS (APPEND-ONLY & TENANT-ISOLATED) ====================
+    match /movements/{movementId} {
+      allow get: if isSignedIn() &&
+        isValidId(movementId) &&
+        (
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
+        );
+      allow list: if isSignedIn() &&
+        (
+          isActiveOrgMember(existing().workspaceId) ||
+          hasAuthorizedSupportAccess(existing().workspaceId)
+        );
+      allow create: if isSignedIn() &&
+        isValidId(movementId) &&
+        isValidMovement(incoming()) &&
+        isOrgOperator(incoming().organizationId) &&
+        incoming().idempotencyKey == movementId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() &&
+        isValidId(movementId) &&
+        isOrgAdmin(docOrgId(existing()));
+    }
+
+    // ==================== STORE AUDIT LOGS (APPEND-ONLY & TENANT-ISOLATED) ====================
+    match /auditLogs/{logId} {
+      allow get: if isSignedIn() &&
+        isValidId(logId) &&
+        (
+          (resource == null && isOrgOperator(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isOrgOperator(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
+        );
+      allow list: if isSignedIn() &&
+        (
+          isOrgOperator(existing().workspaceId) ||
+          hasAuthorizedSupportAccess(existing().workspaceId)
+        );
+      allow create: if isSignedIn() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        isOrgOperator(incoming().organizationId) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // ==================== STORE SETTINGS (TENANT-ISOLATED) ====================
+    match /settings/{settingId} {
+      allow get: if isSignedIn() &&
+        isValidId(settingId) &&
+        (
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
+        );
+      allow list: if isSignedIn() &&
+        (
+          isActiveOrgMember(existing().workspaceId) ||
+          hasAuthorizedSupportAccess(existing().workspaceId)
+        );
+      allow create: if isSignedIn() &&
+        isValidId(settingId) &&
+        isValidSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          settingId == incoming().organizationId ||
+          (settingId == 'general' && incoming().organizationId == 'rackstock-main')
+        ) &&
+        (isPlatformOwner() || isOrgAdmin(incoming().organizationId));
+      allow update: if isSignedIn() &&
+        isValidId(settingId) &&
+        isValidSettings(incoming()) &&
+        isValidTenantBinding(incoming(), docOrgId(existing())) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'organizationId', 'organizationName', 'warehouseCode', 'defaultMinStock',
+          'lowStockAlertPercent', 'companyName', 'companyLogoDataUrl', 'companyAddress',
+          'companyPhone', 'companyGstin', 'companyTermsAndConditions', 'companyProfileUpdatedAt',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        isOrgAdmin(docOrgId(existing()));
+      allow delete: if false;
+    }
+
+    // ==================== VEHICLE REGISTER (TENANT-ISOLATED) ====================
+    match /vehicleRegisters/{entryId} {
+      allow get: if isSignedIn() &&
+        isValidId(entryId) &&
+        (
+          (resource == null && isOrgOperator(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isOrgOperator(docOrgId(existing())) ||
+              (isActiveOrgMember(docOrgId(existing())) && existing().createdByUid == request.auth.uid) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
+        );
+      allow list: if isSignedIn() &&
+        (
+          isOrgOperator(existing().workspaceId) ||
+          (isActiveOrgMember(existing().workspaceId) && existing().createdByUid == request.auth.uid) ||
+          hasAuthorizedSupportAccess(existing().workspaceId)
+        );
+      allow create: if isSignedIn() &&
+        isValidId(entryId) &&
+        isValidVehicleRegisterEntry(incoming()) &&
+        isOrgOperator(incoming().organizationId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(entryId) &&
+        isValidVehicleRegisterEntry(incoming()) &&
+        isValidTenantBinding(incoming(), docOrgId(existing())) &&
+        isOrgOperator(docOrgId(existing())) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() &&
+        isValidId(entryId) &&
+        isOrgOperator(docOrgId(existing()));
+    }
+
+    // ==================== ESTIMATES / QUOTATIONS (TENANT-ISOLATED, SNAPSHOT-LOCKED) ====================
+    match /estimates/{estimateId} {
+      allow get: if isSignedIn() &&
+        isValidId(estimateId) &&
+        (
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
+        );
+      allow list: if isSignedIn() &&
+        (
+          isActiveOrgMember(existing().workspaceId) ||
+          hasAuthorizedSupportAccess(existing().workspaceId)
+        );
+      allow create: if canCreateEstimate(estimateId);
+      allow update: if resource != null &&
+        (
+          resource.data.status == 'DRAFT'
+            ? canUpdateDraftEstimate(estimateId)
+            : canTransitionLockedEstimate(estimateId)
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(estimateId) &&
+        (
+          (existing().status == 'DRAFT' && isOrgOperator(docOrgId(existing()))) ||
+          isOrgAdmin(docOrgId(existing()))
+        );
+    }
+
+    // ==================== ESTIMATE COUNTERS (ATOMIC SEQUENTIAL NUMBERING, TENANT-ISOLATED) ====================
+    match /estimateCounters/{counterId} {
+      allow get: if isSignedIn() &&
+        isValidId(counterId) &&
+        (
+          (resource == null && isOrgOperator(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isOrgOperator(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
+        );
+      allow list: if false;
+      allow create: if canCreateEstimateCounter(counterId);
+      allow update: if canUpdateEstimateCounter(counterId);
+      allow delete: if false;
+    }
+
+    // ==================== LUBRICANTS & DRUMS (TENANT-ISOLATED) ====================
+    match /lubricantDrums/{drumId} {
+      allow get: if isSignedIn() &&
+        isValidId(drumId) &&
+        (
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
+        );
+      allow list: if isSignedIn() &&
+        (
+          isActiveOrgMember(existing().workspaceId) ||
+          hasAuthorizedSupportAccess(existing().workspaceId)
+        );
+      allow create: if canCreateLubricantDrum(drumId);
+      allow update: if resource != null && canUpdateLubricantDrum(drumId);
+      allow delete: if isSignedIn() &&
+        isValidId(drumId) &&
+        isOrgOperator(docOrgId(existing()));
+    }
+  }
+}

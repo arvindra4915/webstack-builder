@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { triggerXlsxDownload } from './spreadsheetWorkbook.ts';
 import type {
   FsnCategory,
   FsnDateSource,
@@ -10,6 +10,7 @@ import type {
   StockBalance,
   VehicleRegisterEntry,
 } from '../types/rackstock.ts';
+import { getIstDateIso } from './dateUtils.ts';
 
 function sanitizeSpreadsheetCell(value: string): string {
   return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
@@ -187,7 +188,9 @@ export function computePartFsnAgeing(params: {
   } = params;
 
   const refIso =
-    parseFlexibleDateToIso(referenceDate) ?? new Date().toISOString().slice(0, 10);
+    (params.referenceDate !== undefined
+      ? parseFlexibleDateToIso(referenceDate)
+      : null) ?? getIstDateIso();
 
   const balancesByPart = new Map<string, StockBalance[]>();
   for (const bal of balances) {
@@ -477,31 +480,23 @@ export function exportDeadStockReportToExcel(params: {
   exportDate?: string;
 }): string {
   const { records, language = 'en', exportDate } = params;
-  const safeDate = (exportDate || new Date().toISOString().slice(0, 10)).replace(
+  const safeDate = (exportDate || getIstDateIso()).replace(
     /[^0-9-]/g,
     ''
   );
   const filename = `RackStock_Dead_Stock_Report_${safeDate}.xlsx`;
   const payload = buildDeadStockExcelRows({ records, language });
 
-  const worksheet = XLSX.utils.json_to_sheet(payload.rows, {
-    header: [...payload.headers],
-  });
-  worksheet['!cols'] = [
-    { wch: 8 },
-    { wch: 20 },
-    { wch: 34 },
-    { wch: 28 },
-    { wch: 12 },
-    { wch: 24 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 16 },
-    { wch: 26 },
-  ];
-
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, payload.sheetName);
-  XLSX.writeFile(workbook, filename);
+  triggerXlsxDownload(
+    [
+      {
+        name: payload.sheetName,
+        headers: payload.headers,
+        rows: payload.rows,
+        colWidths: [8, 20, 34, 28, 12, 24, 14, 14, 16, 26],
+      },
+    ],
+    filename
+  );
   return filename;
 }

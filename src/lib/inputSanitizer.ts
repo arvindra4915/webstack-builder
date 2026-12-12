@@ -102,7 +102,10 @@ export function sanitizeSpreadsheetInputCell(raw: unknown, maxLength = 240): str
   if (/^'[=+\-@]/.test(cleaned)) {
     cleaned = cleaned.slice(1);
   }
-  while (/^[=@]/.test(cleaned) || /^[+-](?:[A-Za-z(]|SUM|CMD|HYPERLINK|IMPORT)/i.test(cleaned)) {
+  while (
+    /^[=@]/.test(cleaned) ||
+    /^[+-](?:[A-Za-z(=@]|SUM|CMD|HYPERLINK|IMPORT)/i.test(cleaned)
+  ) {
     cleaned = cleaned.slice(1).trim();
   }
   return cleaned.slice(0, maxLength).trim();

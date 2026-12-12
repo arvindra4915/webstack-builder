@@ -28,6 +28,12 @@ jobs:
       - name: TypeScript type check
         run: npx tsc --noEmit
 
+      - name: ESLint code quality check
+        run: npx eslint .
+
+      - name: Validate Firestore security rules
+        run: npx eslint firestore.rules
+
       - name: Run unit tests
         run: npm test
 

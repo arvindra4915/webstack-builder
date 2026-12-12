@@ -537,6 +537,21 @@ export function InventoryView({
       return;
     }
 
+    const normalizedSubmittedPartNo = partNumber.trim().toUpperCase();
+    if (modalMode === 'edit' && editingPart) {
+      const duplicatePart = parts.find(
+        (p) =>
+          p.id !== editingPart.id &&
+          p.partNumber.trim().toUpperCase() === normalizedSubmittedPartNo
+      );
+      if (duplicatePart) {
+        setFormError(
+          `Part Number "${normalizedSubmittedPartNo}" already exists in this store.`
+        );
+        return;
+      }
+    }
+
     const showRackSectionInModal =
       modalMode !== 'edit' || editingTargetBalance !== null;
     const resolvedRack = showRackSectionInModal

@@ -131,30 +131,73 @@ export function resolveEffectiveCompanyProfile(
   settings: WorkspaceSettings | null,
   organization: Organization | null
 ): CompanyProfile {
-  const companyName =
-    sanitizeCompanyName(savedProfile?.companyName) ||
+  const cloudUpdatedAt =
+    typeof settings?.companyProfileUpdatedAt === 'string' && settings.companyProfileUpdatedAt.trim()
+      ? settings.companyProfileUpdatedAt.trim()
+      : null;
+  const localUpdatedAt =
+    typeof savedProfile?.updatedAt === 'string' && savedProfile.updatedAt.trim()
+      ? savedProfile.updatedAt.trim()
+      : null;
+
+  const hasCloudCompanyFields = Boolean(
+    settings?.companyName ||
+      settings?.companyLogoDataUrl ||
+      settings?.companyAddress ||
+      settings?.companyPhone ||
+      settings?.companyGstin ||
+      settings?.companyTermsAndConditions ||
+      cloudUpdatedAt
+  );
+
+  // Cloud Firestore settings win whenever synced more recently than local cache (or when local cache is empty)
+  const preferCloud =
+    hasCloudCompanyFields &&
+    (!localUpdatedAt || (cloudUpdatedAt !== null && cloudUpdatedAt >= localUpdatedAt));
+
+  const pickString = (
+    localVal: string,
+    cloudVal: string,
+    fallbackVal = ''
+  ): string => {
+    if (preferCloud) {
+      return cloudVal || localVal || fallbackVal;
+    }
+    return localVal || cloudVal || fallbackVal;
+  };
+
+  const localName = sanitizeCompanyName(savedProfile?.companyName);
+  const cloudName = sanitizeCompanyName(settings?.companyName);
+  const fallbackName =
     sanitizeCompanyName(organization?.storeName) ||
     sanitizeCompanyName(settings?.organizationName) ||
     '';
 
-  const address =
-    sanitizeCompanyAddress(savedProfile?.address) ||
-    sanitizeCompanyAddress(organization?.address) ||
-    '';
+  const localLogo = sanitizeCompanyLogoDataUrl(savedProfile?.logoDataUrl);
+  const cloudLogo = sanitizeCompanyLogoDataUrl(settings?.companyLogoDataUrl);
 
-  const phone =
-    String(savedProfile?.phone ?? '').trim().slice(0, 30) ||
-    String(organization?.mobile ?? '').trim().slice(0, 30) ||
-    '';
+  const localAddress = sanitizeCompanyAddress(savedProfile?.address);
+  const cloudAddress = sanitizeCompanyAddress(settings?.companyAddress);
+  const fallbackAddress = sanitizeCompanyAddress(organization?.address);
+
+  const localPhone = String(savedProfile?.phone ?? '').trim().slice(0, 30);
+  const cloudPhone = String(settings?.companyPhone ?? '').trim().slice(0, 30);
+  const fallbackPhone = String(organization?.mobile ?? '').trim().slice(0, 30);
+
+  const localGstin = String(savedProfile?.gstin ?? '').trim().toUpperCase().slice(0, 30);
+  const cloudGstin = String(settings?.companyGstin ?? '').trim().toUpperCase().slice(0, 30);
+
+  const localTerms = String(savedProfile?.termsAndConditions ?? '').trim().slice(0, 1000);
+  const cloudTerms = String(settings?.companyTermsAndConditions ?? '').trim().slice(0, 1000);
 
   return {
-    companyName,
-    logoDataUrl: sanitizeCompanyLogoDataUrl(savedProfile?.logoDataUrl),
-    address,
-    phone,
-    gstin: String(savedProfile?.gstin ?? '').trim().toUpperCase().slice(0, 30),
-    termsAndConditions: String(savedProfile?.termsAndConditions ?? '').trim().slice(0, 1000),
-    updatedAt: savedProfile?.updatedAt ?? null,
+    companyName: pickString(localName, cloudName, fallbackName),
+    logoDataUrl: preferCloud ? cloudLogo : localLogo || cloudLogo,
+    address: pickString(localAddress, cloudAddress, fallbackAddress),
+    phone: pickString(localPhone, cloudPhone, fallbackPhone),
+    gstin: pickString(localGstin, cloudGstin),
+    termsAndConditions: pickString(localTerms, cloudTerms),
+    updatedAt: preferCloud ? cloudUpdatedAt ?? localUpdatedAt : localUpdatedAt ?? cloudUpdatedAt,
   };
 }
 

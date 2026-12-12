@@ -27,6 +27,87 @@ export interface EstimateBranding {
   termsAndConditions: string;
 }
 
+export interface EstimatePdfDevanagariFonts {
+  regularBase64: string;
+  boldBase64?: string;
+}
+
+export interface EstimatePdfOptions {
+  language?: 'en' | 'hi';
+  devanagariFonts?: EstimatePdfDevanagariFonts | null;
+}
+
+const DEVANAGARI_CHAR_RE = /[\u0900-\u097F]/;
+const DEVANAGARI_RUN_RE = /([\u0900-\u097F]+(?:\s+[\u0900-\u097F]+)*)/g;
+
+export function containsDevanagari(text: string): boolean {
+  return DEVANAGARI_CHAR_RE.test(String(text ?? ''));
+}
+
+export function estimateNeedsDevanagariFont(
+  estimate: Estimate,
+  branding: EstimateBranding,
+  language: 'en' | 'hi' = 'en'
+): boolean {
+  if (language === 'hi') return true;
+  const fields: string[] = [
+    branding.companyName,
+    branding.address,
+    branding.termsAndConditions,
+    estimate.customerName,
+    estimate.notes ?? '',
+    estimate.otherChargesLabel ?? '',
+    estimate.termsAndConditions ?? '',
+    ...estimate.items.flatMap((i) => [i.partNumber, i.description]),
+  ];
+  return fields.some((value) => containsDevanagari(value));
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+let cachedDevanagariFontsPromise: Promise<EstimatePdfDevanagariFonts | null> | null = null;
+
+export async function loadDevanagariPdfFonts(): Promise<EstimatePdfDevanagariFonts | null> {
+  if (typeof fetch !== 'function' || typeof btoa !== 'function') {
+    return null;
+  }
+  if (cachedDevanagariFontsPromise) {
+    return cachedDevanagariFontsPromise;
+  }
+  cachedDevanagariFontsPromise = (async () => {
+    try {
+      const [regRes, boldRes] = await Promise.all([
+        fetch('/fonts/NotoSansDevanagari-Regular.ttf'),
+        fetch('/fonts/NotoSansDevanagari-Bold.ttf'),
+      ]);
+      if (!regRes.ok) {
+        cachedDevanagariFontsPromise = null;
+        return null;
+      }
+      const regBuf = await regRes.arrayBuffer();
+      const regularBase64 = arrayBufferToBase64(regBuf);
+      let boldBase64: string | undefined;
+      if (boldRes.ok) {
+        const boldBuf = await boldRes.arrayBuffer();
+        boldBase64 = arrayBufferToBase64(boldBuf);
+      }
+      return { regularBase64, boldBase64 };
+    } catch {
+      cachedDevanagariFontsPromise = null;
+      return null;
+    }
+  })();
+  return cachedDevanagariFontsPromise;
+}
+
 export interface EstimatePdfSummaryRow {
   label: string;
   value: string;
@@ -860,7 +941,8 @@ export function buildEstimatePrintableHtml(
  */
 export function createEstimatePdfDocument(
   estimate: Estimate,
-  branding: EstimateBranding
+  branding: EstimateBranding,
+  options: EstimatePdfOptions = {}
 ): jsPDF {
   const breakdown = buildEstimatePdfBreakdown(estimate);
   const companyName = sanitizeCompanyName(branding.companyName);
@@ -880,6 +962,82 @@ export function createEstimatePdfDocument(
   const footerReserve = 16;
   let y = margin;
 
+  let hasDevanagariFont = false;
+  if (options.devanagariFonts?.regularBase64) {
+    try {
+      pdf.addFileToVFS('NotoSansDevanagari-Regular.ttf', options.devanagariFonts.regularBase64);
+      pdf.addFont('NotoSansDevanagari-Regular.ttf', 'NotoSansDevanagari', 'normal');
+      if (options.devanagariFonts.boldBase64) {
+        pdf.addFileToVFS('NotoSansDevanagari-Bold.ttf', options.devanagariFonts.boldBase64);
+        pdf.addFont('NotoSansDevanagari-Bold.ttf', 'NotoSansDevanagari', 'bold');
+      } else {
+        pdf.addFont('NotoSansDevanagari-Regular.ttf', 'NotoSansDevanagari', 'bold');
+      }
+      hasDevanagariFont = true;
+    } catch {
+      hasDevanagariFont = false;
+    }
+  }
+
+  const splitMixedText = (
+    text: string,
+    maxWidth: number,
+    style: 'normal' | 'bold',
+    fontSize: number
+  ): string[] => {
+    pdf.setFont(hasDevanagariFont && containsDevanagari(text) ? 'NotoSansDevanagari' : 'helvetica', style);
+    pdf.setFontSize(fontSize);
+    return pdf.splitTextToSize(text, maxWidth);
+  };
+
+  const drawSingleLineMixed = (
+    line: string,
+    x: number,
+    baselineY: number,
+    style: 'normal' | 'bold',
+    fontSize: number,
+    align: 'left' | 'right' | 'center' = 'left'
+  ) => {
+    pdf.setFontSize(fontSize);
+    if (!hasDevanagariFont || !containsDevanagari(line)) {
+      pdf.setFont('helvetica', style);
+      pdf.text(line, x, baselineY, align === 'left' ? undefined : { align });
+      return;
+    }
+
+    const parts = line.split(DEVANAGARI_RUN_RE).filter((seg) => seg.length > 0);
+    const measured = parts.map((seg) => {
+      const font = containsDevanagari(seg) ? 'NotoSansDevanagari' : 'helvetica';
+      pdf.setFont(font, style);
+      return { seg, font, width: pdf.getTextWidth(seg) };
+    });
+    const totalW = measured.reduce((sum, item) => sum + item.width, 0);
+    let cursorX = x;
+    if (align === 'right') cursorX = x - totalW;
+    else if (align === 'center') cursorX = x - totalW / 2;
+
+    for (const item of measured) {
+      pdf.setFont(item.font, style);
+      pdf.text(item.seg, cursorX, baselineY);
+      cursorX += item.width;
+    }
+  };
+
+  const drawMixedLines = (
+    lines: string | string[],
+    x: number,
+    startY: number,
+    style: 'normal' | 'bold',
+    fontSize: number,
+    lineStepMm: number,
+    align: 'left' | 'right' | 'center' = 'left'
+  ) => {
+    const arr = Array.isArray(lines) ? lines : [lines];
+    arr.forEach((line, idx) => {
+      drawSingleLineMixed(line, x, startY + idx * lineStepMm, style, fontSize, align);
+    });
+  };
+
   // Color palette: disciplined executive charcoal & neutral slate
   const INK: [number, number, number] = [15, 23, 42];
   const BODY: [number, number, number] = [51, 65, 85];
@@ -890,11 +1048,9 @@ export function createEstimatePdfDocument(
   const SUBTLE_FILL: [number, number, number] = [241, 245, 249];
 
   const drawContinuationHeader = () => {
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(9);
     pdf.setTextColor(...INK);
     const leftTitle = companyName ? `${companyName}  —  ESTIMATE` : 'ESTIMATE';
-    pdf.text(leftTitle, margin, margin + 3.5);
+    drawSingleLineMixed(leftTitle, margin, margin + 3.5, 'bold', 9, 'left');
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(8.5);
     pdf.setTextColor(...BODY);
@@ -938,23 +1094,19 @@ export function createEstimatePdfDocument(
     let contactFirstOffset = 0;
 
     if (companyName) {
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(14.5);
-      nameLines = pdf.splitTextToSize(companyName, availWidth);
+      nameLines = splitMixedText(companyName, availWidth, 'bold', 14.5);
       nameFirstOffset = 3.7;
       relBaseline = nameFirstOffset + (nameLines.length - 1) * 5.0;
     }
 
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8.5);
     if (address) {
-      addrLines = pdf.splitTextToSize(address.replace(/\r?\n/g, ', '), availWidth);
+      addrLines = splitMixedText(address.replace(/\r?\n/g, ', '), availWidth, 'normal', 8.5);
       addrFirstOffset = relBaseline > 0 ? relBaseline + 4.2 : 2.2;
       relBaseline = addrFirstOffset + (addrLines.length - 1) * 3.6;
     }
 
     if (contactBits.length > 0) {
-      contactLines = pdf.splitTextToSize(contactBits.join('   |   '), availWidth);
+      contactLines = splitMixedText(contactBits.join('   |   '), availWidth, 'normal', 8.5);
       contactFirstOffset = relBaseline > 0 ? relBaseline + 3.8 : 2.2;
       relBaseline = contactFirstOffset + (contactLines.length - 1) * 3.6;
     }
@@ -1009,22 +1161,18 @@ export function createEstimatePdfDocument(
   // Draw vertically centered company name, address, and contact lines
   const leftTopY = y + (headerBandH - leftLayout.totalH) / 2;
   if (leftLayout.nameLines.length > 0) {
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(14.5);
     pdf.setTextColor(...INK);
-    pdf.text(leftLayout.nameLines, textStartX, leftTopY + leftLayout.nameFirstOffset);
+    drawMixedLines(leftLayout.nameLines, textStartX, leftTopY + leftLayout.nameFirstOffset, 'bold', 14.5, 5.0);
   }
 
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(8.5);
   pdf.setTextColor(...BODY);
 
   if (leftLayout.addrLines.length > 0) {
-    pdf.text(leftLayout.addrLines, textStartX, leftTopY + leftLayout.addrFirstOffset);
+    drawMixedLines(leftLayout.addrLines, textStartX, leftTopY + leftLayout.addrFirstOffset, 'normal', 8.5, 3.6);
   }
 
   if (leftLayout.contactLines.length > 0) {
-    pdf.text(leftLayout.contactLines, textStartX, leftTopY + leftLayout.contactFirstOffset);
+    drawMixedLines(leftLayout.contactLines, textStartX, leftTopY + leftLayout.contactFirstOffset, 'normal', 8.5, 3.6);
   }
 
   // Right side of header: ESTIMATE heading + Number + Date (equally centered in header band)
@@ -1058,7 +1206,7 @@ export function createEstimatePdfDocument(
 
   // ==================== B. CUSTOMER & VEHICLE INFORMATION ====================
   const midX = margin + contentWidth / 2;
-  const custNameLines = pdf.splitTextToSize(estimate.customerName, contentWidth / 2 - 8);
+  const custNameLines = splitMixedText(estimate.customerName, contentWidth / 2 - 8, 'bold', 9.8);
   const infoHeight = Math.max(16, 9 + custNameLines.length * 4.2 + (estimate.customerMobile ? 4.2 : 1));
 
   pdf.setFillColor(...TINT);
@@ -1073,10 +1221,10 @@ export function createEstimatePdfDocument(
   pdf.text('CUSTOMER DETAILS', margin + 3.5, y + 4.8);
   pdf.text('VEHICLE REGISTRATION NUMBER', midX + 3.5, y + 4.8);
 
+  pdf.setTextColor(...INK);
+  drawMixedLines(custNameLines, margin + 3.5, y + 9.8, 'bold', 9.8, 4.2);
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(9.8);
-  pdf.setTextColor(...INK);
-  pdf.text(custNameLines, margin + 3.5, y + 9.8);
   pdf.text(estimate.vehicleNumber, midX + 3.5, y + 9.8);
 
   if (estimate.customerMobile) {
@@ -1129,8 +1277,8 @@ export function createEstimatePdfDocument(
   drawPartsHeader();
 
   breakdown.items.forEach((item, idx) => {
-    const partLines = pdf.splitTextToSize(item.partNumber, col.descL - col.partL - 3.6);
-    const descLines = pdf.splitTextToSize(item.description, col.qtyL - col.descL - 3.6);
+    const partLines = splitMixedText(item.partNumber, col.descL - col.partL - 3.6, 'bold', 7.8);
+    const descLines = splitMixedText(item.description, col.qtyL - col.descL - 3.6, 'normal', 8);
     const gstLineCount = breakdown.isComponentMode && item.gstEnabled ? 2 : 1;
     const maxLines = Math.max(partLines.length, descLines.length, gstLineCount, 1);
     const rowH = Math.max(7.4, maxLines * 3.8 + 3);
@@ -1163,16 +1311,12 @@ export function createEstimatePdfDocument(
     pdf.text(String(item.index), (col.snoL + col.partL) / 2, baseTextY, { align: 'center' });
 
     // Part Number
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(7.8);
     pdf.setTextColor(...INK);
-    pdf.text(partLines, col.partL + 1.8, baseTextY);
+    drawMixedLines(partLines, col.partL + 1.8, baseTextY, 'bold', 7.8, 3.8);
 
     // Description
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8);
     pdf.setTextColor(...INK);
-    pdf.text(descLines, col.descL + 1.8, baseTextY);
+    drawMixedLines(descLines, col.descL + 1.8, baseTextY, 'normal', 8, 3.8);
 
     // Quantity
     pdf.setFont('helvetica', 'normal');
@@ -1267,8 +1411,8 @@ export function createEstimatePdfDocument(
         pdf.line(summaryX, sCursor, rightEdge, sCursor);
       }
 
-      pdf.setFont('helvetica', row.bold ? 'bold' : 'normal');
-      pdf.setFontSize(row.muted ? 8 : 8.5);
+      const rowFontStyle = row.bold ? 'bold' : 'normal';
+      const rowFontSize = row.muted ? 8 : 8.5;
       if (row.muted) {
         pdf.setTextColor(...MUTED);
       } else if (row.bold) {
@@ -1277,7 +1421,9 @@ export function createEstimatePdfDocument(
         pdf.setTextColor(...BODY);
       }
 
-      pdf.text(row.label, summaryX + 3.2, sCursor + 4.8);
+      drawSingleLineMixed(row.label, summaryX + 3.2, sCursor + 4.8, rowFontStyle, rowFontSize, 'left');
+      pdf.setFont('helvetica', rowFontStyle);
+      pdf.setFontSize(rowFontSize);
       pdf.text(row.value, rightEdge - 3.2, sCursor + 4.8, { align: 'right' });
 
       // Row horizontal hairline & vertical column divider
@@ -1304,9 +1450,7 @@ export function createEstimatePdfDocument(
 
   // Optional full-width Remarks / Notes box below summary (only when notes exist; NO Amount in Words)
   if (estimate.notes) {
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8);
-    const noteLines = pdf.splitTextToSize(estimate.notes, contentWidth - 7);
+    const noteLines = splitMixedText(estimate.notes, contentWidth - 7, 'normal', 8);
     if (noteLines.length > 0) {
       const notesBoxHeight = Math.max(13, 7.5 + noteLines.length * 3.8);
       ensureSpace(notesBoxHeight + 4);
@@ -1321,10 +1465,8 @@ export function createEstimatePdfDocument(
       pdf.setTextColor(...MUTED);
       pdf.text('REMARKS / NOTES', margin + 3.2, y + 4.5);
 
-      pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(8);
       pdf.setTextColor(...BODY);
-      pdf.text(noteLines, margin + 3.2, y + 8.8);
+      drawMixedLines(noteLines, margin + 3.2, y + 8.8, 'normal', 8, 3.8);
 
       y += notesBoxHeight + 5;
     }
@@ -1337,10 +1479,8 @@ export function createEstimatePdfDocument(
     .filter(Boolean);
 
   if (termLines.length > 0) {
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8);
     const wrappedTerms = termLines.flatMap((line, i) =>
-      pdf.splitTextToSize(`${i + 1}. ${line}`, contentWidth)
+      splitMixedText(`${i + 1}. ${line}`, contentWidth, 'normal', 8)
     );
     const termsHeight = 8 + wrappedTerms.length * 3.8;
     ensureSpace(termsHeight + 2);
@@ -1356,10 +1496,8 @@ export function createEstimatePdfDocument(
     pdf.text('TERMS & CONDITIONS', margin, y);
     y += 4.2;
 
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8);
     pdf.setTextColor(...BODY);
-    pdf.text(wrappedTerms, margin, y);
+    drawMixedLines(wrappedTerms, margin, y, 'normal', 8, 3.8);
     y += wrappedTerms.length * 3.8 + 4;
   }
 
@@ -1382,10 +1520,8 @@ export function createEstimatePdfDocument(
   pdf.text('Authorized Signature', rightEdge - sigW / 2, sigTopY + 16.5, { align: 'center' });
 
   if (companyName) {
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(7.5);
     pdf.setTextColor(...MUTED);
-    pdf.text(`For ${companyName}`, rightEdge - sigW / 2, sigTopY + 20.5, { align: 'center' });
+    drawSingleLineMixed(`For ${companyName}`, rightEdge - sigW / 2, sigTopY + 20.5, 'normal', 7.5, 'center');
   }
 
   // ==================== CONSISTENT MULTI-PAGE FOOTERS ====================
@@ -1412,10 +1548,19 @@ export function createEstimatePdfDocument(
 
 /**
  * Generates and downloads a crisp, vector-text A4 PDF (`Estimate_<No>.pdf`)
- * directly in the browser using jsPDF — works on mobile, tablet, desktop, and inside iframes.
+ * directly in the browser using jsPDF — lazily embeds NotoSansDevanagari when Hindi text is present.
  */
-export function downloadEstimatePdf(estimate: Estimate, branding: EstimateBranding): void {
-  const pdf = createEstimatePdfDocument(estimate, branding);
+export async function downloadEstimatePdf(
+  estimate: Estimate,
+  branding: EstimateBranding,
+  language: 'en' | 'hi' = 'en'
+): Promise<void> {
+  const needsDevanagari = estimateNeedsDevanagariFont(estimate, branding, language);
+  const devanagariFonts = needsDevanagari ? await loadDevanagariPdfFonts() : null;
+  const pdf = createEstimatePdfDocument(estimate, branding, {
+    language,
+    devanagariFonts,
+  });
   const safeFile = estimate.estimateNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
   pdf.save(`Estimate_${safeFile}.pdf`);
 }

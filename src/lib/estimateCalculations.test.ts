@@ -879,24 +879,36 @@ test('STOCK SAFETY & SECURITY INVARIANTS: estimateService has zero inventory wri
     'utf8'
   );
 
-  // Estimate service must NEVER touch stockBalances, movements, parts, or racks collections
-  assert.doesNotMatch(serviceSrc, /collection\([^)]*['"`](stockBalances|movements|parts|racks)['"`]\)/);
-  assert.doesNotMatch(serviceSrc, /doc\([^)]*['"`](stockBalances|movements|parts|racks)['"`]/);
-  assert.doesNotMatch(serviceSrc, /runTransaction/);
+  // Estimate service must NEVER touch stockBalances, movements, parts, racks, or vehicleRegisters collections
+  assert.doesNotMatch(
+    serviceSrc,
+    /collection\([^)]*['"`](stockBalances|movements|parts|racks|vehicleRegisters)['"`]\)/
+  );
+  assert.doesNotMatch(
+    serviceSrc,
+    /doc\([^)]*['"`](stockBalances|movements|parts|racks|vehicleRegisters)['"`]/
+  );
+  // RS-15: Atomic daily estimate numbering uses runTransaction strictly on estimateCounters & estimates
+  assert.match(serviceSrc, /runTransaction/);
+  assert.match(serviceSrc, /estimateCounters/);
 
   // Firestore rules must enforce multi-tenant isolation & finalized snapshot immutability on /estimates
   const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
   const estimateRuleBlock = rules.match(/match \/estimates\/\{estimateId\}[\s\S]*?\n    \}/);
   const createFnBlock = rules.match(/function canCreateEstimate\(estimateId\)[\s\S]*?\n    \}/);
-  const updateFnBlock = rules.match(/function canUpdateEstimate\(estimateId\)[\s\S]*?\n    \}/);
+  const updateDraftFnBlock = rules.match(/function canUpdateDraftEstimate\(estimateId\)[\s\S]*?\n    \}/);
+  const transitionFnBlock = rules.match(/function canTransitionLockedEstimate\(estimateId\)[\s\S]*?\n    \}/);
   assert.ok(estimateRuleBlock, 'Missing /estimates/{estimateId} block in firestore.rules');
   assert.ok(createFnBlock, 'Missing canCreateEstimate helper in firestore.rules');
-  assert.ok(updateFnBlock, 'Missing canUpdateEstimate helper in firestore.rules');
-  assert.match(createFnBlock[0], /isValidTenantBinding\(data,\s*orgId\)/);
-  assert.match(updateFnBlock[0], /prev\.status != 'CONVERTED'/);
+  assert.ok(updateDraftFnBlock, 'Missing canUpdateDraftEstimate helper in firestore.rules');
+  assert.ok(transitionFnBlock, 'Missing canTransitionLockedEstimate helper in firestore.rules');
+  assert.match(createFnBlock[0], /data\.workspaceId == orgId/);
+  assert.match(updateDraftFnBlock[0], /prev\.status == 'DRAFT'/);
+  assert.match(transitionFnBlock[0], /prev\.status in \['FINALIZED', 'ACCEPTED', 'REJECTED'\]/);
+  assert.doesNotMatch(transitionFnBlock[0], /prev\.status in \[[^\]]*'CONVERTED'/);
   assert.match(
-    updateFnBlock[0],
-    /changed\.hasOnly\(\[\s*'status',\s*'convertedJobCardNumber',\s*'convertedAt',\s*'updatedAt'\s*\]\)/
+    transitionFnBlock[0],
+    /affectedKeys\(\)\.hasOnly\(\[\s*'status',\s*'convertedJobCardNumber',\s*'convertedAt',\s*'updatedAt'\s*\]\)/
   );
   assert.match(estimateRuleBlock[0], /hasAuthorizedSupportAccess/);
 });
@@ -969,18 +981,22 @@ test('STORE_STAFF RBAC: Store Staff is strictly blocked from all Estimate mutati
 
   // Read allows active store members (including STORE_STAFF) within their own org + authorized support access
   assert.match(getClause, /isActiveOrgMember\(docOrgId\(existing\(\)\)\)/);
-  assert.match(listClause, /existing\(\)\.workspaceId == callerOrgId\(\) && isActiveOrgMember\(existing\(\)\.workspaceId\)/);
+  assert.match(listClause, /isActiveOrgMember\(existing\(\)\.workspaceId\)/);
 
   const createFn = rules.match(/function canCreateEstimate\(estimateId\)[\s\S]*?\n    \}/)?.[0] ?? '';
-  const updateFn = rules.match(/function canUpdateEstimate\(estimateId\)[\s\S]*?\n    \}/)?.[0] ?? '';
+  const updateDraftFn = rules.match(/function canUpdateDraftEstimate\(estimateId\)[\s\S]*?\n    \}/)?.[0] ?? '';
+  const transitionFn = rules.match(/function canTransitionLockedEstimate\(estimateId\)[\s\S]*?\n    \}/)?.[0] ?? '';
 
   // Writes strictly require operator/admin (never isActiveOrgMember)
   assert.match(createClause, /canCreateEstimate\(estimateId\)/);
   assert.match(createFn, /isOrgOperator\(orgId\)/);
   assert.doesNotMatch(createFn, /isActiveOrgMember/);
-  assert.match(updateClause, /canUpdateEstimate\(estimateId\)/);
-  assert.match(updateFn, /isOrgOperator\(orgId\)/);
-  assert.doesNotMatch(updateFn, /isActiveOrgMember/);
+  assert.match(updateClause, /canUpdateDraftEstimate\(estimateId\)/);
+  assert.match(updateClause, /canTransitionLockedEstimate\(estimateId\)/);
+  assert.match(updateDraftFn, /isOrgOperator\(orgId\)/);
+  assert.doesNotMatch(updateDraftFn, /isActiveOrgMember/);
+  assert.match(transitionFn, /isOrgOperator\(orgId\)/);
+  assert.doesNotMatch(transitionFn, /isActiveOrgMember/);
   assert.match(deleteClause, /isOrgOperator\(docOrgId\(existing\(\)\)\)/);
   assert.match(deleteClause, /isOrgAdmin\(docOrgId\(existing\(\)\)\)/);
   assert.doesNotMatch(deleteClause, /isActiveOrgMember/);

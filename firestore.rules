@@ -34,6 +34,26 @@ service cloud.firestore {
         id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isStrRange(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNumRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isOptNum(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
     function userDocPath(uid) {
       return /databases/$(database)/documents/users/$(uid);
     }
@@ -52,49 +72,69 @@ service cloud.firestore {
 
     function isOwnerEmail() {
       return isSignedIn() &&
-        request.auth.token.email != null &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
         request.auth.token.email.lower() in [
           'arvindrasolanki4915@gmail.com',
           'arvindsolanki7746@gmail.com'
         ];
     }
 
-    // Prevents unverified email spoofing while allowing verified Google owner sign-in
-    // or already-active migrated owner accounts.
-    function isBootstrapPlatformOwner() {
-      return isOwnerEmail();
+    // Cryptographically binds the already-provisioned password-auth owner UID + email so
+    // existing owner sessions are not locked out while preventing any other unverified UID from spoofing owner emails.
+    function isProvisionedOwnerUid() {
+      return isSignedIn() &&
+        request.auth.uid == 'yad72F0KCCUY0RFhbDlSAbo10In2' &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'arvindsolanki7746@gmail.com';
     }
 
-    function isActiveUserDoc() {
-      return hasUserDoc() &&
-        callerUser().active == true &&
-        (!('accountStatus' in callerUser()) || callerUser().accountStatus == 'ACTIVE') &&
-        (!('approvalStatus' in callerUser()) || callerUser().approvalStatus == 'approved');
+    // Requires verified email token (or exact provisioned owner UID + email) to prevent unverified email spoofing;
+    // already-provisioned active /users/{uid} documents with role == 'PLATFORM_OWNER' remain supported via isPlatformOwner().
+    function isBootstrapPlatformOwner() {
+      return isOwnerEmail() || isProvisionedOwnerUid();
+    }
+
+    function isUserDocActive(u) {
+      return u.active == true &&
+        (!('accountStatus' in u) || u.accountStatus == 'ACTIVE') &&
+        (!('approvalStatus' in u) || u.approvalStatus == 'approved');
     }
 
     function isPlatformOwner() {
       return isBootstrapPlatformOwner() ||
-        (hasUserDoc() && isActiveUserDoc() && callerUser().role == 'PLATFORM_OWNER');
+        (hasUserDoc() && isPlatformOwnerDoc(callerUser()));
+    }
+
+    function isPlatformOwnerDoc(u) {
+      return isUserDocActive(u) && u.role == 'PLATFORM_OWNER';
+    }
+
+    function userDocOrg(u) {
+      return ('organizationId' in u && u.organizationId is string && u.organizationId.size() >= 3)
+        ? u.organizationId
+        : (
+            isUserDocActive(u) &&
+            u.role in ['PLATFORM_OWNER', 'STORE_ADMIN', 'STORE_MANAGER', 'STORE_STAFF', 'admin', 'store_executive', 'normal_user']
+            ? 'rackstock-main'
+            : ''
+          );
+    }
+
+    function bootstrapOrgFromDoc(u) {
+      return ('organizationId' in u && u.organizationId is string && u.organizationId.size() >= 3)
+        ? u.organizationId
+        : 'rackstock-main';
     }
 
     // Always derives caller's organizationId from server-stored /users/{uid}; never trusts client input.
     function callerOrgId() {
-      return isBootstrapPlatformOwner()
-        ? 'rackstock-main'
-        : (
-            hasUserDoc() &&
-            'organizationId' in callerUser() &&
-            callerUser().organizationId is string &&
-            callerUser().organizationId.size() >= 3
-            ? callerUser().organizationId
-            : (
-                hasUserDoc() &&
-                isActiveUserDoc() &&
-                callerUser().role in ['PLATFORM_OWNER', 'STORE_ADMIN', 'STORE_MANAGER', 'STORE_STAFF', 'admin', 'store_executive', 'normal_user']
-                ? 'rackstock-main'
-                : ''
-              )
-          );
+      return hasUserDoc()
+        ? (isBootstrapPlatformOwner() ? bootstrapOrgFromDoc(callerUser()) : userDocOrg(callerUser()))
+        : (isBootstrapPlatformOwner() ? 'rackstock-main' : '');
     }
 
     function docOrgId(data) {
@@ -107,32 +147,56 @@ service cloud.firestore {
     function isOrgActive(orgId) {
       return isValidOrgId(orgId) &&
         (
-          (orgId == 'rackstock-main' && (!exists(orgDocPath(orgId)) || get(orgDocPath(orgId)).data.status == 'ACTIVE')) ||
-          (exists(orgDocPath(orgId)) && get(orgDocPath(orgId)).data.status == 'ACTIVE')
+          (exists(orgDocPath(orgId)) && get(orgDocPath(orgId)).data.status == 'ACTIVE') ||
+          (orgId == 'rackstock-main' && !exists(orgDocPath(orgId)))
         );
     }
 
+    function isActiveMemberDoc(u, orgId) {
+      return isUserDocActive(u) && userDocOrg(u) == orgId;
+    }
+
+    function isActiveOperatorDoc(u, orgId) {
+      return isUserDocActive(u) &&
+        userDocOrg(u) == orgId &&
+        u.role in ['PLATFORM_OWNER', 'STORE_ADMIN', 'STORE_MANAGER', 'admin', 'store_executive'];
+    }
+
+    function isActiveAdminDoc(u, orgId) {
+      return isUserDocActive(u) &&
+        userDocOrg(u) == orgId &&
+        u.role in ['PLATFORM_OWNER', 'STORE_ADMIN', 'admin'];
+    }
+
+    function matchesBootstrapOrg(orgId) {
+      return hasUserDoc() ? bootstrapOrgFromDoc(callerUser()) == orgId : orgId == 'rackstock-main';
+    }
+
+    // Single-pass tenant membership checks (checks common /users/{uid} path first, then bootstrap owner fallback).
     function isActiveOrgMember(orgId) {
       return isSignedIn() &&
-        isValidOrgId(orgId) &&
-        callerOrgId() == orgId &&
         isOrgActive(orgId) &&
-        (isBootstrapPlatformOwner() || isActiveUserDoc());
+        (
+          (hasUserDoc() && isActiveMemberDoc(callerUser(), orgId)) ||
+          (isBootstrapPlatformOwner() && matchesBootstrapOrg(orgId))
+        );
     }
 
     function isOrgOperator(orgId) {
-      return isActiveOrgMember(orgId) &&
+      return isSignedIn() &&
+        isOrgActive(orgId) &&
         (
-          isBootstrapPlatformOwner() ||
-          (hasUserDoc() && callerUser().role in ['PLATFORM_OWNER', 'STORE_ADMIN', 'STORE_MANAGER', 'admin', 'store_executive'])
+          (hasUserDoc() && isActiveOperatorDoc(callerUser(), orgId)) ||
+          (isBootstrapPlatformOwner() && matchesBootstrapOrg(orgId))
         );
     }
 
     function isOrgAdmin(orgId) {
-      return isActiveOrgMember(orgId) &&
+      return isSignedIn() &&
+        isOrgActive(orgId) &&
         (
-          isBootstrapPlatformOwner() ||
-          (hasUserDoc() && callerUser().role in ['PLATFORM_OWNER', 'STORE_ADMIN', 'admin'])
+          (hasUserDoc() && isActiveAdminDoc(callerUser(), orgId)) ||
+          (isBootstrapPlatformOwner() && matchesBootstrapOrg(orgId))
         );
     }
 
@@ -142,9 +206,13 @@ service cloud.firestore {
       return isPlatformOwner() &&
         isValidOrgId(orgId) &&
         exists(orgDocPath(orgId)) &&
-        get(orgDocPath(orgId)).data.supportAccessGranted == true &&
-        get(orgDocPath(orgId)).data.supportAccessExpiresAt is timestamp &&
-        get(orgDocPath(orgId)).data.supportAccessExpiresAt > request.time;
+        hasActiveSupportGrant(get(orgDocPath(orgId)).data);
+    }
+
+    function hasActiveSupportGrant(orgData) {
+      return orgData.supportAccessGranted == true &&
+        orgData.supportAccessExpiresAt is timestamp &&
+        orgData.supportAccessExpiresAt > request.time;
     }
 
     // ==================== VALIDATION BLUEPRINTS ====================
@@ -296,7 +364,11 @@ service cloud.firestore {
             data.alternatePartNos.size() <= 25 &&
             (
               data.alternatePartNos.size() == 0 ||
-              (data.alternatePartNos[0] is string && data.alternatePartNos[0].size() <= 80)
+              (
+                data.alternatePartNos[0] is string && data.alternatePartNos[0].size() <= 80 &&
+                data.alternatePartNos[data.alternatePartNos.size() - 1] is string &&
+                data.alternatePartNos[data.alternatePartNos.size() - 1].size() <= 80
+              )
             )
           )
         ) &&
@@ -434,14 +506,33 @@ service cloud.firestore {
         data.keys().hasOnly([
           'workspaceId', 'organizationId', 'organizationName', 'warehouseCode',
           'defaultMinStock', 'lowStockAlertPercent',
+          'companyName', 'companyLogoDataUrl', 'companyAddress', 'companyPhone',
+          'companyGstin', 'companyTermsAndConditions', 'companyProfileUpdatedAt',
           'updatedBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidOrgId(data.workspaceId) &&
         data.organizationId == data.workspaceId &&
-        data.organizationName is string && data.organizationName.size() >= 1 && data.organizationName.size() <= 120 &&
-        data.warehouseCode is string && data.warehouseCode.size() >= 1 && data.warehouseCode.size() <= 40 &&
-        data.defaultMinStock is number && data.defaultMinStock >= 0 && data.defaultMinStock <= 1000000 &&
-        data.lowStockAlertPercent is number && data.lowStockAlertPercent >= 0 && data.lowStockAlertPercent <= 500 &&
+        isStrRange(data.organizationName, 1, 120) &&
+        isStrRange(data.warehouseCode, 1, 40) &&
+        isNumRange(data.defaultMinStock, 0, 1000000) &&
+        isNumRange(data.lowStockAlertPercent, 0, 500) &&
+        isOptStr(data, 'companyName', 120) &&
+        (
+          !('companyLogoDataUrl' in data) ||
+          (
+            data.companyLogoDataUrl is string &&
+            data.companyLogoDataUrl.size() <= 185000 &&
+            (
+              data.companyLogoDataUrl == '' ||
+              data.companyLogoDataUrl.matches('^data:image/(png|jpeg|jpg);base64,[A-Za-z0-9+/=]+$')
+            )
+          )
+        ) &&
+        isOptStr(data, 'companyAddress', 300) &&
+        isOptStr(data, 'companyPhone', 30) &&
+        isOptStr(data, 'companyGstin', 30) &&
+        isOptStr(data, 'companyTermsAndConditions', 1000) &&
+        isOptStr(data, 'companyProfileUpdatedAt', 40) &&
         isValidId(data.updatedBy) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -484,7 +575,39 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidEstimate(data) {
+    function isValidEstimateItem(item) {
+      return item is map &&
+        item.keys().hasOnly([
+          'id', 'partId', 'partNumber', 'description',
+          'quantity', 'rate', 'amount', 'isManualPart', 'referenceStockAtCreation',
+          'gstEnabled', 'gstRate', 'taxableAmount', 'cgstAmount', 'sgstAmount',
+          'igstAmount', 'gstAmount', 'lineTotal'
+        ]) &&
+        item.id is string && item.id.size() >= 1 && item.id.size() <= 80 &&
+        item.partId is string && item.partId.size() <= 128 &&
+        item.partNumber is string && item.partNumber.size() >= 1 && item.partNumber.size() <= 80 &&
+        item.description is string && item.description.size() >= 1 && item.description.size() <= 300 &&
+        item.quantity > 0 && item.quantity <= 1000000 &&
+        item.rate >= 0 &&
+        item.amount >= 0 &&
+        item.referenceStockAtCreation >= 0 &&
+        (item.rate + item.amount + item.referenceStockAtCreation) <= 1200000000 &&
+        item.isManualPart is bool &&
+        (!('gstEnabled' in item) || item.gstEnabled is bool) &&
+        (!('gstRate' in item) || (item.gstRate >= 0 && item.gstRate <= 100));
+    }
+
+    function isValidEstimateItemTail(item) {
+      return item is map &&
+        item.keys().size() >= 9 && item.keys().size() <= 17 &&
+        item.partNumber is string && item.partNumber.size() >= 1 && item.partNumber.size() <= 80 &&
+        item.quantity > 0 && item.quantity <= 1000000 &&
+        item.rate >= 0 && item.amount >= 0 &&
+        (item.rate + item.amount) <= 1100000000 &&
+        item.isManualPart is bool;
+    }
+
+    function isValidEstimateHeader(data) {
       return data.keys().hasOnly([
           'workspaceId', 'organizationId', 'estimateNumber', 'revisionNumber', 'sourceEstimateNumber',
           'estimateDate', 'vehicleNumber', 'customerName', 'customerMobile', 'status',
@@ -499,40 +622,112 @@ service cloud.firestore {
           'createdByUid', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.estimateNumber is string && data.estimateNumber.size() >= 4 && data.estimateNumber.size() <= 50 &&
+        data.revisionNumber >= 1 && data.revisionNumber <= 1000 &&
+        data.sourceEstimateNumber is string && data.sourceEstimateNumber.size() <= 50 &&
+        data.estimateDate is string && data.estimateDate.size() >= 4 && data.estimateDate.size() <= 20 &&
         data.vehicleNumber is string && data.vehicleNumber.size() >= 1 && data.vehicleNumber.size() <= 40 &&
         data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
-        data.status in ['DRAFT', 'FINALIZED', 'ACCEPTED', 'REJECTED', 'CONVERTED'] &&
+        data.customerMobile is string && data.customerMobile.size() <= 30 &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
-        data.items[0] is map && data.items[0].quantity is number && data.items[0].quantity > 0 &&
-        data.grandTotal is number && data.grandTotal >= 0 && data.grandTotal <= 1000000000 &&
-        data.createdAt is timestamp &&
+        isValidEstimateItem(data.items[0]) &&
+        (data.items.size() == 1 || isValidEstimateItemTail(data.items[data.items.size() - 1]));
+    }
+
+    function isValidEstimateTotals(data) {
+      return data.computerCharges >= 0 &&
+        data.labourCharges >= 0 &&
+        data.otherCharges >= 0 &&
+        data.otherChargesLabel is string && data.otherChargesLabel.size() <= 80 &&
+        data.discountAmount >= 0 &&
+        (!('gstMode' in data) || data.gstMode in ['COMPONENT', 'LEGACY_GLOBAL']) &&
+        data.gstEnabled is bool &&
+        data.gstType in ['INTRA_STATE', 'INTER_STATE'] &&
+        data.gstRate >= 0 && data.gstRate <= 100 &&
+        data.gstin is string && data.gstin.size() <= 30 &&
+        data.partsSubtotal >= 0 && data.partsSubtotal <= 1000000000 &&
+        data.additionalChargesTotal >= 0 &&
+        data.taxableAmount >= 0 && data.taxableAmount <= 1000000000 &&
+        data.cgstAmount >= 0 &&
+        data.sgstAmount >= 0 &&
+        data.igstAmount >= 0 &&
+        data.gstAmount >= 0 && data.gstAmount <= 1000000000 &&
+        data.grandTotal >= 0 && data.grandTotal <= 1000000000 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.termsAndConditions is string && data.termsAndConditions.size() <= 1000;
+    }
+
+    function isValidEstimate(data) {
+      return isValidEstimateHeader(data) && isValidEstimateTotals(data);
+    }
+
+    function isValidEstimateCounter(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'organizationId', 'dateKey', 'nextSeq', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'dateKey', 'nextSeq', 'updatedBy', 'updatedAt'
+        ]) &&
+        isValidOrgId(data.workspaceId) &&
+        data.organizationId == data.workspaceId &&
+        data.dateKey is string && data.dateKey.matches('^[0-9]{8}$') &&
+        data.nextSeq is int && data.nextSeq >= 1 && data.nextSeq <= 999999 &&
+        isValidId(data.updatedBy) &&
         data.updatedAt is timestamp;
+    }
+
+    function canCreateEstimateCounter(counterId) {
+      let data = request.resource.data;
+      let orgId = data.organizationId;
+      return isSignedIn() &&
+        isValidId(counterId) &&
+        isValidEstimateCounter(data) &&
+        isValidTenantBinding(data, orgId) &&
+        counterId == orgId + '_' + data.dateKey &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt == request.time &&
+        isOrgOperator(orgId);
+    }
+
+    function canUpdateEstimateCounter(counterId) {
+      let data = request.resource.data;
+      let prev = resource.data;
+      let orgId = docOrgId(prev);
+      return isSignedIn() &&
+        isValidId(counterId) &&
+        isValidEstimateCounter(data) &&
+        isValidTenantBinding(data, orgId) &&
+        data.dateKey == prev.dateKey &&
+        data.nextSeq > prev.nextSeq &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt == request.time &&
+        isOrgOperator(orgId);
     }
 
     function canCreateEstimate(estimateId) {
       let data = request.resource.data;
-      let orgId = callerOrgId();
+      let orgId = data.organizationId;
       return isValidId(estimateId) &&
+        data.workspaceId == orgId &&
         isOrgOperator(orgId) &&
-        isValidTenantBinding(data, orgId) &&
         data.status in ['DRAFT', 'FINALIZED'] &&
         data.convertedJobCardNumber == '' &&
         data.convertedAt == '' &&
         data.createdByUid == request.auth.uid &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
         data.createdAt == request.time &&
         data.updatedAt == request.time &&
         isValidEstimate(data);
     }
 
-    function canUpdateEstimate(estimateId) {
+    function canUpdateDraftEstimate(estimateId) {
       let data = request.resource.data;
       let prev = resource.data;
       let orgId = docOrgId(prev);
-      let changed = data.diff(prev).affectedKeys();
       return isValidId(estimateId) &&
-        prev.status != 'CONVERTED' &&
+        prev.status == 'DRAFT' &&
+        data.workspaceId == orgId &&
+        data.organizationId == orgId &&
         isOrgOperator(orgId) &&
-        isValidTenantBinding(data, orgId) &&
         data.estimateNumber == prev.estimateNumber &&
         data.revisionNumber == prev.revisionNumber &&
         data.sourceEstimateNumber == prev.sourceEstimateNumber &&
@@ -540,44 +735,45 @@ service cloud.firestore {
         data.createdBy == prev.createdBy &&
         data.createdAt == prev.createdAt &&
         data.updatedAt == request.time &&
-        isValidEstimate(data) &&
+        data.status in ['DRAFT', 'FINALIZED'] &&
+        data.convertedJobCardNumber == '' &&
+        data.convertedAt == '' &&
+        isValidEstimate(data);
+    }
+
+    function canTransitionLockedEstimate(estimateId) {
+      let data = request.resource.data;
+      let prev = resource.data;
+      let orgId = docOrgId(prev);
+      return isValidId(estimateId) &&
+        prev.status in ['FINALIZED', 'ACCEPTED', 'REJECTED'] &&
+        data.workspaceId == orgId &&
+        data.organizationId == orgId &&
+        isOrgOperator(orgId) &&
+        data.updatedAt == request.time &&
+        data.diff(prev).affectedKeys().hasOnly([
+          'status', 'convertedJobCardNumber', 'convertedAt', 'updatedAt'
+        ]) &&
+        data.convertedJobCardNumber is string &&
+        data.convertedJobCardNumber.size() <= 50 &&
+        data.convertedAt is string &&
+        data.convertedAt.size() <= 40 &&
         (
           (
-            prev.status == 'DRAFT' &&
-            data.status in ['DRAFT', 'FINALIZED'] &&
+            data.status in ['ACCEPTED', 'REJECTED'] &&
             data.convertedJobCardNumber == '' &&
             data.convertedAt == ''
           ) ||
           (
-            prev.status in ['FINALIZED', 'ACCEPTED', 'REJECTED'] &&
-            changed.hasOnly([
-              'status', 'convertedJobCardNumber', 'convertedAt', 'updatedAt'
-            ]) &&
-            (
-              (
-                data.status in ['ACCEPTED', 'REJECTED'] &&
-                data.convertedJobCardNumber == '' &&
-                data.convertedAt == ''
-              ) ||
-              (
-                prev.status in ['FINALIZED', 'ACCEPTED'] &&
-                data.status == 'CONVERTED' &&
-                data.convertedJobCardNumber.size() >= 1
-              )
-            )
+            prev.status in ['FINALIZED', 'ACCEPTED'] &&
+            data.status == 'CONVERTED' &&
+            data.convertedJobCardNumber.size() >= 1
           )
         );
     }
 
-    function isValidLubricantDrum(data) {
-      return data.keys().hasAll([
-          'workspaceId', 'organizationId', 'oilGrade', 'partNumber', 'containerId',
-          'capacityLitres', 'unitLabel', 'rackLocation', 'openedDate', 'unitRate',
-          'totalIssuedLitres', 'remainingLitres', 'status', 'dispenseLogs',
-          'createdByUid', 'createdBy', 'createdAtIso', 'updatedAtIso',
-          'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
+    function isValidLubricantDrumCore(data) {
+      return data.keys().hasOnly([
           'workspaceId', 'organizationId', 'oilGrade', 'partNumber', 'partId', 'containerId',
           'capacityLitres', 'unitLabel', 'rackLocation', 'openedDate', 'unitRate',
           'totalIssuedLitres', 'remainingLitres', 'status', 'dispenseLogs', 'topUpLogs',
@@ -586,8 +782,6 @@ service cloud.firestore {
           'createdByUid', 'createdBy', 'createdAtIso', 'updatedAtIso',
           'createdAt', 'updatedAt'
         ]) &&
-        isValidOrgId(data.workspaceId) &&
-        data.organizationId == data.workspaceId &&
         data.oilGrade is string && data.oilGrade.size() >= 1 && data.oilGrade.size() <= 100 &&
         data.partNumber is string && data.partNumber.size() <= 80 &&
         (!('partId' in data) || (data.partId is string && data.partId.size() <= 128)) &&
@@ -599,15 +793,21 @@ service cloud.firestore {
         data.unitRate is number && data.unitRate >= 0 && data.unitRate <= 100000000 &&
         data.totalIssuedLitres is number && data.totalIssuedLitres >= 0 && data.totalIssuedLitres <= 10000000 &&
         data.remainingLitres is number && data.remainingLitres >= 0 && data.remainingLitres <= 10000000 &&
-        data.status in ['ACTIVE', 'CLOSED'] &&
-        data.dispenseLogs is list &&
+        data.status in ['ACTIVE', 'CLOSED'];
+    }
+
+    function isValidLubricantDrumLogsAndMeta(data) {
+      return data.dispenseLogs is list &&
         data.dispenseLogs.size() <= 500 &&
         (
           data.dispenseLogs.size() == 0 ||
           (
             data.dispenseLogs[0] is map &&
             data.dispenseLogs[0].quantityLitres is number &&
-            data.dispenseLogs[0].quantityLitres > 0
+            data.dispenseLogs[0].quantityLitres > 0 &&
+            data.dispenseLogs[data.dispenseLogs.size() - 1] is map &&
+            data.dispenseLogs[data.dispenseLogs.size() - 1].quantityLitres is number &&
+            data.dispenseLogs[data.dispenseLogs.size() - 1].quantityLitres > 0
           )
         ) &&
         (
@@ -620,7 +820,10 @@ service cloud.firestore {
               (
                 data.topUpLogs[0] is map &&
                 data.topUpLogs[0].addedLitres is number &&
-                data.topUpLogs[0].addedLitres > 0
+                data.topUpLogs[0].addedLitres > 0 &&
+                data.topUpLogs[data.topUpLogs.size() - 1] is map &&
+                data.topUpLogs[data.topUpLogs.size() - 1].addedLitres is number &&
+                data.topUpLogs[data.topUpLogs.size() - 1].addedLitres > 0
               )
             )
           )
@@ -633,12 +836,44 @@ service cloud.firestore {
         (!('closedDate' in data) || (data.closedDate is string && data.closedDate.size() <= 20)) &&
         (!('closedBy' in data) || (data.closedBy is string && data.closedBy.size() <= 120)) &&
         (!('closingRemarks' in data) || (data.closingRemarks is string && data.closingRemarks.size() <= 240)) &&
-        isValidId(data.createdByUid) &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
         data.createdAtIso is string && data.createdAtIso.size() >= 4 && data.createdAtIso.size() <= 40 &&
         data.updatedAtIso is string && data.updatedAtIso.size() >= 4 && data.updatedAtIso.size() <= 40 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidLubricantDrum(data) {
+      return isValidLubricantDrumCore(data) && isValidLubricantDrumLogsAndMeta(data);
+    }
+
+    function canCreateLubricantDrum(drumId) {
+      let data = request.resource.data;
+      let orgId = data.organizationId;
+      return isSignedIn() &&
+        isValidId(drumId) &&
+        data.workspaceId == orgId &&
+        isOrgOperator(orgId) &&
+        data.createdByUid == request.auth.uid &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time &&
+        isValidLubricantDrum(data);
+    }
+
+    function canUpdateLubricantDrum(drumId) {
+      let data = request.resource.data;
+      let prev = resource.data;
+      let orgId = docOrgId(prev);
+      return isSignedIn() &&
+        isValidId(drumId) &&
+        data.workspaceId == orgId &&
+        data.organizationId == orgId &&
+        isOrgOperator(orgId) &&
+        data.createdByUid == prev.createdByUid &&
+        data.createdAt == prev.createdAt &&
+        data.updatedAt == request.time &&
+        isValidLubricantDrum(data);
     }
 
     // ==================== CONNECTION PROBE ====================
@@ -748,7 +983,6 @@ service cloud.firestore {
       allow list: if isBootstrapPlatformOwner() || isPlatformOwner() || (isSignedIn() &&
         (
           'organizationId' in existing() &&
-          existing().organizationId == callerOrgId() &&
           isOrgAdmin(existing().organizationId)
         ));
       allow create: if isBootstrapPlatformOwner() || (isSignedIn() &&
@@ -845,25 +1079,24 @@ service cloud.firestore {
         );
       allow list: if isSignedIn() &&
         (
-          (existing().workspaceId == callerOrgId() && isActiveOrgMember(existing().workspaceId)) ||
+          isActiveOrgMember(existing().workspaceId) ||
           hasAuthorizedSupportAccess(existing().workspaceId)
         );
       allow create: if isSignedIn() &&
         isValidId(partId) &&
         isValidPart(incoming()) &&
-        isValidTenantBinding(incoming(), callerOrgId()) &&
+        isOrgOperator(incoming().organizationId) &&
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        isOrgOperator(callerOrgId());
+        incoming().updatedAt == request.time;
       allow update: if isSignedIn() &&
         isValidId(partId) &&
         isValidPart(incoming()) &&
         isValidTenantBinding(incoming(), docOrgId(existing())) &&
+        isOrgOperator(docOrgId(existing())) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        isOrgOperator(docOrgId(existing()));
+        incoming().updatedAt == request.time;
       allow delete: if isSignedIn() &&
         isValidId(partId) &&
         isOrgAdmin(docOrgId(existing()));
@@ -885,25 +1118,24 @@ service cloud.firestore {
         );
       allow list: if isSignedIn() &&
         (
-          (existing().workspaceId == callerOrgId() && isActiveOrgMember(existing().workspaceId)) ||
+          isActiveOrgMember(existing().workspaceId) ||
           hasAuthorizedSupportAccess(existing().workspaceId)
         );
       allow create: if isSignedIn() &&
         isValidId(rackId) &&
         isValidRack(incoming()) &&
-        isValidTenantBinding(incoming(), callerOrgId()) &&
+        isOrgOperator(incoming().organizationId) &&
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        isOrgOperator(callerOrgId());
+        incoming().updatedAt == request.time;
       allow update: if isSignedIn() &&
         isValidId(rackId) &&
         isValidRack(incoming()) &&
         isValidTenantBinding(incoming(), docOrgId(existing())) &&
+        isOrgOperator(docOrgId(existing())) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        isOrgOperator(docOrgId(existing()));
+        incoming().updatedAt == request.time;
       allow delete: if isSignedIn() &&
         isValidId(rackId) &&
         isOrgAdmin(docOrgId(existing()));
@@ -925,27 +1157,26 @@ service cloud.firestore {
         );
       allow list: if isSignedIn() &&
         (
-          (existing().workspaceId == callerOrgId() && isActiveOrgMember(existing().workspaceId)) ||
+          isActiveOrgMember(existing().workspaceId) ||
           hasAuthorizedSupportAccess(existing().workspaceId)
         );
       allow create: if isSignedIn() &&
         isValidId(balanceId) &&
         isValidStockBalance(incoming()) &&
-        isValidTenantBinding(incoming(), callerOrgId()) &&
+        isOrgOperator(incoming().organizationId) &&
         incoming().updatedBy == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        isOrgOperator(callerOrgId());
+        incoming().updatedAt == request.time;
       allow update: if isSignedIn() &&
         isValidId(balanceId) &&
         isValidStockBalance(incoming()) &&
         isValidTenantBinding(incoming(), docOrgId(existing())) &&
+        isOrgOperator(docOrgId(existing())) &&
         incoming().partId == existing().partId &&
         incoming().rackId == existing().rackId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().updatedAt == request.time &&
-        isOrgOperator(docOrgId(existing()));
+        incoming().updatedAt == request.time;
       allow delete: if isSignedIn() &&
         isValidId(balanceId) &&
         isOrgOperator(docOrgId(existing()));
@@ -967,16 +1198,15 @@ service cloud.firestore {
         );
       allow list: if isSignedIn() &&
         (
-          (existing().workspaceId == callerOrgId() && isActiveOrgMember(existing().workspaceId)) ||
+          isActiveOrgMember(existing().workspaceId) ||
           hasAuthorizedSupportAccess(existing().workspaceId)
         );
       allow create: if isSignedIn() &&
         isValidId(movementId) &&
         isValidMovement(incoming()) &&
-        isValidTenantBinding(incoming(), callerOrgId()) &&
+        isOrgOperator(incoming().organizationId) &&
         incoming().idempotencyKey == movementId &&
-        incoming().createdAt == request.time &&
-        isOrgOperator(callerOrgId());
+        incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isSignedIn() &&
         isValidId(movementId) &&
@@ -999,15 +1229,14 @@ service cloud.firestore {
         );
       allow list: if isSignedIn() &&
         (
-          (existing().workspaceId == callerOrgId() && isOrgOperator(existing().workspaceId)) ||
+          isOrgOperator(existing().workspaceId) ||
           hasAuthorizedSupportAccess(existing().workspaceId)
         );
       allow create: if isSignedIn() &&
         isValidId(logId) &&
         isValidAuditLog(incoming()) &&
-        isValidTenantBinding(incoming(), callerOrgId()) &&
-        incoming().createdAt == request.time &&
-        isOrgOperator(callerOrgId());
+        isOrgOperator(incoming().organizationId) &&
+        incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if false;
     }
@@ -1028,7 +1257,7 @@ service cloud.firestore {
         );
       allow list: if isSignedIn() &&
         (
-          (existing().workspaceId == callerOrgId() && isActiveOrgMember(existing().workspaceId)) ||
+          isActiveOrgMember(existing().workspaceId) ||
           hasAuthorizedSupportAccess(existing().workspaceId)
         );
       allow create: if isSignedIn() &&
@@ -1038,13 +1267,10 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          (isPlatformOwner() && (settingId == incoming().organizationId || (settingId == 'general' && incoming().organizationId == 'rackstock-main'))) ||
-          (
-            isValidTenantBinding(incoming(), callerOrgId()) &&
-            (settingId == callerOrgId() || (settingId == 'general' && callerOrgId() == 'rackstock-main')) &&
-            isOrgAdmin(callerOrgId())
-          )
-        );
+          settingId == incoming().organizationId ||
+          (settingId == 'general' && incoming().organizationId == 'rackstock-main')
+        ) &&
+        (isPlatformOwner() || isOrgAdmin(incoming().organizationId));
       allow update: if isSignedIn() &&
         isValidId(settingId) &&
         isValidSettings(incoming()) &&
@@ -1054,7 +1280,9 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'organizationId', 'organizationName', 'warehouseCode', 'defaultMinStock',
-          'lowStockAlertPercent', 'updatedBy', 'updatedAt'
+          'lowStockAlertPercent', 'companyName', 'companyLogoDataUrl', 'companyAddress',
+          'companyPhone', 'companyGstin', 'companyTermsAndConditions', 'companyProfileUpdatedAt',
+          'updatedBy', 'updatedAt'
         ]) &&
         isOrgAdmin(docOrgId(existing()));
       allow delete: if false;
@@ -1069,39 +1297,33 @@ service cloud.firestore {
           (
             resource != null &&
             (
-              (
-                isActiveOrgMember(docOrgId(existing())) &&
-                (isOrgOperator(docOrgId(existing())) || existing().createdByUid == request.auth.uid)
-              ) ||
+              isOrgOperator(docOrgId(existing())) ||
+              (isActiveOrgMember(docOrgId(existing())) && existing().createdByUid == request.auth.uid) ||
               hasAuthorizedSupportAccess(docOrgId(existing()))
             )
           )
         );
       allow list: if isSignedIn() &&
         (
-          (
-            existing().workspaceId == callerOrgId() &&
-            isActiveOrgMember(existing().workspaceId) &&
-            (isOrgOperator(existing().workspaceId) || existing().createdByUid == request.auth.uid)
-          ) ||
+          isOrgOperator(existing().workspaceId) ||
+          (isActiveOrgMember(existing().workspaceId) && existing().createdByUid == request.auth.uid) ||
           hasAuthorizedSupportAccess(existing().workspaceId)
         );
       allow create: if isSignedIn() &&
         isValidId(entryId) &&
         isValidVehicleRegisterEntry(incoming()) &&
-        isValidTenantBinding(incoming(), callerOrgId()) &&
+        isOrgOperator(incoming().organizationId) &&
         incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        isOrgOperator(callerOrgId());
+        incoming().updatedAt == request.time;
       allow update: if isSignedIn() &&
         isValidId(entryId) &&
         isValidVehicleRegisterEntry(incoming()) &&
         isValidTenantBinding(incoming(), docOrgId(existing())) &&
+        isOrgOperator(docOrgId(existing())) &&
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        isOrgOperator(docOrgId(existing()));
+        incoming().updatedAt == request.time;
       allow delete: if isSignedIn() &&
         isValidId(entryId) &&
         isOrgOperator(docOrgId(existing()));
@@ -1123,17 +1345,42 @@ service cloud.firestore {
         );
       allow list: if isSignedIn() &&
         (
-          (existing().workspaceId == callerOrgId() && isActiveOrgMember(existing().workspaceId)) ||
+          isActiveOrgMember(existing().workspaceId) ||
           hasAuthorizedSupportAccess(existing().workspaceId)
         );
       allow create: if canCreateEstimate(estimateId);
-      allow update: if canUpdateEstimate(estimateId);
+      allow update: if resource != null &&
+        (
+          resource.data.status == 'DRAFT'
+            ? canUpdateDraftEstimate(estimateId)
+            : canTransitionLockedEstimate(estimateId)
+        );
       allow delete: if isSignedIn() &&
         isValidId(estimateId) &&
         (
           (existing().status == 'DRAFT' && isOrgOperator(docOrgId(existing()))) ||
           isOrgAdmin(docOrgId(existing()))
         );
+    }
+
+    // ==================== ESTIMATE COUNTERS (ATOMIC SEQUENTIAL NUMBERING, TENANT-ISOLATED) ====================
+    match /estimateCounters/{counterId} {
+      allow get: if isSignedIn() &&
+        isValidId(counterId) &&
+        (
+          (resource == null && isOrgOperator(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isOrgOperator(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
+        );
+      allow list: if false;
+      allow create: if canCreateEstimateCounter(counterId);
+      allow update: if canUpdateEstimateCounter(counterId);
+      allow delete: if false;
     }
 
     // ==================== LUBRICANTS & DRUMS (TENANT-ISOLATED) ====================
@@ -1152,25 +1399,11 @@ service cloud.firestore {
         );
       allow list: if isSignedIn() &&
         (
-          (existing().workspaceId == callerOrgId() && isActiveOrgMember(existing().workspaceId)) ||
+          isActiveOrgMember(existing().workspaceId) ||
           hasAuthorizedSupportAccess(existing().workspaceId)
         );
-      allow create: if isSignedIn() &&
-        isValidId(drumId) &&
-        isValidLubricantDrum(incoming()) &&
-        isValidTenantBinding(incoming(), callerOrgId()) &&
-        incoming().createdByUid == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        isOrgOperator(callerOrgId());
-      allow update: if isSignedIn() &&
-        isValidId(drumId) &&
-        isValidLubricantDrum(incoming()) &&
-        isValidTenantBinding(incoming(), docOrgId(existing())) &&
-        incoming().createdByUid == existing().createdByUid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        isOrgOperator(docOrgId(existing()));
+      allow create: if canCreateLubricantDrum(drumId);
+      allow update: if resource != null && canUpdateLubricantDrum(drumId);
       allow delete: if isSignedIn() &&
         isValidId(drumId) &&
         isOrgOperator(docOrgId(existing()));

@@ -6,16 +6,20 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
 if (import.meta.env.PROD) {
-  registerSW({
+  const updateSW = registerSW({
     immediate: true,
     onNeedRefresh() {
-      window.location.reload();
+      window.dispatchEvent(
+        new CustomEvent('rackstock:pwa-update-available', {
+          detail: { updateSW },
+        })
+      );
     },
     onRegisteredSW(_swUrl, r) {
       if (r) {
         setInterval(() => {
           void r.update();
-        }, 60 * 1000);
+        }, 5 * 60 * 1000);
       }
     },
   });
@@ -30,6 +34,23 @@ if (import.meta.env.PROD) {
     .catch(() => {
       // Ignore cleanup errors in restricted/sandboxed preview frames
     });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    try {
+      const key = 'rackstock_chunk_reload_at';
+      const last = Number(window.sessionStorage.getItem(key) || '0');
+      const now = Date.now();
+      if (!last || now - last > 15000) {
+        window.sessionStorage.setItem(key, String(now));
+        window.location.reload();
+      }
+    } catch {
+      // Avoid infinite reload loops when sessionStorage is blocked
+    }
+  });
 }
 
 createRoot(document.getElementById('root')!).render(

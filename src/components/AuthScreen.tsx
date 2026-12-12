@@ -15,6 +15,7 @@ import {
   LogOut,
   Monitor,
   Moon,
+  RefreshCw,
   ShieldAlert,
   Sun,
   UserCheck,
@@ -57,7 +58,11 @@ interface AuthScreenProps {
   onSignIn: (email: string, pass: string, remember: boolean) => void;
   onRegisterStore: (payload: RegisterStorePayload) => void;
   onGoogleSignIn: (remember: boolean) => void;
+  onForgotPassword?: (email: string) => Promise<void>;
   onSignOut?: () => void;
+  pwaUpdateAvailable?: boolean;
+  onApplyPwaUpdate?: () => void;
+  onDismissPwaUpdate?: () => void;
 }
 
 export function AuthScreen({
@@ -80,7 +85,11 @@ export function AuthScreen({
   onSignIn,
   onRegisterStore,
   onGoogleSignIn,
+  onForgotPassword,
   onSignOut,
+  pwaUpdateAvailable = false,
+  onApplyPwaUpdate,
+  onDismissPwaUpdate,
 }: AuthScreenProps) {
   const [mode, setMode] = useState<'login' | 'registerStore'>('login');
   const [storeNameInput, setStoreNameInput] = useState('');
@@ -96,6 +105,8 @@ export function AuthScreen({
   });
   const [passwordInput, setPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetNotice, setResetNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [rememberLogin, setRememberLogin] = useState(() => {
     try {
       return window.localStorage.getItem('rackstock_remember_login') === 'true';
@@ -103,6 +114,45 @@ export function AuthScreen({
       return false;
     }
   });
+
+  const handleForgotPasswordClick = async () => {
+    if (!onForgotPassword || resetBusy) return;
+    const email = emailInput.trim();
+    if (!email || !email.includes('@')) {
+      setResetNotice({
+        tone: 'error',
+        text:
+          language === 'hi'
+            ? 'पासवर्ड रीसेट लिंक पाने के लिए कृपया पहले अपना ईमेल दर्ज करें।'
+            : 'Please enter your email address above to receive a password reset link.',
+      });
+      return;
+    }
+    setResetBusy(true);
+    setResetNotice(null);
+    try {
+      await onForgotPassword(email);
+      setResetNotice({
+        tone: 'success',
+        text:
+          language === 'hi'
+            ? `${email} पर पासवर्ड रीसेट ईमेल भेज दिया गया है। इनबॉक्स या स्पैम फ़ोल्डर देखें।`
+            : `Password reset email sent to ${email}. Check your inbox or spam folder.`,
+      });
+    } catch (err) {
+      setResetNotice({
+        tone: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : language === 'hi'
+              ? 'पासवर्ड रीसेट ईमेल भेजने में समस्या हुई।'
+              : 'Could not send password reset email.',
+      });
+    } finally {
+      setResetBusy(false);
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -215,6 +265,41 @@ export function AuthScreen({
           </div>
         </div>
       </header>
+
+      {pwaUpdateAvailable && (
+        <div className="w-full max-w-5xl mx-auto px-5">
+          <div className="bg-blue-50/95 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-900 rounded-xl px-4 py-2.5 text-xs text-blue-950 dark:text-blue-100 flex flex-wrap items-center justify-between gap-2.5">
+            <span className="inline-flex items-center gap-2 font-medium">
+              <RefreshCw className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span>
+                {language === 'hi'
+                  ? 'RackStock का नया अपडेट तैयार है। कृपया रीलोड करें।'
+                  : 'A newer version of RackStock is ready to load.'}
+              </span>
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {onApplyPwaUpdate && (
+                <button
+                  type="button"
+                  onClick={onApplyPwaUpdate}
+                  className="px-3 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors"
+                >
+                  {language === 'hi' ? 'रीलोड करें' : 'Reload Now'}
+                </button>
+              )}
+              {onDismissPwaUpdate && (
+                <button
+                  type="button"
+                  onClick={onDismissPwaUpdate}
+                  className="px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-xs font-medium transition-colors"
+                >
+                  {language === 'hi' ? 'बाद में' : 'Later'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Centered Panel */}
       <main className="flex-1 flex items-center justify-center px-5 py-8">
@@ -546,16 +631,45 @@ export function AuthScreen({
                 </div>
 
                 {mode === 'login' && (
-                  <div className="flex items-center justify-between">
-                    <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700 dark:text-slate-300 select-none">
-                      <input
-                        type="checkbox"
-                        checked={rememberLogin}
-                        onChange={(e) => setRememberLogin(e.target.checked)}
-                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                      />
-                      <span>{t('rememberLoginLabel')}</span>
-                    </label>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700 dark:text-slate-300 select-none">
+                        <input
+                          type="checkbox"
+                          checked={rememberLogin}
+                          onChange={(e) => setRememberLogin(e.target.checked)}
+                          className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        <span>{t('rememberLoginLabel')}</span>
+                      </label>
+                      {onForgotPassword && (
+                        <button
+                          type="button"
+                          onClick={handleForgotPasswordClick}
+                          disabled={resetBusy}
+                          className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline disabled:opacity-50"
+                        >
+                          {resetBusy
+                            ? language === 'hi'
+                              ? 'भेजा जा रहा है...'
+                              : 'Sending...'
+                            : language === 'hi'
+                              ? 'पासवर्ड भूल गए?'
+                              : 'Forgot password?'}
+                        </button>
+                      )}
+                    </div>
+                    {resetNotice && (
+                      <div
+                        className={`text-xs rounded-lg px-3 py-2 border ${
+                          resetNotice.tone === 'success'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
+                        }`}
+                      >
+                        {resetNotice.text}
+                      </div>
+                    )}
                   </div>
                 )}
 

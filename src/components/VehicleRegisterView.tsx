@@ -20,7 +20,7 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { triggerXlsxDownload } from '../lib/spreadsheetWorkbook.ts';
 import type { TranslationKey } from '../i18n/translations.ts';
 import {
   buildDailyReportPrintableHtml,
@@ -28,6 +28,7 @@ import {
   isRunningInsideIframe,
   triggerPrintableIframePrint,
 } from '../lib/dailyReportPrint.ts';
+import { getIstDateIso, getIstDateOffsetIso } from '../lib/dateUtils.ts';
 import { exportVehicleRegisterToExcel } from '../lib/excelUtils.ts';
 import { makeIdempotencyKey } from '../lib/inventoryService.ts';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
@@ -75,7 +76,11 @@ interface VehicleRegisterViewProps {
       amcPrice: number;
       fmsPrice: number;
       rackId?: string;
-    }>
+    }>,
+    options?: {
+      linkedEstimateId?: string;
+      linkedEstimateNumber?: string;
+    }
   ) => Promise<void>;
   onUpdateEntry: (
     entry: VehicleRegisterEntry,
@@ -146,7 +151,7 @@ export function VehicleRegisterView({
   onEstimateJobCardSaved,
 }: VehicleRegisterViewProps) {
   const [entryFormOpen, setEntryFormOpen] = useState(false);
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => getIstDateIso());
   const [vehicleNumber, setVehicleNumber] = useState('');
   const [jobCardNumber, setJobCardNumber] = useState('');
   const [itemRows, setItemRows] = useState<NewItemRow[]>(() => [createEmptyItemRow()]);
@@ -163,7 +168,7 @@ export function VehicleRegisterView({
     if (!estimateDraft) return;
     setActiveTab('ledger');
     setEntryFormOpen(true);
-    setDate(estimateDraft.estimateDate || new Date().toISOString().slice(0, 10));
+    setDate(estimateDraft.estimateDate || getIstDateIso());
     setVehicleNumber(estimateDraft.vehicleNumber);
     setJobCardNumber('');
     setItemRows(
@@ -221,7 +226,7 @@ export function VehicleRegisterView({
     } catch {
       // ignore storage errors
     }
-    return new Date().toISOString().slice(0, 10);
+    return getIstDateIso();
   });
   const [compactDailyView, setCompactDailyView] = useState(false);
   const [dailyPrintPreviewOpen, setDailyPrintPreviewOpen] = useState(false);
@@ -388,7 +393,7 @@ export function VehicleRegisterView({
       setEntryFormOpen(false);
       return;
     }
-    setDate(new Date().toISOString().slice(0, 10));
+    setDate(getIstDateIso());
     setFormError(null);
     setSuccessNotice(null);
     if (itemRows.length === 0) {
@@ -594,10 +599,20 @@ export function VehicleRegisterView({
     }
 
     try {
-      await onSaveEntries(payload);
       const convertedRef = linkedEstimate;
-      if (convertedRef && onEstimateJobCardSaved) {
-        await onEstimateJobCardSaved(convertedRef.id, jNum);
+      await onSaveEntries(
+        payload,
+        convertedRef
+          ? {
+              linkedEstimateId: convertedRef.id,
+              linkedEstimateNumber: convertedRef.number,
+            }
+          : undefined
+      );
+      if (convertedRef) {
+        if (onEstimateJobCardSaved) {
+          await onEstimateJobCardSaved(convertedRef.id, jNum);
+        }
         setLinkedEstimate(null);
       }
       setSuccessNotice(
@@ -643,7 +658,7 @@ export function VehicleRegisterView({
 
   // Daily Vehicle Summary Data for Daily Reports (dateWise)
   const dailyVehicleSummary = useMemo(() => {
-    const targetDate = dailyReportDate || new Date().toISOString().slice(0, 10);
+    const targetDate = dailyReportDate || getIstDateIso();
     return computeDailyVehicleReport(entries, targetDate);
   }, [entries, dailyReportDate]);
 
@@ -752,16 +767,16 @@ export function VehicleRegisterView({
   // Smart Monitoring Analytics computation (excludes transfers, deletes, reversals & duplicates)
   const smartAnalysis = useMemo(() => {
     let daysWindow = 30;
-    const nowIso = new Date().toISOString().slice(0, 10);
-    let cutoffDate = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    const nowIso = getIstDateIso();
+    let cutoffDate = getIstDateOffsetIso(-30);
     let endDate: string | undefined;
 
     if (smartDaysWindow === '7') {
       daysWindow = 7;
-      cutoffDate = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+      cutoffDate = getIstDateOffsetIso(-7);
     } else if (smartDaysWindow === '90') {
       daysWindow = 90;
-      cutoffDate = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+      cutoffDate = getIstDateOffsetIso(-90);
     } else if (smartDaysWindow === 'custom' && smartFromDate) {
       cutoffDate = smartFromDate;
       endDate = smartToDate || nowIso;
@@ -820,10 +835,10 @@ export function VehicleRegisterView({
         'Status': i.status,
         'Suggested Reorder Qty': i.suggestedReorder,
       }));
-      const ws = XLSX.utils.json_to_sheet(rows);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Smart Stock Monitoring');
-      XLSX.writeFile(wb, 'rackstock-smart-monitoring.xlsx');
+      triggerXlsxDownload(
+        [{ name: 'Smart Stock Monitoring', rows }],
+        'rackstock-smart-monitoring.xlsx'
+      );
       return;
     }
 
@@ -848,10 +863,10 @@ export function VehicleRegisterView({
         'FMS': dailyVehicleSummary.totals.fms,
         'Grand Total': dailyVehicleSummary.totals.grandTotal,
       });
-      const ws = XLSX.utils.json_to_sheet(exportRows);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, `Daily_Summary_${dailyReportDate}`);
-      XLSX.writeFile(wb, `RackStock_Daily_Vehicle_Report_${dailyReportDate}.xlsx`);
+      triggerXlsxDownload(
+        [{ name: `Daily_Summary_${dailyReportDate}`, rows: exportRows }],
+        `RackStock_Daily_Vehicle_Report_${dailyReportDate}.xlsx`
+      );
       return;
     }
 
@@ -874,10 +889,10 @@ export function VehicleRegisterView({
         'FMS': monthlySummary.totals.fms,
         'Grand Total': monthlySummary.totals.grandTotal,
       });
-      const ws = XLSX.utils.json_to_sheet(exportRows);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Monthly_Report');
-      XLSX.writeFile(wb, 'RackStock_Monthly_Report.xlsx');
+      triggerXlsxDownload(
+        [{ name: 'Monthly_Report', rows: exportRows }],
+        'RackStock_Monthly_Report.xlsx'
+      );
       return;
     }
 
@@ -891,10 +906,10 @@ export function VehicleRegisterView({
         { 'Metric': 'FMS Amount', 'Value': financialTotals.fmsAmt },
         { 'Metric': 'Grand Total', 'Value': financialTotals.grandTotal },
       ];
-      const ws = XLSX.utils.json_to_sheet(exportRows);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Financial_Summary');
-      XLSX.writeFile(wb, 'RackStock_Financial_Summary.xlsx');
+      triggerXlsxDownload(
+        [{ name: 'Financial_Summary', rows: exportRows }],
+        'RackStock_Financial_Summary.xlsx'
+      );
       return;
     }
 
@@ -1258,7 +1273,8 @@ export function VehicleRegisterView({
                             <td className="py-2 px-2">
                               <input
                                 type="number"
-                                min="1"
+                                min="0.001"
+                                step="any"
                                 value={row.quantity}
                                 onChange={(e) => updateItemRow(idx, { quantity: e.target.value })}
                                 className="w-full min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums"
@@ -2333,7 +2349,8 @@ export function VehicleRegisterView({
                     </label>
                     <input
                       type="number"
-                      min="1"
+                      min="0.001"
+                      step="any"
                       required
                       value={editQuantity}
                       onChange={(ev) => {

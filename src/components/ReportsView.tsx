@@ -1,8 +1,10 @@
 import { useMemo } from 'react';
 import { Download } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
-import { exportInventoryToExcel } from '../lib/excelUtils.ts';
+import { exportReportsWorkbookToExcel } from '../lib/excelUtils.ts';
+import { getIstDateIso } from '../lib/dateUtils.ts';
 import type {
+  LubricantDrum,
   Movement,
   Part,
   Rack,
@@ -15,6 +17,7 @@ interface ReportsViewProps {
   racks: Rack[];
   balances: StockBalance[];
   movements: Movement[];
+  lubricantDrums?: LubricantDrum[];
 }
 
 export function ReportsView({
@@ -23,9 +26,11 @@ export function ReportsView({
   racks,
   balances,
   movements,
+  lubricantDrums = [],
 }: ReportsViewProps) {
+  const partMap = useMemo(() => new Map(parts.map((p) => [p.id, p])), [parts]);
+
   const lowStockRows = useMemo(() => {
-    const partMap = new Map(parts.map((p) => [p.id, p]));
     const rows: Array<{
       id: string;
       scope: 'part' | 'rack';
@@ -73,20 +78,56 @@ export function ReportsView({
     }
 
     return rows.sort((a, b) => b.shortfall - a.shortfall);
-  }, [parts, balances, t]);
+  }, [parts, balances, partMap, t]);
+
+  const valuationSummary = useMemo(() => {
+    let totalUnits = 0;
+    let totalPartsValue = 0;
+    for (const b of balances) {
+      totalUnits += b.currentBalance;
+      const part = partMap.get(b.partId);
+      const rate = Number(part?.unitPrice ?? part?.sellingRate ?? 0) || 0;
+      totalPartsValue += b.currentBalance * rate;
+    }
+
+    const activeDrums = lubricantDrums.filter((d) => d.status === 'ACTIVE');
+    let totalLubricantRemaining = 0;
+    let totalLubricantValue = 0;
+    for (const d of activeDrums) {
+      const rem = Math.max(0, Number(d.remainingLitres) || 0);
+      const rate = Math.max(0, Number(d.unitRate) || 0);
+      totalLubricantRemaining += rem;
+      totalLubricantValue += rem * rate;
+    }
+
+    return {
+      totalUnits,
+      totalPartsValue: Math.round(totalPartsValue * 100) / 100,
+      activeDrumCount: activeDrums.length,
+      totalLubricantRemaining: Math.round(totalLubricantRemaining * 100) / 100,
+      totalLubricantValue: Math.round(totalLubricantValue * 100) / 100,
+      combinedValue: Math.round((totalPartsValue + totalLubricantValue) * 100) / 100,
+    };
+  }, [balances, partMap, lubricantDrums]);
 
   const rackStats = useMemo(() => {
     return racks.map((r) => {
       const rackBals = balances.filter((b) => b.rackId === r.id);
       const distinctParts = new Set(rackBals.map((b) => b.partId)).size;
       const totalUnits = rackBals.reduce((s, b) => s + b.currentBalance, 0);
+      const estimatedValue = rackBals.reduce((s, b) => {
+        const part = partMap.get(b.partId);
+        const rate = Number(part?.unitPrice ?? part?.sellingRate ?? 0) || 0;
+        return s + b.currentBalance * rate;
+      }, 0);
       return {
         rack: r,
         distinctParts,
         totalUnits,
+        estimatedValue: Math.round(estimatedValue * 100) / 100,
       };
     });
-  }, [racks, balances]);
+  }, [racks, balances, partMap]);
 
   const movementTotals = useMemo(() => {
     let totalIn = 0;
@@ -116,13 +157,54 @@ export function ReportsView({
 
         <button
           type="button"
-          onClick={() => exportInventoryToExcel(balances, parts, 'rackstock-report.xlsx')}
+          onClick={() =>
+            exportReportsWorkbookToExcel(
+              { parts, racks, balances, movements, lubricantDrums },
+              `rackstock-report-${getIstDateIso()}.xlsx`
+            )
+          }
           className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap self-start sm:self-auto"
         >
           <Download className="w-4 h-4" aria-hidden="true" />
           <span>{t('exportReportExcel')}</span>
         </button>
       </div>
+
+      {/* Valuation & Stock Health Strip */}
+      <section className="rs-reveal rs-surface rounded-2xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200/80 dark:divide-slate-800/80">
+        <div className="p-5 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
+          <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            {t('totalUnitsLabel')}
+          </p>
+          <p className="mt-2 text-2xl font-display font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+            {valuationSummary.totalUnits.toLocaleString()}
+          </p>
+        </div>
+        <div className="p-5 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
+          <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Parts Valuation
+          </p>
+          <p className="mt-2 text-2xl font-display font-semibold font-mono tabular-nums text-blue-700 dark:text-blue-400">
+            ₹{valuationSummary.totalPartsValue.toLocaleString('en-IN')}
+          </p>
+        </div>
+        <div className="p-5 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
+          <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Active Oil Drums ({valuationSummary.activeDrumCount})
+          </p>
+          <p className="mt-2 text-2xl font-display font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+            {valuationSummary.totalLubricantRemaining.toLocaleString()} L
+          </p>
+        </div>
+        <div className="p-5 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
+          <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Combined Stock Value
+          </p>
+          <p className="mt-2 text-2xl font-display font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+            ₹{valuationSummary.combinedValue.toLocaleString('en-IN')}
+          </p>
+        </div>
+      </section>
 
       {/* Movement Summary Strip */}
       <section className="rs-reveal rs-stagger-1 rs-surface rounded-2xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200/80 dark:divide-slate-800/80">
@@ -221,7 +303,8 @@ export function ReportsView({
                   <th className="py-3.5 px-3">{t('rackName')}</th>
                   <th className="py-3.5 px-3">{t('zone')}</th>
                   <th className="py-3.5 px-3 text-right">{t('distinctParts')}</th>
-                  <th className="py-3.5 pl-3 pr-5 text-right">{t('unitsStored')}</th>
+                  <th className="py-3.5 px-3 text-right">{t('unitsStored')}</th>
+                  <th className="py-3.5 pl-3 pr-5 text-right">Est. Value (₹)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -237,8 +320,11 @@ export function ReportsView({
                     <td className="py-3 px-3 text-right font-mono text-xs tabular-nums">
                       {row.distinctParts}
                     </td>
-                    <td className="py-3 pl-3 pr-5 text-right font-mono text-xs font-semibold tabular-nums">
+                    <td className="py-3 px-3 text-right font-mono text-xs font-semibold tabular-nums">
                       {row.totalUnits.toLocaleString()}
+                    </td>
+                    <td className="py-3 pl-3 pr-5 text-right font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300">
+                      ₹{row.estimatedValue.toLocaleString('en-IN')}
                     </td>
                   </tr>
                 ))}
@@ -250,3 +336,4 @@ export function ReportsView({
     </div>
   );
 }
+
