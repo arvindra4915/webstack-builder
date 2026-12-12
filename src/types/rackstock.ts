@@ -679,6 +679,7 @@ export interface LubricantTopUpLog {
 
 export interface LubricantDrum {
   id: string;
+  workspaceId?: string;
   organizationId: string;
   oilGrade: string;
   partNumber: string;
@@ -702,6 +703,7 @@ export interface LubricantDrum {
   closedDate?: string;
   closedBy?: string;
   closingRemarks?: string;
+  createdByUid?: string;
   createdBy: string;
   createdAtIso: string;
   updatedAtIso: string;

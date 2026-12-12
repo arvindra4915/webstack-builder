@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   AlertTriangle,
@@ -15,11 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
-import {
-  deleteLubricantDrumFromIdb,
-  readLubricantDrumsFromIdb,
-  saveLubricantDrumToIdb,
-} from '../lib/indexedDbStorage.ts';
 import {
   LUBRICANT_GRADE_PRESETS,
   PACK_CAPACITY_PRESETS,
@@ -60,11 +55,13 @@ interface LubricantsViewProps {
   language?: Language;
   organizationId: string;
   currentUser: UserProfile;
+  drums: LubricantDrum[];
   parts: Part[];
   racks: Rack[];
   canOperate: boolean;
+  onSaveDrum: (drum: LubricantDrum, actionLabel?: string) => Promise<void>;
+  onDeleteDrum: (drum: LubricantDrum) => Promise<void>;
   onShowToast?: (message: string, tone?: 'success' | 'error' | 'info') => void;
-  onDrumsChanged?: (meta: { total: number; lowLevel: number }) => void;
 }
 
 function todayIso(): string {
@@ -80,13 +77,14 @@ export function LubricantsView({
   language = 'en',
   organizationId,
   currentUser,
+  drums,
   parts,
   racks,
   canOperate,
+  onSaveDrum,
+  onDeleteDrum,
   onShowToast,
-  onDrumsChanged,
 }: LubricantsViewProps) {
-  const [drums, setDrums] = useState<LubricantDrum[]>([]);
   const [activeTab, setActiveTab] = useState<LubricantTab>('ACTIVE');
   const [searchQuery, setSearchQuery] = useState('');
   const [monthFilter, setMonthFilter] = useState<string>(() => currentMonthIso());
@@ -149,28 +147,6 @@ export function LubricantsView({
 
   // Inline Delete Confirmation State
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
-  const notifyParentCounts = (list: readonly LubricantDrum[]) => {
-    const lowLevel = list.filter((d) => computeDrumMetrics(d).isLowLevel).length;
-    onDrumsChanged?.({ total: list.length, lowLevel });
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!organizationId || organizationId.trim().length < 3) {
-      setDrums([]);
-      return;
-    }
-    void readLubricantDrumsFromIdb(organizationId).then((list) => {
-      if (cancelled) return;
-      setDrums(list);
-      notifyParentCounts(list);
-    });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [organizationId]);
 
   const unitText = (unit: LubricantUnitLabel) =>
     unit === 'Kg' ? t('lubUnitKg') : t('lubUnitLitre');
@@ -411,9 +387,7 @@ export function LubricantsView({
               }
             : {}),
         });
-        const updatedList = await saveLubricantDrumToIdb(organizationId, updatedRecord);
-        setDrums(updatedList);
-        notifyParentCounts(updatedList);
+        await onSaveDrum(updatedRecord, 'DRUM_UPDATED');
         setOpenModalVisible(false);
         setEditingDrum(null);
         onShowToast?.(`${t('lubToastDrumUpdated')} ${updatedRecord.containerId}`, 'success');
@@ -432,9 +406,7 @@ export function LubricantsView({
           createdBy: currentUser.displayName || currentUser.email,
         });
 
-        const updated = await saveLubricantDrumToIdb(organizationId, record);
-        setDrums(updated);
-        notifyParentCounts(updated);
+        await onSaveDrum(record, 'DRUM_CREATED');
         setOpenModalVisible(false);
         setActiveTab('ACTIVE');
         onShowToast?.(`${t('lubToastDrumOpened')} ${record.containerId}`, 'success');
@@ -486,9 +458,7 @@ export function LubricantsView({
         addedBy: currentUser.displayName || currentUser.email,
       });
 
-      const updatedList = await saveLubricantDrumToIdb(organizationId, updatedDrum);
-      setDrums(updatedList);
-      notifyParentCounts(updatedList);
+      await onSaveDrum(updatedDrum, 'DRUM_REFILL');
       setAddStockTarget(null);
       onShowToast?.(
         `${t('lubToastStockAdded')} +${qty} ${unitText(updatedDrum.unitLabel)} (${updatedDrum.containerId})`,
@@ -505,9 +475,7 @@ export function LubricantsView({
     setSaving(true);
     try {
       const reopened = reopenLubricantDrum(drum);
-      const updatedList = await saveLubricantDrumToIdb(organizationId, reopened);
-      setDrums(updatedList);
-      notifyParentCounts(updatedList);
+      await onSaveDrum(reopened, 'DRUM_REOPENED');
       setActiveTab('ACTIVE');
       onShowToast?.(`${t('lubToastDrumReopened')} ${reopened.containerId}`, 'success');
     } catch (err) {
@@ -556,9 +524,7 @@ export function LubricantsView({
         vehicleOrJobCard: editLogVehicle,
         technicianRemarks: editLogRemarks,
       });
-      const updatedList = await saveLubricantDrumToIdb(organizationId, updatedDrum);
-      setDrums(updatedList);
-      notifyParentCounts(updatedList);
+      await onSaveDrum(updatedDrum, 'DRUM_LOG_EDITED');
       setEditLogTarget(null);
       onShowToast?.(t('lubToastLogUpdated'), 'success');
     } catch (err) {
@@ -572,9 +538,7 @@ export function LubricantsView({
     setSaving(true);
     try {
       const updatedDrum = deleteDispenseLogEntry(drum, logId);
-      const updatedList = await saveLubricantDrumToIdb(organizationId, updatedDrum);
-      setDrums(updatedList);
-      notifyParentCounts(updatedList);
+      await onSaveDrum(updatedDrum, 'DRUM_LOG_DELETED');
       setConfirmDeleteLogKey(null);
       onShowToast?.(t('lubToastLogDeleted'), 'info');
     } catch (err) {
@@ -638,9 +602,7 @@ export function LubricantsView({
         issuedBy: currentUser.displayName || currentUser.email,
       });
 
-      const updatedList = await saveLubricantDrumToIdb(organizationId, updatedDrum);
-      setDrums(updatedList);
-      notifyParentCounts(updatedList);
+      await onSaveDrum(updatedDrum, 'DRUM_DISPENSED');
       setDispenseTarget(null);
       onShowToast?.(
         `${t('lubToastDispensed')} ${qty} ${unitText(updatedDrum.unitLabel)} (${updatedDrum.containerId})`,
@@ -683,9 +645,7 @@ export function LubricantsView({
         closedDate: todayIso(),
       });
 
-      const updatedList = await saveLubricantDrumToIdb(organizationId, closedDrum);
-      setDrums(updatedList);
-      notifyParentCounts(updatedList);
+      await onSaveDrum(closedDrum, 'DRUM_CLOSED');
       setCloseTarget(null);
       onShowToast?.(`${t('lubToastDrumClosed')} ${closedDrum.containerId}`, 'success');
     } catch (err) {
@@ -695,12 +655,17 @@ export function LubricantsView({
     }
   };
 
-  const handleDeleteDrum = async (drumId: string) => {
-    const updatedList = await deleteLubricantDrumFromIdb(organizationId, drumId);
-    setDrums(updatedList);
-    notifyParentCounts(updatedList);
-    setConfirmDeleteId(null);
-    onShowToast?.(t('lubToastDrumDeleted'), 'info');
+  const handleDeleteDrum = async (drum: LubricantDrum) => {
+    setSaving(true);
+    try {
+      await onDeleteDrum(drum);
+      setConfirmDeleteId(null);
+      onShowToast?.(t('lubToastDrumDeleted'), 'info');
+    } catch (err) {
+      onShowToast?.(err instanceof Error ? err.message : t('errorGeneric'), 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleExportExcel = () => {
@@ -1002,8 +967,9 @@ export function LubricantsView({
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => void handleDeleteDrum(drum.id)}
-                                className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+                                disabled={saving}
+                                onClick={() => void handleDeleteDrum(drum)}
+                                className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
                               >
                                 {t('confirm')}
                               </button>

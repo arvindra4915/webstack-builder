@@ -1052,6 +1052,134 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LubricantDrum": {
+      "title": "LubricantDrum",
+      "description": "Tenant-isolated bulk oil, coolant, DEF, or grease drum with decimal loose-litre dispensing logs, top-up logs, and drum-closing variance reconciliation.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizationId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "oilGrade": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "partNumber": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "partId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "containerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "capacityLitres": { "type": "number" },
+        "unitLabel": {
+          "type": "string",
+          "enum": ["L", "Kg"]
+        },
+        "rackLocation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "openedDate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "unitRate": { "type": "number" },
+        "totalIssuedLitres": { "type": "number" },
+        "remainingLitres": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "CLOSED"]
+        },
+        "dispenseLogs": {
+          "type": "array",
+          "description": "Bounded list of loose-litre/kg dispensing entries (0 to 500 entries)."
+        },
+        "topUpLogs": {
+          "type": "array",
+          "description": "Optional bounded list of refill / stock top-up entries (0 to 200 entries)."
+        },
+        "actualLeftoverLitres": { "type": "number" },
+        "theoreticalRemainingLitres": { "type": "number" },
+        "varianceLitres": { "type": "number" },
+        "varianceStatus": {
+          "type": "string",
+          "enum": ["MATCHED", "SHORT", "EXCESS"]
+        },
+        "closedAtIso": { "type": "string", "maxLength": 40 },
+        "closedDate": { "type": "string", "maxLength": 20 },
+        "closedBy": { "type": "string", "maxLength": 120 },
+        "closingRemarks": { "type": "string", "maxLength": 240 },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAtIso": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "organizationId",
+        "oilGrade",
+        "partNumber",
+        "containerId",
+        "capacityLitres",
+        "unitLabel",
+        "rackLocation",
+        "openedDate",
+        "unitRate",
+        "totalIssuedLitres",
+        "remainingLitres",
+        "status",
+        "dispenseLogs",
+        "createdByUid",
+        "createdBy",
+        "createdAtIso",
+        "updatedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1102,6 +1230,10 @@
     "/estimates/{estimateId}": {
       "schema": { "$ref": "#/entities/Estimate" },
       "description": "Tenant-isolated customer Estimate / Quotation snapshots."
+    },
+    "/lubricantDrums/{drumId}": {
+      "schema": { "$ref": "#/entities/LubricantDrum" },
+      "description": "Tenant-isolated bulk lubricants, DEF, coolant, and grease drums with cross-device sync."
     }
   }
 }

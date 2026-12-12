@@ -110,10 +110,17 @@ import {
   loadOrgBulkDataFromIdb,
   readLubricantDrumsFromIdb,
   readPoDraftsFromIdb,
+  saveLubricantDrumsToIdb,
   saveOrgCollectionToIdb,
 } from './lib/indexedDbStorage.ts';
 import { buildFsnSummaryMetrics, computePartFsnAgeing } from './lib/fsnAgeingUtils.ts';
 import { computeDrumMetrics } from './lib/lubricantUtils.ts';
+import {
+  deleteLubricantDrumRecord,
+  mapLubricantDrumDoc,
+  migrateLocalLubricantDrumsToCloud,
+  saveLubricantDrumRecord,
+} from './lib/lubricantService.ts';
 import {
   enqueueOfflineOperation,
   hydrateOfflineQueueFromIdb,
@@ -151,6 +158,7 @@ import type {
   EstimateStatus,
   ExcelReconciliationItem,
   Language,
+  LubricantDrum,
   Movement,
   MovementType,
   NavSection,
@@ -283,11 +291,19 @@ export default function App() {
   const [movements, setMovements] = useState<Movement[]>([]);
   const [vehicleEntries, setVehicleEntries] = useState<VehicleRegisterEntry[]>([]);
   const [estimates, setEstimates] = useState<Estimate[]>([]);
+  const [lubricantDrums, setLubricantDrums] = useState<LubricantDrum[]>([]);
+  const [lubricantDrumsLoaded, setLubricantDrumsLoaded] = useState(false);
+  const lubricantDrumsRef = useRef<LubricantDrum[]>([]);
+  lubricantDrumsRef.current = lubricantDrums;
+  const lubricantMigrationInFlightRef = useRef(false);
   const [poDraftsCount, setPoDraftsCount] = useState(0);
-  const [lubricantStats, setLubricantStats] = useState<{ total: number; lowLevel: number }>({
-    total: 0,
-    lowLevel: 0,
-  });
+  const lubricantStats = useMemo(
+    () => ({
+      total: lubricantDrums.length,
+      lowLevel: lubricantDrums.filter((d) => computeDrumMetrics(d).isLowLevel).length,
+    }),
+    [lubricantDrums]
+  );
   const [estimateTransferDraft, setEstimateTransferDraft] = useState<EstimateJobCardDraft | null>(
     null
   );
@@ -473,8 +489,9 @@ export default function App() {
         setMovements([]);
         setVehicleEntries([]);
         setEstimates([]);
+        setLubricantDrums([]);
+        setLubricantDrumsLoaded(false);
         setPoDraftsCount(0);
-        setLubricantStats({ total: 0, lowLevel: 0 });
         setEstimateTransferDraft(null);
         setAuditLogs([]);
         setUsers([]);
@@ -726,8 +743,9 @@ export default function App() {
     setMovements([]);
     setVehicleEntries([]);
     setEstimates([]);
+    setLubricantDrums([]);
+    setLubricantDrumsLoaded(false);
     setPoDraftsCount(0);
-    setLubricantStats({ total: 0, lowLevel: 0 });
     setEstimateTransferDraft(null);
     setAuditLogs([]);
     setUsers([]);
@@ -771,17 +789,18 @@ export default function App() {
       void readPoDraftsFromIdb(activeOrgId).then((drafts) => {
         if (!cancelled) setPoDraftsCount(drafts.length);
       });
-      void readLubricantDrumsFromIdb(activeOrgId).then((drums) => {
-        if (cancelled) return;
-        const lowLevel = drums.filter((d) => computeDrumMetrics(d).isLowLevel).length;
-        setLubricantStats({ total: drums.length, lowLevel });
+      void readLubricantDrumsFromIdb(activeOrgId).then((cachedDrums) => {
+        if (!cancelled && cachedDrums.length > 0) {
+          setLubricantDrums((prev) => (prev.length === 0 ? cachedDrums : prev));
+        }
       });
     } else {
       setPendingOps([]);
       setSavedCompanyProfile(null);
       setBackupStatus({ ...EMPTY_BACKUP_TRACKER });
       setPoDraftsCount(0);
-      setLubricantStats({ total: 0, lowLevel: 0 });
+      setLubricantDrums([]);
+      setLubricantDrumsLoaded(false);
     }
     return () => {
       cancelled = true;
@@ -799,10 +818,23 @@ export default function App() {
       saveOrgCollectionToIdb(activeOrgId, 'movements', movements),
       saveOrgCollectionToIdb(activeOrgId, 'vehicleEntries', vehicleEntries),
       saveOrgCollectionToIdb(activeOrgId, 'estimates', estimates),
+      saveLubricantDrumsToIdb(activeOrgId, lubricantDrums),
       saveOrgCollectionToIdb(activeOrgId, 'offlineQueue', pendingOps),
     ]);
     showToast(t('toastIdbCompacted'), 'success');
-  }, [activeOrgId, parts, racks, balances, movements, vehicleEntries, estimates, pendingOps, showToast, t]);
+  }, [
+    activeOrgId,
+    parts,
+    racks,
+    balances,
+    movements,
+    vehicleEntries,
+    estimates,
+    lubricantDrums,
+    pendingOps,
+    showToast,
+    t,
+  ]);
 
   const pinScopeId = useMemo(
     () => (userProfile && activeOrgId.length >= 3 ? `${activeOrgId}_${userProfile.uid}` : ''),
@@ -926,6 +958,7 @@ export default function App() {
     const unsubs: Array<() => void> = [];
     setPartsLoaded(false);
     setRacksLoaded(false);
+    setLubricantDrumsLoaded(false);
 
     // 1. Parts (Strictly scoped to activeOrgId)
     const partsQuery = query(collection(db, 'parts'), where('workspaceId', '==', orgId));
@@ -1297,10 +1330,124 @@ export default function App() {
       )
     );
 
+    // 8. Lubricants & Drums (Strictly scoped to activeOrgId; synced across all devices)
+    const lubricantsQuery = query(
+      collection(db, 'lubricantDrums'),
+      where('workspaceId', '==', orgId)
+    );
+    unsubs.push(
+      onSnapshot(
+        lubricantsQuery,
+        (snap) => {
+          const list = snap.docs
+            .map((d) => mapLubricantDrumDoc(d.id, orgId, d.data() as Record<string, unknown>))
+            .sort((a, b) => {
+              if (a.status !== b.status) return a.status === 'ACTIVE' ? -1 : 1;
+              return (b.updatedAtIso ?? b.createdAtIso ?? '').localeCompare(
+                a.updatedAtIso ?? a.createdAtIso ?? ''
+              );
+            });
+          let migratedFlag = false;
+          try {
+            migratedFlag =
+              typeof window !== 'undefined' &&
+              window.localStorage.getItem(`rackstock_lub_cloud_migrated_v1_${orgId}`) === '1';
+          } catch {
+            migratedFlag = false;
+          }
+          setLubricantDrums((prev) => {
+            // Preserve pre-migration local mobile drums in UI until one-time cloud upload completes
+            if (!migratedFlag && list.length === 0 && prev.length > 0) {
+              return prev;
+            }
+            return list;
+          });
+          setLubricantDrumsLoaded(true);
+          if (migratedFlag) {
+            void saveLubricantDrumsToIdb(orgId, list);
+          }
+        },
+        (err) => reportListenerError(err, OperationType.LIST, 'lubricantDrums')
+      )
+    );
+
     return () => {
       for (const unsub of unsubs) unsub();
     };
   }, [canSubscribe, canOperate, authUser, activeOrgId, reportListenerError]);
+
+  // One-time safe upload of any locally saved mobile oil drums to Cloud Firestore
+  useEffect(() => {
+    if (
+      !canSubscribe ||
+      !canOperate ||
+      !isOnline ||
+      !lubricantDrumsLoaded ||
+      !userProfile ||
+      activeOrgId.length < 3
+    ) {
+      return;
+    }
+
+    const migrationKey = `rackstock_lub_cloud_migrated_v1_${activeOrgId}`;
+    try {
+      if (window.localStorage.getItem(migrationKey) === '1') return;
+    } catch {
+      // ignore storage read failure
+    }
+    if (lubricantMigrationInFlightRef.current) return;
+    lubricantMigrationInFlightRef.current = true;
+
+    void readLubricantDrumsFromIdb(activeOrgId)
+      .then(async (localDrums) => {
+        const cloudDrums = lubricantDrumsRef.current;
+        if (localDrums.length === 0) {
+          try {
+            window.localStorage.setItem(migrationKey, '1');
+          } catch {
+            // ignore
+          }
+          await saveLubricantDrumsToIdb(activeOrgId, cloudDrums);
+          return;
+        }
+
+        const res = await migrateLocalLubricantDrumsToCloud(
+          userProfile,
+          cloudDrums,
+          localDrums
+        );
+        try {
+          window.localStorage.setItem(migrationKey, '1');
+        } catch {
+          // ignore
+        }
+        if (res.migratedCount === 0) {
+          await saveLubricantDrumsToIdb(activeOrgId, cloudDrums);
+        } else {
+          showToast(
+            language === 'hi'
+              ? `${res.migratedCount} ऑयल ड्रम क्लाउड पर सिंक हो गए (अब फोन और PC दोनों पर दिखेंगे)`
+              : `Synced ${res.migratedCount} local oil drum(s) to cloud`,
+            'success'
+          );
+        }
+      })
+      .catch(() => {
+        // Non-fatal; will retry automatically next time online
+      })
+      .finally(() => {
+        lubricantMigrationInFlightRef.current = false;
+      });
+  }, [
+    canSubscribe,
+    canOperate,
+    isOnline,
+    lubricantDrumsLoaded,
+    userProfile,
+    activeOrgId,
+    language,
+    showToast,
+  ]);
 
   // Role-gated subscriptions: Audit Logs (Store Operators & Admins, strictly scoped to activeOrgId)
   useEffect(() => {
@@ -2497,6 +2644,63 @@ export default function App() {
     }
   };
 
+  // --- Lubricants & Drums Cloud Handlers (Cross-device Firestore sync + IDB cache) ---
+  const handleSaveLubricantDrum = async (
+    drum: LubricantDrum,
+    actionLabel?: string
+  ): Promise<void> => {
+    if (!userProfile) throw new Error(t('errNotSignedIn'));
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      throw new Error(t('toastLockSaveParts'));
+    }
+    setSaving(true);
+    try {
+      const saved = await saveLubricantDrumRecord(userProfile, drum, { actionLabel });
+      setLubricantDrums((prev) => {
+        const next = [saved, ...prev.filter((d) => d.id !== saved.id)].sort((a, b) => {
+          if (a.status !== b.status) return a.status === 'ACTIVE' ? -1 : 1;
+          return (b.updatedAtIso ?? b.createdAtIso ?? '').localeCompare(
+            a.updatedAtIso ?? a.createdAtIso ?? ''
+          );
+        });
+        void saveLubricantDrumsToIdb(activeOrgId, next);
+        return next;
+      });
+      noteInventoryMutated();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('errorGeneric');
+      showToast(msg, 'error');
+      throw err instanceof Error ? err : new Error(msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteLubricantDrum = async (drum: LubricantDrum): Promise<void> => {
+    if (!userProfile) throw new Error(t('errNotSignedIn'));
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      throw new Error(t('toastLockDeleteRecords'));
+    }
+    setSaving(true);
+    try {
+      await deleteLubricantDrumRecord(userProfile, drum);
+      setLubricantDrums((prev) => {
+        const next = prev.filter((d) => d.id !== drum.id);
+        void saveLubricantDrumsToIdb(activeOrgId, next);
+        return next;
+      });
+      noteInventoryMutated();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('errorGeneric');
+      showToast(msg, 'error');
+      throw err instanceof Error ? err : new Error(msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   // Surface fatal Firestore rule/connection errors to ErrorBoundary
   if (fatalError) {
     throw fatalError;
@@ -2854,11 +3058,13 @@ export default function App() {
                 language={language}
                 organizationId={activeOrgId}
                 currentUser={userProfile}
+                drums={lubricantDrums}
                 parts={parts}
                 racks={racks}
                 canOperate={effectiveCanOperate}
+                onSaveDrum={handleSaveLubricantDrum}
+                onDeleteDrum={handleDeleteLubricantDrum}
                 onShowToast={showToast}
-                onDrumsChanged={setLubricantStats}
               />
             )}
           </div>

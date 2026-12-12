@@ -569,6 +569,78 @@ service cloud.firestore {
         );
     }
 
+    function isValidLubricantDrum(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'organizationId', 'oilGrade', 'partNumber', 'containerId',
+          'capacityLitres', 'unitLabel', 'rackLocation', 'openedDate', 'unitRate',
+          'totalIssuedLitres', 'remainingLitres', 'status', 'dispenseLogs',
+          'createdByUid', 'createdBy', 'createdAtIso', 'updatedAtIso',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'organizationId', 'oilGrade', 'partNumber', 'partId', 'containerId',
+          'capacityLitres', 'unitLabel', 'rackLocation', 'openedDate', 'unitRate',
+          'totalIssuedLitres', 'remainingLitres', 'status', 'dispenseLogs', 'topUpLogs',
+          'actualLeftoverLitres', 'theoreticalRemainingLitres', 'varianceLitres',
+          'varianceStatus', 'closedAtIso', 'closedDate', 'closedBy', 'closingRemarks',
+          'createdByUid', 'createdBy', 'createdAtIso', 'updatedAtIso',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidOrgId(data.workspaceId) &&
+        data.organizationId == data.workspaceId &&
+        data.oilGrade is string && data.oilGrade.size() >= 1 && data.oilGrade.size() <= 100 &&
+        data.partNumber is string && data.partNumber.size() <= 80 &&
+        (!('partId' in data) || (data.partId is string && data.partId.size() <= 128)) &&
+        data.containerId is string && data.containerId.size() >= 1 && data.containerId.size() <= 80 &&
+        data.capacityLitres is number && data.capacityLitres > 0 && data.capacityLitres <= 1000000 &&
+        data.unitLabel in ['L', 'Kg'] &&
+        data.rackLocation is string && data.rackLocation.size() >= 1 && data.rackLocation.size() <= 40 &&
+        data.openedDate is string && data.openedDate.size() >= 4 && data.openedDate.size() <= 20 &&
+        data.unitRate is number && data.unitRate >= 0 && data.unitRate <= 100000000 &&
+        data.totalIssuedLitres is number && data.totalIssuedLitres >= 0 && data.totalIssuedLitres <= 10000000 &&
+        data.remainingLitres is number && data.remainingLitres >= 0 && data.remainingLitres <= 10000000 &&
+        data.status in ['ACTIVE', 'CLOSED'] &&
+        data.dispenseLogs is list &&
+        data.dispenseLogs.size() <= 500 &&
+        (
+          data.dispenseLogs.size() == 0 ||
+          (
+            data.dispenseLogs[0] is map &&
+            data.dispenseLogs[0].quantityLitres is number &&
+            data.dispenseLogs[0].quantityLitres > 0
+          )
+        ) &&
+        (
+          !('topUpLogs' in data) ||
+          (
+            data.topUpLogs is list &&
+            data.topUpLogs.size() <= 200 &&
+            (
+              data.topUpLogs.size() == 0 ||
+              (
+                data.topUpLogs[0] is map &&
+                data.topUpLogs[0].addedLitres is number &&
+                data.topUpLogs[0].addedLitres > 0
+              )
+            )
+          )
+        ) &&
+        (!('actualLeftoverLitres' in data) || (data.actualLeftoverLitres is number && data.actualLeftoverLitres >= 0 && data.actualLeftoverLitres <= 10000000)) &&
+        (!('theoreticalRemainingLitres' in data) || (data.theoreticalRemainingLitres is number && data.theoreticalRemainingLitres >= -10000000 && data.theoreticalRemainingLitres <= 10000000)) &&
+        (!('varianceLitres' in data) || (data.varianceLitres is number && data.varianceLitres >= -10000000 && data.varianceLitres <= 10000000)) &&
+        (!('varianceStatus' in data) || data.varianceStatus in ['MATCHED', 'SHORT', 'EXCESS']) &&
+        (!('closedAtIso' in data) || (data.closedAtIso is string && data.closedAtIso.size() <= 40)) &&
+        (!('closedDate' in data) || (data.closedDate is string && data.closedDate.size() <= 20)) &&
+        (!('closedBy' in data) || (data.closedBy is string && data.closedBy.size() <= 120)) &&
+        (!('closingRemarks' in data) || (data.closingRemarks is string && data.closingRemarks.size() <= 240)) &&
+        isValidId(data.createdByUid) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+        data.createdAtIso is string && data.createdAtIso.size() >= 4 && data.createdAtIso.size() <= 40 &&
+        data.updatedAtIso is string && data.updatedAtIso.size() >= 4 && data.updatedAtIso.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // ==================== CONNECTION PROBE ====================
     match /test/connection {
       allow get: if isSignedIn();
@@ -1062,6 +1134,46 @@ service cloud.firestore {
           (existing().status == 'DRAFT' && isOrgOperator(docOrgId(existing()))) ||
           isOrgAdmin(docOrgId(existing()))
         );
+    }
+
+    // ==================== LUBRICANTS & DRUMS (TENANT-ISOLATED) ====================
+    match /lubricantDrums/{drumId} {
+      allow get: if isSignedIn() &&
+        isValidId(drumId) &&
+        (
+          (resource == null && isActiveOrgMember(callerOrgId())) ||
+          (
+            resource != null &&
+            (
+              isActiveOrgMember(docOrgId(existing())) ||
+              hasAuthorizedSupportAccess(docOrgId(existing()))
+            )
+          )
+        );
+      allow list: if isSignedIn() &&
+        (
+          (existing().workspaceId == callerOrgId() && isActiveOrgMember(existing().workspaceId)) ||
+          hasAuthorizedSupportAccess(existing().workspaceId)
+        );
+      allow create: if isSignedIn() &&
+        isValidId(drumId) &&
+        isValidLubricantDrum(incoming()) &&
+        isValidTenantBinding(incoming(), callerOrgId()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isOrgOperator(callerOrgId());
+      allow update: if isSignedIn() &&
+        isValidId(drumId) &&
+        isValidLubricantDrum(incoming()) &&
+        isValidTenantBinding(incoming(), docOrgId(existing())) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isOrgOperator(docOrgId(existing()));
+      allow delete: if isSignedIn() &&
+        isValidId(drumId) &&
+        isOrgOperator(docOrgId(existing()));
     }
   }
 }
