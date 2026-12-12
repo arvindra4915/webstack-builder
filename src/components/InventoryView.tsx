@@ -78,6 +78,7 @@ interface InventoryViewProps {
     rackId?: string
   ) => void;
   onQuickAddRack?: () => void;
+  onOpenRackManager?: (rackId: string) => void;
 }
 
 export function InventoryView({
@@ -98,6 +99,7 @@ export function InventoryView({
   onUpdateRackMin,
   onJumpOperation,
   onQuickAddRack,
+  onOpenRackManager,
 }: InventoryViewProps) {
   const [viewMode, setViewMode] = useState<'locator' | 'ledger'>('locator');
   const [rackFilter, setRackFilter] = useState<string>('');
@@ -107,6 +109,7 @@ export function InventoryView({
   const [partModalOpen, setPartModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'add' | 'edit' | 'add_to_rack'>('add');
   const [editingPart, setEditingPart] = useState<Part | null>(null);
+  const [editingTargetBalance, setEditingTargetBalance] = useState<StockBalance | null>(null);
   const [partNumber, setPartNumber] = useState('');
   const [description, setDescription] = useState('');
   const [barcode, setBarcode] = useState('');
@@ -142,6 +145,10 @@ export function InventoryView({
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
   const activeRacks = useMemo(() => racks.filter((r) => r.active), [racks]);
+  const selectedFilterRack = useMemo(
+    () => (rackFilter ? racks.find((r) => r.id === rackFilter) ?? null : null),
+    [rackFilter, racks]
+  );
   const partMap = useMemo(() => new Map(parts.map((p) => [p.id, p])), [parts]);
 
   // O(M) index of balances by partId (eliminates O(N * M) nested filtering)
@@ -175,7 +182,10 @@ export function InventoryView({
   );
 
   const targetPartForStock =
-    matchedExistingPart ?? (modalMode === 'add_to_rack' ? editingPart : null);
+    matchedExistingPart ??
+    (modalMode === 'add_to_rack' || (modalMode === 'edit' && editingTargetBalance)
+      ? editingPart
+      : null);
 
   const targetPartBalances = useMemo(
     () => (targetPartForStock ? (balancesByPartId.get(targetPartForStock.id) ?? []) : []),
@@ -216,12 +226,27 @@ export function InventoryView({
     if (partMinStock === '0' && matchedExistingPart.partMinStock > 0) {
       setPartMinStock(String(matchedExistingPart.partMinStock));
     }
-    if (matchedExistingBestRack) {
+    if (selectedFilterRack) {
+      const existingInFilteredRack = balances.find(
+        (b) => b.partId === matchedExistingPart.id && b.rackId === selectedFilterRack.id
+      );
+      setSelectedRackId(selectedFilterRack.id);
+      setRackText(selectedFilterRack.code);
+      setRackMinStock(String(existingInFilteredRack?.rackMinStock ?? 0));
+    } else if (matchedExistingBestRack) {
       setSelectedRackId(matchedExistingBestRack.rackId);
       setRackText(matchedExistingBestRack.rackCode);
       setRackMinStock(String(matchedExistingBestRack.rackMinStock));
     }
-  }, [modalMode, partModalOpen, matchedExistingPart, matchedExistingBestRack, partMinStock]);
+  }, [
+    modalMode,
+    partModalOpen,
+    matchedExistingPart,
+    matchedExistingBestRack,
+    selectedFilterRack,
+    balances,
+    partMinStock,
+  ]);
 
   useEffect(() => {
     if (!matchedExistingPart) return;
@@ -281,6 +306,7 @@ export function InventoryView({
     setPartFormScannerOpen(false);
     setModalMode('add');
     setEditingPart(null);
+    setEditingTargetBalance(null);
     setPartNumber('');
     setDescription('');
     setBarcode('');
@@ -293,7 +319,7 @@ export function InventoryView({
     setReplacesPartNo('');
     setAlternatePartNosText('');
     setCompatibleModels('');
-    const defaultRack = activeRacks[0] ?? null;
+    const defaultRack = selectedFilterRack ?? activeRacks[0] ?? null;
     setSelectedRackId(defaultRack?.id ?? '');
     setRackText(defaultRack?.code ?? '');
     setOpeningQuantity('0');
@@ -304,11 +330,12 @@ export function InventoryView({
     setPartModalOpen(true);
   };
 
-  const openEditPartModal = (part: Part) => {
+  const openEditPartModal = (part: Part, targetBalance: StockBalance | null = null) => {
     lastAutoDetectedPartIdRef.current = null;
     setPartFormScannerOpen(false);
     setModalMode('edit');
     setEditingPart(part);
+    setEditingTargetBalance(targetBalance);
     setPartNumber(part.partNumber);
     setDescription(part.description);
     setBarcode(part.barcode);
@@ -327,11 +354,11 @@ export function InventoryView({
     setReplacesPartNo(part.replacesPartNo ?? '');
     setAlternatePartNosText(formatAlternatePartNos(part.alternatePartNos));
     setCompatibleModels(part.compatibleModels ?? '');
-    setSelectedRackId('');
-    setRackText('');
+    setSelectedRackId(targetBalance?.rackId ?? '');
+    setRackText(targetBalance?.rackCode ?? '');
     setOpeningQuantity('0');
     setStockAdjustDirection('IN');
-    setRackMinStock('0');
+    setRackMinStock(targetBalance ? String(targetBalance.rackMinStock) : '0');
     setSubmitKey(makeIdempotencyKey('open'));
     setFormError(null);
     setPartModalOpen(true);
@@ -346,6 +373,7 @@ export function InventoryView({
 
     setModalMode('add_to_rack');
     setEditingPart(part);
+    setEditingTargetBalance(null);
     setPartNumber(part.partNumber);
     setDescription(part.description);
     setBarcode(part.barcode);
@@ -364,7 +392,11 @@ export function InventoryView({
     setReplacesPartNo(part.replacesPartNo ?? '');
     setAlternatePartNosText(formatAlternatePartNos(part.alternatePartNos));
     setCompatibleModels(part.compatibleModels ?? '');
-    const defaultRack = unstockedRack ?? activeRacks[0] ?? null;
+    const defaultRack =
+      (selectedFilterRack && selectedFilterRack.active ? selectedFilterRack : null) ??
+      unstockedRack ??
+      activeRacks[0] ??
+      null;
     setSelectedRackId(defaultRack?.id ?? '');
     setRackText(defaultRack?.code ?? '');
     setOpeningQuantity('1');
@@ -505,19 +537,20 @@ export function InventoryView({
       return;
     }
 
-    const resolvedRack =
-      modalMode !== 'edit'
-        ? resolveRackSelection({
-            inputText: rackText,
-            selectedRackId,
-            racks,
-            allowCreate: true,
-          })
-        : null;
+    const showRackSectionInModal =
+      modalMode !== 'edit' || editingTargetBalance !== null;
+    const resolvedRack = showRackSectionInModal
+      ? resolveRackSelection({
+          inputText: rackText,
+          selectedRackId,
+          racks,
+          allowCreate: modalMode !== 'edit',
+        })
+      : null;
     const hasTargetRack = Boolean(resolvedRack);
 
     const qtyNum = Number(openingQuantity);
-    if (modalMode !== 'edit' && hasTargetRack && (Number.isNaN(qtyNum) || qtyNum < 0)) {
+    if (showRackSectionInModal && hasTargetRack && (Number.isNaN(qtyNum) || qtyNum < 0)) {
       setFormError(t('errInvalidQuantity'));
       return;
     }
@@ -526,7 +559,7 @@ export function InventoryView({
     const effectiveAdjustDir: 'IN' | 'OUT' =
       targetPartForStock && stockAdjustDirection === 'OUT' ? 'OUT' : 'IN';
     if (
-      modalMode !== 'edit' &&
+      showRackSectionInModal &&
       hasTargetRack &&
       effectiveAdjustDir === 'OUT' &&
       qtyNum > currentRackQty
@@ -600,13 +633,28 @@ export function InventoryView({
                 <span>{t('addRack')}</span>
               </button>
             )}
+            {selectedFilterRack && onOpenRackManager && (
+              <button
+                type="button"
+                onClick={() => onOpenRackManager(selectedFilterRack.id)}
+                className="rs-btn-secondary min-h-[44px] px-4 py-2 rounded-lg text-sm font-semibold text-blue-700 dark:text-blue-300 inline-flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <span>
+                  {t('rackManagePartsBtn')} · {selectedFilterRack.code}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={openAddPartModal}
               className="rs-btn-primary min-h-[44px] px-4 py-2 rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>{t('addPart')}</span>
+              <span>
+                {selectedFilterRack
+                  ? `${t('rackFilteredAddBtnPrefix')} ${selectedFilterRack.code}`
+                  : t('addPart')}
+              </span>
             </button>
           </div>
         )}
@@ -946,6 +994,15 @@ export function InventoryView({
                                       >
                                         -
                                       </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onDeleteBalance(b)}
+                                        aria-label={`${t('rackDeleteFromRackBtn')} ${b.partNumber} ${b.rackCode}`}
+                                        title={t('rackDeleteFromRackBtn')}
+                                        className="px-1 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
                                     </div>
                                   )}
                                 </div>
@@ -976,7 +1033,15 @@ export function InventoryView({
                             </button>
                             <button
                               type="button"
-                              onClick={() => openEditPartModal(part)}
+                              onClick={() =>
+                                openEditPartModal(
+                                  part,
+                                  selectedFilterRack
+                                    ? partBalances.find((b) => b.rackId === selectedFilterRack.id) ??
+                                        null
+                                    : null
+                                )
+                              }
                               aria-label={t('editPart')}
                               title={t('editPart')}
                               className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
@@ -1066,26 +1131,77 @@ export function InventoryView({
                         <td className="py-3 px-3 text-right font-mono text-xs tabular-nums">
                           {b.totalOut}
                         </td>
-                        <td className="py-3 px-3 text-right font-mono text-xs font-semibold tabular-nums">
-                          {b.currentBalance}
+                        <td className="py-3 px-3 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <span>{b.currentBalance}</span>
+                            {canOperate && (
+                              <div className="inline-flex items-center gap-0.5 ml-1">
+                                <button
+                                  type="button"
+                                  onClick={() => onJumpOperation('IN', b.partId, b.rackId)}
+                                  title={t('quickIn')}
+                                  className="w-5 h-5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-blue-600 dark:text-blue-400 font-mono font-bold text-[11px] hover:bg-blue-50 flex items-center justify-center"
+                                >
+                                  +
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onJumpOperation('OUT', b.partId, b.rackId)}
+                                  title={t('quickOut')}
+                                  className="w-5 h-5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-amber-600 dark:text-amber-400 font-mono font-bold text-[11px] hover:bg-amber-50 flex items-center justify-center"
+                                >
+                                  -
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </td>
-                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums">
-                          {effMin}
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <span>{effMin}</span>
+                            {canOperate && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingBalMin(b);
+                                  setRackMinInput(String(b.rackMinStock));
+                                }}
+                                aria-label={t('editRackMin')}
+                                title={t('editRackMin')}
+                                className="p-1 rounded text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 pl-3 pr-5 text-xs font-semibold whitespace-nowrap">
                           <span className={statusColor(st)}>{statusText(st)}</span>
                         </td>
                         {canOperate && (
                           <td className="py-3 pl-2 pr-5 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => onDeleteBalance(b)}
-                              aria-label={`${t('deleteStockEntry')} ${b.partNumber} ${b.rackCode}`}
-                              title={t('deleteStockEntry')}
-                              className="min-h-[32px] min-w-[32px] rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/40 transition-colors"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1">
+                              {part && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditPartModal(part, b)}
+                                  aria-label={`${t('editPart')} ${b.partNumber}`}
+                                  title={t('editPart')}
+                                  className="min-h-[32px] min-w-[32px] rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onDeleteBalance(b)}
+                                aria-label={`${t('deleteStockEntry')} ${b.partNumber} ${b.rackCode}`}
+                                title={t('deleteStockEntry')}
+                                className="min-h-[32px] min-w-[32px] rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/40 transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </td>
                         )}
                       </tr>
@@ -1408,8 +1524,8 @@ export function InventoryView({
                 </>
               )}
 
-              {/* Rack Number & Opening / Plus-Minus Quantity (shown for Add Part and Add to Rack) */}
-              {modalMode !== 'edit' && (() => {
+              {/* Rack Number & Opening / Plus-Minus Quantity (shown for Add Part, Add to Rack, or Rack-specific Edit) */}
+              {(modalMode !== 'edit' || editingTargetBalance !== null) && (() => {
                 const hasRackSelected = Boolean(selectedRackId || rackText.trim());
                 const currentRackQty = selectedRackBalance?.currentBalance ?? 0;
                 const parsedQty = Math.max(0, Number(openingQuantity) || 0);

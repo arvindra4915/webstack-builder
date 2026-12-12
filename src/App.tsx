@@ -218,6 +218,10 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [inventorySubTab, setInventorySubTab] = useState<'parts' | 'racks' | 'lubricants'>('parts');
   const [openAddRackTrigger, setOpenAddRackTrigger] = useState(0);
+  const [focusedRackRequest, setFocusedRackRequest] = useState<{
+    rackId: string;
+    nonce: number;
+  } | null>(null);
   const [vehicleSubTab, setVehicleSubTab] = useState<'register' | 'estimate'>('register');
   const [inventorySearch, setInventorySearch] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -2807,20 +2811,40 @@ export default function App() {
                   setInventorySubTab('racks');
                   setOpenAddRackTrigger((n) => n + 1);
                 }}
+                onOpenRackManager={(rackId) => {
+                  setFocusedRackRequest((prev) => ({
+                    rackId,
+                    nonce: (prev?.nonce ?? 0) + 1,
+                  }));
+                  setInventorySubTab('racks');
+                }}
               />
             )}
 
             {inventorySubTab === 'racks' && (
               <RacksView
                 t={t}
+                language={language}
+                parts={parts}
                 racks={racks}
                 balances={activeBalances}
                 canOperate={effectiveCanOperate}
                 isAdmin={effectiveIsAdmin}
                 saving={saving}
                 openAddRequest={openAddRackTrigger}
+                focusedRackRequest={focusedRackRequest}
                 onSaveRack={handleSaveRack}
                 onDeleteRack={(rack) => setDeleteTarget({ type: 'rack', item: rack })}
+                onSavePart={handleSavePart}
+                onDeleteBalance={(balance) =>
+                  setDeleteTarget({
+                    type: 'balance',
+                    item: balance,
+                    idempotencyKey: makeIdempotencyKey('delbal'),
+                  })
+                }
+                onUpdateRackMin={handleUpdateRackMin}
+                onJumpOperation={handleJumpOperation}
               />
             )}
 

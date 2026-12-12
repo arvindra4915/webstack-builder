@@ -387,6 +387,23 @@ const EN_TRANSLATIONS = {
   noRacksYet: 'No racks configured yet. Add your first Rack Number to begin stocking parts.',
   noPartsInRack: 'No spare parts stocked in this rack yet.',
   errDuplicateRackCode: 'A rack with this Rack Number already exists.',
+  rackSearchListPlaceholder: 'Search rack number, name, or zone (e.g. G2)...',
+  rackSelectToManage: 'Select rack to manage parts...',
+  rackManagePartsBtn: 'Manage Parts',
+  rackBackToAllBtn: 'All Racks',
+  rackAddPartBtn: 'Add Part to Rack',
+  rackSearchPartsPlaceholder: 'Search Part No, Description, or Barcode inside this rack...',
+  rackEditPartModalTitle: 'Edit Part & Rack Stock',
+  rackAddPartModalTitle: 'Add Part to Rack',
+  rackExistingCatalogHint:
+    'Existing catalog part matched — stock will be added or adjusted directly in this rack.',
+  rackQuickPickExistingPlaceholder:
+    'Quick-pick existing part by Part No. or name to add into this rack...',
+  rackDeleteFromRackBtn: 'Remove from Rack',
+  rackTargetRackLabel: 'Target Rack',
+  rackLowOutCountLabel: 'Low / Out Stock',
+  rackFilteredAddBtnPrefix: 'Add to',
+  rackNoMatchingSearch: 'No racks match your search.',
   // Stock Operations
   operationsTitle: 'Stock Operations',
   operationsSubtitle:
@@ -1774,6 +1791,23 @@ const HI_TRANSLATIONS: Record<keyof typeof EN_TRANSLATIONS, string> = {
   noRacksYet: 'अभी कोई रैक नहीं बनाया गया है। स्टॉक जोड़ने के लिए पहला रैक नंबर बनाएँ।',
   noPartsInRack: 'इस रैक में अभी कोई स्पेयर पार्ट संग्रहित नहीं है।',
   errDuplicateRackCode: 'इस रैक नंबर का रैक पहले से मौजूद है।',
+  rackSearchListPlaceholder: 'रैक नंबर, नाम या ज़ोन खोजें (उदा. G2)...',
+  rackSelectToManage: 'पार्ट्स प्रबंधित करने के लिए रैक चुनें...',
+  rackManagePartsBtn: 'पार्ट्स प्रबंधित करें',
+  rackBackToAllBtn: 'सभी रैक',
+  rackAddPartBtn: 'रैक में पार्ट जोड़ें',
+  rackSearchPartsPlaceholder: 'इस रैक में पार्ट नंबर, विवरण या बारकोड खोजें...',
+  rackEditPartModalTitle: 'पार्ट और रैक स्टॉक संपादित करें',
+  rackAddPartModalTitle: 'रैक में पार्ट जोड़ें',
+  rackExistingCatalogHint:
+    'मौजूदा कैटलॉग पार्ट मिल गया — स्टॉक सीधे इसी रैक में जोड़ा या समायोजित किया जाएगा।',
+  rackQuickPickExistingPlaceholder:
+    'इस रैक में जोड़ने के लिए मौजूदा पार्ट नंबर या नाम चुनें...',
+  rackDeleteFromRackBtn: 'रैक से हटाएँ',
+  rackTargetRackLabel: 'लक्षित रैक',
+  rackLowOutCountLabel: 'कम / समाप्त स्टॉक',
+  rackFilteredAddBtnPrefix: 'जोड़ें:',
+  rackNoMatchingSearch: 'आपकी खोज से कोई रैक मेल नहीं खाता।',
   // Stock Operations
   operationsTitle: 'स्टॉक संचालन',
   operationsSubtitle:
