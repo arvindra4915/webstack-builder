@@ -6,6 +6,30 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
 if (import.meta.env.PROD) {
+  const hadController =
+    typeof navigator !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    Boolean(navigator.serviceWorker.controller);
+
+  if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+    let reloadingForSwUpdate = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloadingForSwUpdate) return;
+      reloadingForSwUpdate = true;
+      try {
+        const key = 'rackstock_sw_reload_at';
+        const last = Number(window.sessionStorage.getItem(key) || '0');
+        const now = Date.now();
+        if (!last || now - last > 15000) {
+          window.sessionStorage.setItem(key, String(now));
+          window.location.reload();
+        }
+      } catch {
+        window.location.reload();
+      }
+    });
+  }
+
   const updateSW = registerSW({
     immediate: true,
     onNeedRefresh() {
@@ -16,10 +40,23 @@ if (import.meta.env.PROD) {
       );
     },
     onRegisteredSW(_swUrl, r) {
-      if (r) {
-        setInterval(() => {
-          void r.update();
-        }, 5 * 60 * 1000);
+      if (!r) return;
+      const checkForUpdate = () => {
+        void r.update().catch(() => {
+          // Ignore transient offline/network check errors
+        });
+      };
+      checkForUpdate();
+      setInterval(checkForUpdate, 5 * 60 * 1000);
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            checkForUpdate();
+          }
+        });
+      }
+      if (typeof window !== 'undefined') {
+        window.addEventListener('online', checkForUpdate);
       }
     },
   });

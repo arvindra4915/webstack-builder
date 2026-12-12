@@ -16,6 +16,7 @@ import { RackComboInput } from './RackComboInput.tsx';
 import { resolveRackSelection } from '../lib/rackSelectionUtils.ts';
 import {
   findMatchingActiveDrums,
+  findMatchingActiveDrumsForPart,
   searchActiveDrumSuggestions,
 } from '../lib/lubricantUtils.ts';
 import type {
@@ -128,7 +129,14 @@ export function StockOperationsView({
 
   const matchedOilDrum = useMemo(() => {
     const q = partInput.trim();
-    if (!q || selectedPart) return null;
+    if (selectedPart) {
+      return (
+        findMatchingActiveDrumsForPart(selectedPart, lubricantDrums)[0] ??
+        findMatchingActiveDrums(selectedPart.partNumber, lubricantDrums)[0] ??
+        null
+      );
+    }
+    if (!q) return null;
     return findMatchingActiveDrums(q, lubricantDrums)[0] ?? null;
   }, [partInput, selectedPart, lubricantDrums]);
 
@@ -497,7 +505,7 @@ export function StockOperationsView({
             </div>
           )}
 
-          {matchedOilDrum && !selectedPart && (
+          {matchedOilDrum && (!selectedPart || !srcBalance || srcBalance.currentBalance <= 0) && (
             <div className="mt-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/35 px-3.5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="space-y-0.5 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">

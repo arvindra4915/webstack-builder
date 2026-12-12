@@ -38,6 +38,7 @@ import {
 } from '../lib/lubricantUtils.ts';
 import { getIstDateIso, getIstMonthIso } from '../lib/dateUtils.ts';
 import { sanitizeRackCode } from '../lib/inputSanitizer.ts';
+import { resolvePartByCodeOrCrossRef } from '../lib/partLinkingUtils.ts';
 import { resolveRackSelection } from '../lib/rackSelectionUtils.ts';
 import type {
   Language,
@@ -230,9 +231,16 @@ export function LubricantsView({
   }, [activeDrums, closedDrums, drums, monthFilter]);
 
   const matchedMasterPart = useMemo(() => {
-    const clean = partNumberInput.trim().toUpperCase();
+    const clean = partNumberInput.trim();
     if (!clean) return null;
-    return parts.find((p) => p.partNumber.toUpperCase() === clean) ?? null;
+    const resolved = resolvePartByCodeOrCrossRef(clean, parts);
+    if (
+      resolved.matchedPart &&
+      (resolved.matchedVia === 'partNumber' || resolved.matchedVia === 'barcode')
+    ) {
+      return resolved.matchedPart;
+    }
+    return null;
   }, [partNumberInput, parts]);
 
   const partSuggestions = useMemo(() => {

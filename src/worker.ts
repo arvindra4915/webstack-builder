@@ -79,6 +79,28 @@ export default {
       });
     }
 
-    return env.ASSETS.fetch(request);
+    const assetResponse = await env.ASSETS.fetch(request);
+    const contentType = assetResponse.headers.get('content-type') || '';
+    const isNoCacheEntry =
+      url.pathname === '/' ||
+      url.pathname === '/index.html' ||
+      url.pathname === '/sw.js' ||
+      url.pathname === '/registerSW.js' ||
+      url.pathname === '/manifest.json' ||
+      contentType.includes('text/html');
+
+    if (isNoCacheEntry) {
+      const headers = new Headers(assetResponse.headers);
+      headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      headers.set('Pragma', 'no-cache');
+      headers.set('X-Content-Type-Options', 'nosniff');
+      return new Response(assetResponse.body, {
+        status: assetResponse.status,
+        statusText: assetResponse.statusText,
+        headers,
+      });
+    }
+
+    return assetResponse;
   },
 };

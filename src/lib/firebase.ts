@@ -11,7 +11,6 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import {
-  disableNetwork,
   doc,
   enableNetwork,
   getDocFromServer,
@@ -51,7 +50,7 @@ function createFirestoreInstance(): Firestore {
   const isBrowser = typeof window !== 'undefined';
   const transportSettings = isBrowser
     ? {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
       }
     : {};
 
@@ -234,22 +233,43 @@ async function testConnection(): Promise<void> {
     return;
   }
   try {
+    await auth.authStateReady().catch(() => {});
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return;
+      }
+      try {
+        await enableNetwork(db).catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await getDocFromServer(doc(db, 'test', 'connection'));
+      } catch (retryError) {
+        const retryMessage =
+          retryError instanceof Error ? retryError.message : String(retryError);
+        if (retryMessage.includes('the client is offline')) {
+          console.error('Please check your Firebase configuration.');
+        }
+      }
     }
   }
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('offline', () => {
-    void disableNetwork(db).catch(() => {});
-  });
   window.addEventListener('online', () => {
     void enableNetwork(db).catch(() => {});
   });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (
+        document.visibilityState === 'visible' &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        void enableNetwork(db).catch(() => {});
+      }
+    });
+  }
 }
 
 void testConnection();

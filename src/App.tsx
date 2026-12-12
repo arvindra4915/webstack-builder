@@ -1475,13 +1475,13 @@ export default function App() {
           }
           setLubricantDrums((prev) => {
             // Preserve pre-migration local mobile drums in UI until one-time cloud upload completes
-            if (!migratedFlag && list.length === 0 && prev.length > 0) {
+            if (!migratedFlag && canOperate && list.length === 0 && prev.length > 0) {
               return prev;
             }
             return list;
           });
           setLubricantDrumsLoaded(true);
-          if (migratedFlag) {
+          if (migratedFlag || !canOperate || list.length > 0) {
             void saveLubricantDrumsToIdb(orgId, list);
           }
         },
