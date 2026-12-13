@@ -3123,28 +3123,56 @@ export async function saveVehicleRegisterEntries(
     }
 
     const qty = roundStockQty(rawQty);
-    const matchingBalances = balances.filter((b) => b.partId === item.partId);
-    const targetBalance = item.rackId
-      ? findBalanceForPartAndRack(matchingBalances, item.partId, item.rackId)
+    let resolvedPartId = item.partId?.trim() || '';
+    if (!resolvedPartId) {
+      resolvedPartId = makeOrgScopedId(orgId, 'part', item.partNumber);
+    }
+    const matchingBalances = balances.filter((b) => b.partId === resolvedPartId);
+    let targetBalance = item.rackId
+      ? findBalanceForPartAndRack(matchingBalances, resolvedPartId, item.rackId)
       : [...matchingBalances].sort((a, b) => b.currentBalance - a.currentBalance)[0];
 
-    if (!targetBalance || targetBalance.currentBalance <= 0) {
+    if (!targetBalance) {
+      const rackCode = sanitizeRackCode(item.rackId || 'OTC');
+      const resolvedRackId = makeOrgScopedId(orgId, 'rack', rackCode);
+      targetBalance = {
+        id: makeBalanceId(resolvedPartId, resolvedRackId),
+        workspaceId: orgId,
+        partId: resolvedPartId,
+        partNumber: item.partNumber.trim().toUpperCase(),
+        partDescription: item.description.trim() || item.partNumber,
+        barcode: '',
+        rackId: resolvedRackId,
+        rackCode: rackCode || 'OTC',
+        currentBalance: 0,
+        rackMinStock: 1,
+        totalIn: 0,
+        totalOut: 0,
+        updatedBy: actorUid,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    const isCustomUnlisted = !item.partId;
+    if (!isCustomUnlisted && (!targetBalance || targetBalance.currentBalance <= 0)) {
       throw new BusinessRuleError(
         'INSUFFICIENT_STOCK',
         `Insufficient stock for part ${item.partNumber}. Requested: ${qty}, Available: ${targetBalance?.currentBalance ?? 0}`
       );
     }
 
-    const prevReq = cumulativeByBal.get(targetBalance.id)?.requested ?? 0;
-    const nextReq = roundStockQty(prevReq + qty);
-    if (targetBalance.currentBalance + 1e-9 < nextReq) {
-      throw new BusinessRuleError(
-        'INSUFFICIENT_STOCK',
-        `Insufficient stock for part ${item.partNumber} in Rack ${targetBalance.rackCode}. Total requested: ${nextReq}, Available: ${targetBalance.currentBalance}`
-      );
+    if (!isCustomUnlisted) {
+      const prevReq = cumulativeByBal.get(targetBalance.id)?.requested ?? 0;
+      const nextReq = roundStockQty(prevReq + qty);
+      if (targetBalance.currentBalance + 1e-9 < nextReq) {
+        throw new BusinessRuleError(
+          'INSUFFICIENT_STOCK',
+          `Insufficient stock for part ${item.partNumber} in Rack ${targetBalance.rackCode}. Total requested: ${nextReq}, Available: ${targetBalance.currentBalance}`
+        );
+      }
+      cumulativeByBal.set(targetBalance.id, { requested: nextReq, balance: targetBalance });
     }
-
-    cumulativeByBal.set(targetBalance.id, { requested: nextReq, balance: targetBalance });
 
     const moveId = sanitizeId(`out_${safeKey}`, 'out').slice(0, 80);
     preparedRows.push({ kind: 'PART', item, qty, targetBalance, entryId, moveId });
@@ -3240,25 +3268,49 @@ export async function saveVehicleRegisterEntries(
         if (!state) {
           const snap = balSnapMap.get(balId);
           if (!snap || !snap.exists()) {
-            throw new BusinessRuleError(
-              'INSUFFICIENT_STOCK',
-              `Stock balance record missing for part ${row.item.partNumber}`
-            );
+            const partRef = doc(db, 'parts', row.targetBalance.partId);
+            const partSnap = await tx.get(partRef);
+            if (!partSnap.exists()) {
+              tx.set(partRef, {
+                workspaceId: orgId,
+                partNumber: row.item.partNumber.trim().toUpperCase(),
+                description: row.item.description.trim() || row.item.partNumber,
+                barcode: '',
+                category: 'General',
+                unit: 'PCS',
+                partMinStock: 1,
+                createdBy: actorUid,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              });
+            }
+            const balRef = doc(db, 'stockBalances', balId);
+            tx.set(balRef, row.targetBalance);
+            state = {
+              ref: balRef,
+              currentBal: 0,
+              runningBal: 0,
+              totalOut: 0,
+              rackMinStock: 1,
+              totalDeducted: 0,
+            };
+            liveBalanceState.set(balId, state);
+          } else {
+            const bData = snap.data();
+            const liveBal = roundStockQty(Number(bData.currentBalance) || 0);
+            state = {
+              ref: doc(db, 'stockBalances', balId),
+              currentBal: liveBal,
+              runningBal: liveBal,
+              totalOut: roundStockQty(Number(bData.totalOut) || 0),
+              rackMinStock: Number(bData.rackMinStock ?? bData.locationMinStock) || 0,
+              totalDeducted: 0,
+            };
+            liveBalanceState.set(balId, state);
           }
-          const bData = snap.data();
-          const liveBal = roundStockQty(Number(bData.currentBalance) || 0);
-          state = {
-            ref: doc(db, 'stockBalances', balId),
-            currentBal: liveBal,
-            runningBal: liveBal,
-            totalOut: roundStockQty(Number(bData.totalOut) || 0),
-            rackMinStock: Number(bData.rackMinStock ?? bData.locationMinStock) || 0,
-            totalDeducted: 0,
-          };
-          liveBalanceState.set(balId, state);
         }
         const nextTotalDeducted = roundStockQty(state.totalDeducted + row.qty);
-        if (state.currentBal + 1e-9 < nextTotalDeducted) {
+        if (row.item.partId && state.currentBal + 1e-9 < nextTotalDeducted) {
           throw new BusinessRuleError(
             'INSUFFICIENT_STOCK',
             `Insufficient stock for part ${row.item.partNumber} in Rack ${row.targetBalance.rackCode}. Requested: ${nextTotalDeducted}, Available: ${state.currentBal}`

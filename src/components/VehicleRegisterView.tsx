@@ -709,12 +709,32 @@ export function VehicleRegisterView({
         continue;
       }
 
+      if (!part) {
+        payload.push({
+          idempotencyKey: `veh_${row.id}`,
+          date,
+          vehicleNumber: vNum,
+          partId: '',
+          partNumber: typedNum,
+          description: row.customDescription?.trim() || typedNum,
+          quantity: qty,
+          jobCardNumber: jNum,
+          issueType: row.issueType,
+          paidPrice: row.category === 'paid' ? price * qty : 0,
+          warrantyPrice: row.category === 'warranty' ? price * qty : 0,
+          amcPrice: row.category === 'amc' ? price * qty : 0,
+          fmsPrice: row.category === 'fms' ? price * qty : 0,
+          rackId: row.customRackCode?.trim().toUpperCase() || row.rackId || 'OTC',
+        });
+        continue;
+      }
+
       const totalAvail = partBals.reduce((acc, b) => acc + b.currentBalance, 0);
       const targetBal = explicitlyPickedSpareBal ?? partBals[0];
 
-      if (!part || totalAvail <= 0 || !targetBal || targetBal.currentBalance <= 0) {
+      if (totalAvail <= 0 || !targetBal || targetBal.currentBalance <= 0) {
         setFormError(
-          `${t('errRowPrefix')} ${i + 1}: ${t('vehErrOutOfStockPrefix')} ${part?.partNumber ?? typedNum} ${t('vehErrOutOfStockBody')}`
+          `${t('errRowPrefix')} ${i + 1}: ${t('vehErrOutOfStockPrefix')} ${part.partNumber} ${t('vehErrOutOfStockBody')}`
         );
         return;
       }
