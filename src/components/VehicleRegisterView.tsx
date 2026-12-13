@@ -135,6 +135,8 @@ interface NewItemRow {
   category: 'paid' | 'warranty' | 'amc' | 'fms';
   unitPrice: string;
   rackId: string;
+  customDescription?: string;
+  customRackCode?: string;
 }
 
 const createEmptyItemRow = (): NewItemRow => ({
@@ -147,6 +149,8 @@ const createEmptyItemRow = (): NewItemRow => ({
   category: 'paid',
   unitPrice: '0',
   rackId: '',
+  customDescription: '',
+  customRackCode: '',
 });
 
 export function VehicleRegisterView({
@@ -632,13 +636,6 @@ export function VehicleRegisterView({
           })()
         : findMatchingActiveDrums(typedNum, lubricantDrums);
 
-      if (!part && drumMatches.length === 0) {
-        setFormError(
-          `${t('errRowPrefix')} ${i + 1}: ${t('vehErrPartNotFoundPrefix')} ("${row.partNumberInput}"). ${t('vehErrEnterValidPart')}`
-        );
-        return;
-      }
-
       const qty = Number(row.quantity) || 0;
       if (qty <= 0) {
         setFormError(`${t('errRowPrefix')} ${i + 1}: ${t('errQtyGtZero')}`);
@@ -659,6 +656,12 @@ export function VehicleRegisterView({
       const pickedDrumMatch = selectedOilRackDrumId
         ? drumMatches.find((m) => m.drum.id === selectedOilRackDrumId)
         : undefined;
+
+      const resolvedPartId = part?.id ?? '';
+      const resolvedDescription = part?.description || row.customDescription?.trim() || typedNum;
+      const resolvedRackId = part
+        ? (explicitlyPickedSpareBal?.rackId || partBals[0]?.rackId || row.rackId)
+        : (row.customRackCode?.trim().toUpperCase() || row.rackId || 'OTC');
 
       // Resolve whether this row should deduct from a regular spare rack or an Oil Room drum
       const useOilDrum =
@@ -1479,9 +1482,13 @@ export function VehicleRegisterView({
                                   </p>
                                 </div>
                               ) : (
-                                <span className="text-[11px] text-slate-400 inline-block pt-2">
-                                  —
-                                </span>
+                                <input
+                                  type="text"
+                                  placeholder="Description (e.g. Bolt, Wire, Tape)"
+                                  value={row.customDescription ?? ''}
+                                  onChange={(e) => updateItemRow(idx, { customDescription: e.target.value })}
+                                  className="w-full min-h-[36px] px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/30 text-xs text-slate-900 dark:text-slate-100"
+                                />
                               )}
                             </td>
 
@@ -1502,14 +1509,14 @@ export function VehicleRegisterView({
                                 <span className="inline-flex items-center whitespace-nowrap px-2.5 py-1.5 mt-0.5 rounded-md bg-slate-100 dark:bg-slate-800 font-mono text-[11px] text-slate-700 dark:text-slate-200">
                                   {selectedRackOpt.badge}
                                 </span>
-                              ) : isMatchedItem ? (
-                                <span className="inline-block pt-2 font-mono text-[11px] text-red-600 font-semibold whitespace-nowrap">
-                                  {t('vehOutOfStockBadge')}
-                                </span>
                               ) : (
-                                <span className="text-[11px] text-slate-400 inline-block pt-2">
-                                  —
-                                </span>
+                                <input
+                                  type="text"
+                                  placeholder="Rack (e.g. OTC, A1)"
+                                  value={row.customRackCode ?? ''}
+                                  onChange={(e) => updateItemRow(idx, { customRackCode: e.target.value })}
+                                  className="w-full min-w-[140px] min-h-[36px] px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/30 text-xs text-slate-900 dark:text-slate-100 uppercase font-mono"
+                                />
                               )}
                             </td>
 
