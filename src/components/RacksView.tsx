@@ -117,7 +117,7 @@ export function RacksView({
   const [barcode, setBarcode] = useState('');
   const [category, setCategory] = useState('');
   const [unit, setUnit] = useState('PCS');
-  const [partMinStock, setPartMinStock] = useState('0');
+  const [partMinStock, setPartMinStock] = useState('1');
   const [unitPriceText, setUnitPriceText] = useState('');
   const [lastIssuedDate, setLastIssuedDate] = useState('');
   const [supersededBy, setSupersededBy] = useState('');
@@ -126,11 +126,13 @@ export function RacksView({
   const [compatibleModels, setCompatibleModels] = useState('');
   const [openingQuantity, setOpeningQuantity] = useState('1');
   const [stockAdjustDirection, setStockAdjustDirection] = useState<'IN' | 'OUT'>('IN');
-  const [rackMinStock, setRackMinStock] = useState('0');
+  const [rackMinStock, setRackMinStock] = useState('1');
   const [submitKey, setSubmitKey] = useState(() => makeIdempotencyKey('rackpart'));
   const [partFormError, setPartFormError] = useState<string | null>(null);
   const [partScannerOpen, setPartScannerOpen] = useState(false);
   const lastAutoDetectedPartIdRef = useRef<string | null>(null);
+  const userEditedPartMinRef = useRef(false);
+  const userEditedRackMinRef = useRef(false);
 
   // Edit Rack Minimum Stock Modal
   const [editingBalMin, setEditingBalMin] = useState<StockBalance | null>(null);
@@ -283,7 +285,15 @@ export function RacksView({
   useEffect(() => {
     if (partModalMode !== 'add' || !partModalOpen) return;
     if (!matchedExistingPart) {
-      lastAutoDetectedPartIdRef.current = null;
+      if (lastAutoDetectedPartIdRef.current !== null) {
+        lastAutoDetectedPartIdRef.current = null;
+        if (!userEditedPartMinRef.current) {
+          setPartMinStock('1');
+        }
+        if (!userEditedRackMinRef.current) {
+          setRackMinStock('1');
+        }
+      }
       setStockAdjustDirection('IN');
       return;
     }
@@ -292,13 +302,15 @@ export function RacksView({
     }
     lastAutoDetectedPartIdRef.current = matchedExistingPart.id;
     setStockAdjustDirection('IN');
-    if (partMinStock === '0' && matchedExistingPart.partMinStock > 0) {
+    if (!userEditedPartMinRef.current) {
       setPartMinStock(String(matchedExistingPart.partMinStock));
     }
-    if (currentTargetRackBalance) {
-      setRackMinStock(String(currentTargetRackBalance.rackMinStock));
+    if (!userEditedRackMinRef.current) {
+      setRackMinStock(
+        currentTargetRackBalance ? String(currentTargetRackBalance.rackMinStock) : '1'
+      );
     }
-  }, [partModalMode, partModalOpen, matchedExistingPart, currentTargetRackBalance, partMinStock]);
+  }, [partModalMode, partModalOpen, matchedExistingPart, currentTargetRackBalance]);
 
   useEffect(() => {
     if (partModalMode !== 'add' || !matchedExistingPart) return;
@@ -348,6 +360,8 @@ export function RacksView({
 
   const applyCatalogPartSelection = (p: Part) => {
     lastAutoDetectedPartIdRef.current = null;
+    userEditedPartMinRef.current = false;
+    userEditedRackMinRef.current = false;
     setPartNumber(p.partNumber);
     setDescription(p.description);
     setBarcode(p.barcode);
@@ -369,7 +383,7 @@ export function RacksView({
     const balInTarget = targetRack
       ? balances.find((b) => b.partId === p.id && b.rackId === targetRack.id)
       : undefined;
-    setRackMinStock(String(balInTarget?.rackMinStock ?? 0));
+    setRackMinStock(balInTarget ? String(balInTarget.rackMinStock) : '1');
     setOpeningQuantity('1');
     setStockAdjustDirection('IN');
     setCatalogPickQuery('');
@@ -421,6 +435,8 @@ export function RacksView({
 
   const openAddPartInRack = (rack: Rack) => {
     lastAutoDetectedPartIdRef.current = null;
+    userEditedPartMinRef.current = false;
+    userEditedRackMinRef.current = false;
     setPartScannerOpen(false);
     setPartModalMode('add');
     setTargetRack(rack);
@@ -432,7 +448,7 @@ export function RacksView({
     setBarcode('');
     setCategory('');
     setUnit('PCS');
-    setPartMinStock('0');
+    setPartMinStock('1');
     setUnitPriceText('');
     setLastIssuedDate('');
     setSupersededBy('');
@@ -441,7 +457,7 @@ export function RacksView({
     setCompatibleModels('');
     setOpeningQuantity('1');
     setStockAdjustDirection('IN');
-    setRackMinStock('0');
+    setRackMinStock('1');
     setSubmitKey(makeIdempotencyKey('rackpart'));
     setPartFormError(null);
     setPartModalOpen(true);
@@ -449,6 +465,8 @@ export function RacksView({
 
   const openEditPartInRack = (rack: Rack, bal: StockBalance) => {
     lastAutoDetectedPartIdRef.current = null;
+    userEditedPartMinRef.current = true;
+    userEditedRackMinRef.current = true;
     const part = partMap.get(bal.partId);
     setPartScannerOpen(false);
     setPartModalMode('edit');
@@ -500,6 +518,10 @@ export function RacksView({
     const isDifferentFromAutoDetected =
       lastAutoDetectedPartIdRef.current !== null &&
       scanned.partNumber.trim().toUpperCase() !== partNumber.trim().toUpperCase();
+    if (isDifferentFromAutoDetected) {
+      userEditedPartMinRef.current = false;
+      userEditedRackMinRef.current = false;
+    }
     setPartNumber(scanned.partNumber);
     if (scanned.description) {
       setDescription(scanned.description);
@@ -1588,7 +1610,10 @@ export function RacksView({
                     min={0}
                     step="any"
                     value={partMinStock}
-                    onChange={(e) => setPartMinStock(e.target.value)}
+                    onChange={(e) => {
+                      userEditedPartMinRef.current = true;
+                      setPartMinStock(e.target.value);
+                    }}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums"
                   />
                 </div>
@@ -1758,7 +1783,10 @@ export function RacksView({
                           min={0}
                           step="any"
                           value={rackMinStock}
-                          onChange={(e) => setRackMinStock(e.target.value)}
+                          onChange={(e) => {
+                            userEditedRackMinRef.current = true;
+                            setRackMinStock(e.target.value);
+                          }}
                           className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums"
                         />
                       </div>

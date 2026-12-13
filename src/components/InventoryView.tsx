@@ -115,7 +115,7 @@ export function InventoryView({
   const [barcode, setBarcode] = useState('');
   const [category, setCategory] = useState('');
   const [unit, setUnit] = useState('PCS');
-  const [partMinStock, setPartMinStock] = useState('0');
+  const [partMinStock, setPartMinStock] = useState('1');
   const [unitPriceText, setUnitPriceText] = useState('');
   const [lastIssuedDate, setLastIssuedDate] = useState('');
   const [supersededBy, setSupersededBy] = useState('');
@@ -126,12 +126,14 @@ export function InventoryView({
   const [rackText, setRackText] = useState('');
   const [openingQuantity, setOpeningQuantity] = useState('0');
   const [stockAdjustDirection, setStockAdjustDirection] = useState<'IN' | 'OUT'>('IN');
-  const [rackMinStock, setRackMinStock] = useState('0');
+  const [rackMinStock, setRackMinStock] = useState('1');
   const [submitKey, setSubmitKey] = useState(() => makeIdempotencyKey('open'));
   const [formError, setFormError] = useState<string | null>(null);
   const [partFormScannerOpen, setPartFormScannerOpen] = useState(false);
   const [searchScannerOpen, setSearchScannerOpen] = useState(false);
   const lastAutoDetectedPartIdRef = useRef<string | null>(null);
+  const userEditedPartMinRef = useRef(false);
+  const userEditedRackMinRef = useRef(false);
 
   // Rack Minimum Stock Modal
   const [editingBalMin, setEditingBalMin] = useState<StockBalance | null>(null);
@@ -213,7 +215,15 @@ export function InventoryView({
   useEffect(() => {
     if (modalMode !== 'add' || !partModalOpen) return;
     if (!matchedExistingPart) {
-      lastAutoDetectedPartIdRef.current = null;
+      if (lastAutoDetectedPartIdRef.current !== null) {
+        lastAutoDetectedPartIdRef.current = null;
+        if (!userEditedPartMinRef.current) {
+          setPartMinStock('1');
+        }
+        if (!userEditedRackMinRef.current) {
+          setRackMinStock('1');
+        }
+      }
       setStockAdjustDirection('IN');
       return;
     }
@@ -223,7 +233,7 @@ export function InventoryView({
     lastAutoDetectedPartIdRef.current = matchedExistingPart.id;
     setStockAdjustDirection('IN');
     setOpeningQuantity('0');
-    if (partMinStock === '0' && matchedExistingPart.partMinStock > 0) {
+    if (!userEditedPartMinRef.current) {
       setPartMinStock(String(matchedExistingPart.partMinStock));
     }
     if (selectedFilterRack) {
@@ -232,11 +242,19 @@ export function InventoryView({
       );
       setSelectedRackId(selectedFilterRack.id);
       setRackText(selectedFilterRack.code);
-      setRackMinStock(String(existingInFilteredRack?.rackMinStock ?? 0));
+      if (!userEditedRackMinRef.current) {
+        setRackMinStock(
+          existingInFilteredRack ? String(existingInFilteredRack.rackMinStock) : '1'
+        );
+      }
     } else if (matchedExistingBestRack) {
       setSelectedRackId(matchedExistingBestRack.rackId);
       setRackText(matchedExistingBestRack.rackCode);
-      setRackMinStock(String(matchedExistingBestRack.rackMinStock));
+      if (!userEditedRackMinRef.current) {
+        setRackMinStock(String(matchedExistingBestRack.rackMinStock));
+      }
+    } else if (!userEditedRackMinRef.current) {
+      setRackMinStock('1');
     }
   }, [
     modalMode,
@@ -245,7 +263,6 @@ export function InventoryView({
     matchedExistingBestRack,
     selectedFilterRack,
     balances,
-    partMinStock,
   ]);
 
   useEffect(() => {
@@ -292,6 +309,10 @@ export function InventoryView({
     const isDifferentFromAutoDetected =
       lastAutoDetectedPartIdRef.current !== null &&
       scanned.partNumber.trim().toUpperCase() !== partNumber.trim().toUpperCase();
+    if (isDifferentFromAutoDetected) {
+      userEditedPartMinRef.current = false;
+      userEditedRackMinRef.current = false;
+    }
     setPartNumber(scanned.partNumber);
     if (scanned.description) {
       setDescription(scanned.description);
@@ -303,6 +324,8 @@ export function InventoryView({
 
   const openAddPartModal = () => {
     lastAutoDetectedPartIdRef.current = null;
+    userEditedPartMinRef.current = false;
+    userEditedRackMinRef.current = false;
     setPartFormScannerOpen(false);
     setModalMode('add');
     setEditingPart(null);
@@ -312,7 +335,7 @@ export function InventoryView({
     setBarcode('');
     setCategory('');
     setUnit('PCS');
-    setPartMinStock('0');
+    setPartMinStock('1');
     setUnitPriceText('');
     setLastIssuedDate('');
     setSupersededBy('');
@@ -324,7 +347,7 @@ export function InventoryView({
     setRackText(defaultRack?.code ?? '');
     setOpeningQuantity('0');
     setStockAdjustDirection('IN');
-    setRackMinStock('0');
+    setRackMinStock('1');
     setSubmitKey(makeIdempotencyKey('open'));
     setFormError(null);
     setPartModalOpen(true);
@@ -332,6 +355,8 @@ export function InventoryView({
 
   const openEditPartModal = (part: Part, targetBalance: StockBalance | null = null) => {
     lastAutoDetectedPartIdRef.current = null;
+    userEditedPartMinRef.current = true;
+    userEditedRackMinRef.current = true;
     setPartFormScannerOpen(false);
     setModalMode('edit');
     setEditingPart(part);
@@ -366,6 +391,8 @@ export function InventoryView({
 
   const openAddToRackModal = (part: Part) => {
     lastAutoDetectedPartIdRef.current = null;
+    userEditedPartMinRef.current = true;
+    userEditedRackMinRef.current = false;
     const stockedRackIds = new Set(
       balances.filter((b) => b.partId === part.id).map((b) => b.rackId)
     );
@@ -397,11 +424,16 @@ export function InventoryView({
       unstockedRack ??
       activeRacks[0] ??
       null;
+    const existingInDefaultRack = defaultRack
+      ? balances.find((b) => b.partId === part.id && b.rackId === defaultRack.id)
+      : undefined;
     setSelectedRackId(defaultRack?.id ?? '');
     setRackText(defaultRack?.code ?? '');
     setOpeningQuantity('1');
     setStockAdjustDirection('IN');
-    setRackMinStock('0');
+    setRackMinStock(
+      existingInDefaultRack ? String(existingInDefaultRack.rackMinStock) : '1'
+    );
     setSubmitKey(makeIdempotencyKey('open'));
     setFormError(null);
     setPartModalOpen(true);
@@ -1438,7 +1470,10 @@ export function InventoryView({
                         min={0}
                         step="any"
                         value={partMinStock}
-                        onChange={(e) => setPartMinStock(e.target.value)}
+                        onChange={(e) => {
+                          userEditedPartMinRef.current = true;
+                          setPartMinStock(e.target.value);
+                        }}
                         className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums"
                       />
                     </div>
@@ -1634,6 +1669,8 @@ export function InventoryView({
                               );
                               if (nextBal) {
                                 setRackMinStock(String(nextBal.rackMinStock));
+                              } else if (!userEditedRackMinRef.current) {
+                                setRackMinStock('1');
                               }
                               if (!nextBal || nextBal.currentBalance <= 0) {
                                 setStockAdjustDirection('IN');
@@ -1731,7 +1768,10 @@ export function InventoryView({
                           step="any"
                           disabled={!hasRackSelected}
                           value={rackMinStock}
-                          onChange={(e) => setRackMinStock(e.target.value)}
+                          onChange={(e) => {
+                            userEditedRackMinRef.current = true;
+                            setRackMinStock(e.target.value);
+                          }}
                           className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums disabled:opacity-50"
                         />
                       </div>
