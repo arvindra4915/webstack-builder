@@ -1472,9 +1472,9 @@ export function VehicleRegisterView({
                               )}
 
                               {typed && !isMatchedItem && suggestions.length === 0 && drumSuggestions.length === 0 && (
-                                <p className="mt-1 text-[11px] text-red-600 font-medium">
-                                  {t('partNotFoundErr')}
-                                </p>
+                                <div className="mt-1 flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400 font-medium bg-amber-50 dark:bg-amber-950/40 px-2 py-1 rounded-md border border-amber-200 dark:border-amber-900">
+                                  <span>Manual Part — Will be registered at rack</span>
+                                </div>
                               )}
                             </td>
 
