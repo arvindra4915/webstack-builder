@@ -3128,6 +3128,7 @@ export async function saveVehicleRegisterEntries(
       targetBalance = {
         id: makeBalanceId(resolvedPartId, resolvedRackId),
         workspaceId: orgId,
+        organizationId: orgId,
         partId: resolvedPartId,
         partNumber: item.partNumber.trim().toUpperCase(),
         partDescription: item.description.trim() || item.partNumber,
@@ -3139,8 +3140,8 @@ export async function saveVehicleRegisterEntries(
         totalIn: 0,
         totalOut: 0,
         updatedBy: actorUid,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        createdAt: serverTimestamp() as any,
+        updatedAt: serverTimestamp() as any,
       };
     }
 
@@ -3263,6 +3264,7 @@ export async function saveVehicleRegisterEntries(
             if (!partSnap.exists()) {
               tx.set(partRef, {
                 workspaceId: orgId,
+                organizationId: orgId,
                 partNumber: row.item.partNumber.trim().toUpperCase(),
                 description: row.item.description.trim() || row.item.partNumber,
                 barcode: '',
@@ -3270,8 +3272,8 @@ export async function saveVehicleRegisterEntries(
                 unit: 'PCS',
                 partMinStock: 1,
                 createdBy: actorUid,
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString(),
+                createdAt: serverTimestamp() as any,
+                updatedAt: serverTimestamp() as any,
               });
             }
             const balRef = doc(db, 'stockBalances', balId);
