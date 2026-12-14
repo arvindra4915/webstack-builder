@@ -32,6 +32,7 @@ export type NavSection =
   | 'reorderPo'
   | 'lubricants'
   | 'fsnAgeing'
+  | 'audit'
   | 'movements'
   | 'reports'
   | 'excel'

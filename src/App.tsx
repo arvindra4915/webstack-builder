@@ -30,6 +30,7 @@ import { InventoryView } from './components/InventoryView.tsx';
 import { SessionPinModal } from './components/SessionPinModal.tsx';
 import { StockOperationsView } from './components/StockOperationsView.tsx';
 import { VehicleRegisterView } from './components/VehicleRegisterView.tsx';
+import { AuditTaskView } from './components/AuditTaskView.tsx';
 
 // Route-level code splitting for heavy secondary views (RS-20)
 const BackupRestoreView = lazy(() =>
@@ -190,6 +191,7 @@ import type {
   EstimateJobCardDraft,
   EstimateStatus,
   ExcelReconciliationItem,
+  FsnFilterMode,
   Language,
   LubricantDrum,
   Movement,
@@ -273,6 +275,7 @@ export default function App() {
   } | null>(null);
   const [vehicleSubTab, setVehicleSubTab] = useState<'register' | 'estimate'>('register');
   const [inventorySearch, setInventorySearch] = useState('');
+  const [fsnFilterRequest, setFsnFilterRequest] = useState<FsnFilterMode>('ALL');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [operationPreset, setOperationPreset] = useState<{
     operation: 'IN' | 'OUT' | 'TRANSFER';
@@ -3195,6 +3198,14 @@ export default function App() {
             balances={activeBalances}
             movements={movements}
             onNavigate={navigateToSection}
+            onNavigateToInventoryParts={() => {
+              setInventorySubTab('parts');
+              setActiveSection('inventory');
+            }}
+            onNavigateToFsn={(mode) => {
+              setFsnFilterRequest(mode);
+              setActiveSection('fsnAgeing');
+            }}
             onQuickSearchInventory={handleQuickSearchInventory}
             onOpenScanner={() => setScannerOpen(true)}
             onJumpOperation={handleJumpOperation}
@@ -3510,8 +3521,37 @@ export default function App() {
             movements={movements}
             vehicleEntries={vehicleEntries}
             canOperate={effectiveCanOperate}
+            initialFilterMode={fsnFilterRequest}
             onJumpOperation={handleJumpOperation}
             onShowToast={showToast}
+          />
+        )}
+
+        {activeSection === 'audit' && (
+          <AuditTaskView
+            t={t}
+            language={language}
+            parts={parts}
+            racks={racks}
+            balances={activeBalances}
+            lubricantDrums={lubricantDrums}
+            canOperate={effectiveCanOperate}
+            saving={saving}
+            onExecuteStockOperation={async (payload, summaryLabel) => {
+              await handleExecuteStockOperation(
+                {
+                  idempotencyKey: payload.idempotencyKey,
+                  operation: 'ADJUSTMENT',
+                  partId: payload.partId,
+                  rackId: payload.rackId,
+                  quantity: payload.quantity,
+                  referenceNo: 'PHYSICAL_AUDIT',
+                  remarks: payload.notes,
+                },
+                summaryLabel
+              );
+            }}
+            onSaveDrum={handleSaveLubricantDrum}
           />
         )}
 

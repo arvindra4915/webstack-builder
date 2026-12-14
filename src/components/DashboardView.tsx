@@ -10,6 +10,7 @@ import {
 } from '../lib/partLinkingUtils.ts';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import type {
+  FsnFilterMode,
   Language,
   Movement,
   NavSection,
@@ -26,6 +27,8 @@ interface DashboardViewProps {
   balances: StockBalance[];
   movements: Movement[];
   onNavigate: (section: NavSection) => void;
+  onNavigateToInventoryParts?: () => void;
+  onNavigateToFsn?: (mode: FsnFilterMode) => void;
   onQuickSearchInventory: (query: string) => void;
   onOpenScanner: () => void;
   onJumpOperation: (
@@ -44,6 +47,8 @@ export function DashboardView({
   balances,
   movements,
   onNavigate,
+  onNavigateToInventoryParts,
+  onNavigateToFsn,
   onQuickSearchInventory,
   onOpenScanner,
   onJumpOperation,
@@ -235,8 +240,8 @@ export function DashboardView({
       <section className="rs-surface rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200 dark:divide-slate-800">
         <button
           type="button"
-          onClick={() => onNavigate('fsnAgeing')}
-          className="p-5 text-left transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+          onClick={() => onNavigateToInventoryParts?.()}
+          className="p-5 text-left transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
         >
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t('kpiTotalParts')}
@@ -255,7 +260,7 @@ export function DashboardView({
           </p>
         </button>
 
-        <div className="p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+        <div className="p-5 transition-colors duration-150">
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t('kpiTotalUnits')}
           </p>
@@ -267,7 +272,11 @@ export function DashboardView({
           </p>
         </div>
 
-        <div className="p-5 transition-colors duration-150 hover:bg-amber-50/50 dark:hover:bg-amber-950/20">
+        <button
+          type="button"
+          onClick={() => onNavigate('reorderPo')}
+          className="p-5 text-left transition-colors duration-150 hover:bg-amber-50/50 dark:hover:bg-amber-950/20 cursor-pointer"
+        >
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t('kpiLowStock')}
           </p>
@@ -277,9 +286,13 @@ export function DashboardView({
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
             {t('alertScopePart')} · {t('alertScopeRack')}
           </p>
-        </div>
+        </button>
 
-        <div className="p-5 transition-colors duration-150 hover:bg-rose-50/50 dark:hover:bg-rose-950/20">
+        <button
+          type="button"
+          onClick={() => onNavigate('reorderPo')}
+          className="p-5 text-left transition-colors duration-150 hover:bg-rose-50/50 dark:hover:bg-rose-950/20 cursor-pointer"
+        >
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t('kpiOutOfStock')}
           </p>
@@ -289,7 +302,7 @@ export function DashboardView({
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
             {metrics.lowStockRacks} {t('statusLowStock')}
           </p>
-        </div>
+        </button>
       </section>
 
       {/* Smart Part Locator Quick Search Bar */}
@@ -520,26 +533,34 @@ export function DashboardView({
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200 dark:divide-slate-800">
-          <div className="p-4 sm:p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+          <button
+            type="button"
+            onClick={() => onNavigateToFsn?.('FAST')}
+            className="p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 cursor-pointer"
+          >
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {t('fastMoving30d')}
             </p>
             <p className="mt-1.5 text-xl sm:text-2xl font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
               {smartSummary.fast}
             </p>
-          </div>
-          <div className="p-4 sm:p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateToFsn?.('SLOW')}
+            className="p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-blue-50/40 dark:hover:bg-blue-950/20 cursor-pointer"
+          >
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {t('slowMoving30d')}
             </p>
             <p className="mt-1.5 text-xl sm:text-2xl font-mono font-semibold tabular-nums text-blue-700 dark:text-blue-400">
               {smartSummary.slow}
             </p>
-          </div>
+          </button>
           <button
             type="button"
-            onClick={() => onNavigate('fsnAgeing')}
-            className="p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-rose-50/50 dark:hover:bg-rose-950/20"
+            onClick={() => onNavigateToFsn?.('DEAD')}
+            className="p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-rose-50/50 dark:hover:bg-rose-950/20 cursor-pointer"
           >
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {t('fsnKpiDead')}
@@ -548,14 +569,18 @@ export function DashboardView({
               {fsnSummary.deadCount}
             </p>
           </button>
-          <div className="p-4 sm:p-5 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+          <button
+            type="button"
+            onClick={() => onNavigate('reorderPo')}
+            className="p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-amber-50/50 dark:hover:bg-amber-950/20 cursor-pointer"
+          >
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {t('reorderSuggested')}
             </p>
             <p className="mt-1.5 text-xl sm:text-2xl font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
               {smartSummary.reorderNeeded}
             </p>
-          </div>
+          </button>
         </div>
       </section>
 

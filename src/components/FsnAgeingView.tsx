@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -32,6 +32,7 @@ interface FsnAgeingViewProps {
   movements: Movement[];
   vehicleEntries: VehicleRegisterEntry[];
   canOperate: boolean;
+  initialFilterMode?: FsnFilterMode;
   onJumpOperation: (op: 'IN' | 'OUT' | 'TRANSFER', partId: string) => void;
   onShowToast?: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
@@ -51,11 +52,18 @@ export function FsnAgeingView({
   movements,
   vehicleEntries,
   canOperate,
+  initialFilterMode = 'ALL',
   onJumpOperation,
   onShowToast,
 }: FsnAgeingViewProps) {
-  const [filterMode, setFilterMode] = useState<FsnFilterMode>('ALL');
+  const [filterMode, setFilterMode] = useState<FsnFilterMode>(initialFilterMode);
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    if (initialFilterMode) {
+      setFilterMode(initialFilterMode);
+    }
+  }, [initialFilterMode]);
 
   const allRecords = useMemo<FsnPartAgeingRecord[]>(
     () =>
