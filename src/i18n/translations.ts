@@ -1426,6 +1426,18 @@ const EN_TRANSLATIONS = {
     'low/out-of-stock part(s) with 90+ days non-movement are unchecked by default. Verify before ordering.',
   poGuardrailSlowBadge: 'Slow Moving (91–180d) — Verify Before Ordering',
   poGuardrailDeadBadge: 'Dead Stock — Verify Before Ordering',
+  salesGraphTab: 'Sales & Target Chart',
+  dailySalesTarget: 'Daily Sales Target',
+  monthlySalesSummary: 'Monthly Sales Summary',
+  sumPaid: 'Paid',
+  sumAmc: 'AMC',
+  sumWarranty: 'Warranty',
+  sumFms: 'FMS',
+  grandTotalSales: 'Grand Total',
+  targetVsActual: 'Target vs Actual Sales',
+  achievement: 'Achievement',
+  setDailyTargetBtn: 'Set Target',
+  reportSalesOverview: 'Sales Target & Performance Graph',
 } as const;
 
 const HI_TRANSLATIONS: Record<keyof typeof EN_TRANSLATIONS, string> = {
@@ -2855,6 +2867,18 @@ const HI_TRANSLATIONS: Record<keyof typeof EN_TRANSLATIONS, string> = {
     'कम/शून्य स्टॉक वाले पार्ट्स जो 90+ दिनों से नहीं बिके हैं, डिफ़ॉल्ट रूप से अनचेक रखे गए हैं। ऑर्डर करने से पहले सत्यापित करें।',
   poGuardrailSlowBadge: 'धीमी खपत (91–180 दिन) — ऑर्डर करने से पहले जाँचें',
   poGuardrailDeadBadge: 'मृत स्टॉक — ऑर्डर करने से पहले जाँचें',
+  salesGraphTab: 'बिक्री और टारगेट चार्ट',
+  dailySalesTarget: 'दैनिक बिक्री टारगेट',
+  monthlySalesSummary: 'मासिक बिक्री सारांश',
+  sumPaid: 'पेड',
+  sumAmc: 'एएमसी',
+  sumWarranty: 'वारंटी',
+  sumFms: 'एफएमएस',
+  grandTotalSales: 'कुल योग',
+  targetVsActual: 'टारगेट बनाम वास्तविक बिक्री',
+  achievement: 'प्राप्ति',
+  setDailyTargetBtn: 'टारगेट सेट करें',
+  reportSalesOverview: 'बिक्री टारगेट और प्रदर्शन ग्राफ',
 } as const;
 
 export const TRANSLATIONS = {

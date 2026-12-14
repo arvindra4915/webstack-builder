@@ -1231,16 +1231,6 @@ export async function deleteRackRecord(actor: UserProfile, rack: Rack): Promise<
         where('rackId', '==', rack.id)
       )
     );
-    const hasPositiveStock = balSnap.docs.some(
-      (d) => (Number(d.data().currentBalance) || 0) > 0
-    );
-    if (hasPositiveStock) {
-      throw new BusinessRuleError(
-        'INVALID_INPUT',
-        `Cannot delete Rack ${rack.code} while parts still have stock in it. Transfer or delete those stock entries first.`
-      );
-    }
-
     const batch = writeBatch(db);
     for (const d of balSnap.docs) {
       batch.delete(d.ref);

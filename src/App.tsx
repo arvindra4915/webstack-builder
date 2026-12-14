@@ -2102,17 +2102,6 @@ export default function App() {
       setDeleteTarget(null);
       return;
     }
-    if (deleteTarget.type === 'rack') {
-      const hasStock = activeBalances.some(
-        (b) => b.rackId === deleteTarget.item.id && b.currentBalance > 0
-      );
-      if (hasStock) {
-        showToast(t('confirmDeleteRackBody'), 'error');
-        setDeleteTarget(null);
-        return;
-      }
-    }
-
     setSaving(true);
     try {
       if (deleteTarget.type === 'balance') {
@@ -3121,10 +3110,6 @@ export default function App() {
     );
   }
 
-  const rackHasStock =
-    deleteTarget?.type === 'rack' &&
-    activeBalances.some((b) => b.rackId === deleteTarget.item.id && b.currentBalance > 0);
-
   const effectiveCanOperate = canOperate && !isPinLocked;
   const effectiveIsAdmin = isAdmin && !isPinLocked;
 
@@ -3568,11 +3553,13 @@ export default function App() {
         {activeSection === 'reports' && (
           <ReportsView
             t={t}
+            language={language}
             parts={parts}
             racks={racks}
             balances={activeBalances}
             movements={movements}
             lubricantDrums={lubricantDrums}
+            vehicleEntries={vehicleEntries}
           />
         )}
 
@@ -3764,7 +3751,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  disabled={saving || rackHasStock}
+                  disabled={saving}
                   onClick={handleConfirmDelete}
                   className="min-h-[44px] px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors duration-150 disabled:opacity-50"
                 >
