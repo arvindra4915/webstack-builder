@@ -2,9 +2,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Plus Jakarta Sans", "Noto Sans Devanagari", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-sans: "DM Sans", "Noto Sans Devanagari", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-display: Calibri, "Segoe UI", Arial, sans-serif;
+  --font-sans: Calibri, "Segoe UI", Arial, sans-serif;
+  --font-mono: Calibri, "Segoe UI", Arial, sans-serif;
 }
 
 :root {
@@ -30,7 +30,7 @@
 
 @layer base {
   html {
-    font-family: var(--font-sans);
+    font-family: Calibri, "Segoe UI", Arial, sans-serif;
     scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
