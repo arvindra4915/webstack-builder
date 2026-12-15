@@ -105,15 +105,16 @@ function buildRemainingOilPrintableHtml(params: {
           .map((d, i) => {
             const m = computeDrumMetrics(d);
             const u = d.unitLabel || 'L';
+            const partNo = d.partNumber || `OIL-${d.oilGrade.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`;
             return `
           <tr>
             <td style="text-align:center;">${i + 1}</td>
             <td><strong>${escapeHtml(d.containerId)}</strong></td>
+            <td class="mono">${escapeHtml(partNo)}</td>
             <td>${escapeHtml(d.oilGrade)}</td>
             <td>${escapeHtml(d.rackLocation)}</td>
-            <td style="text-align:right;">${m.capacityLitres.toFixed(2)} ${u}</td>
-            <td style="text-align:right;">${m.totalIssuedLitres.toFixed(2)} ${u}</td>
-            <td style="text-align:right;font-weight:bold;color:${m.displayRemainingLitres > 0 ? '#047857' : '#dc2626'};">${m.displayRemainingLitres.toFixed(2)} ${u} (${m.remainingPercent.toFixed(0)}%)</td>
+            <td style="text-align:right;">${d.unitRate > 0 ? `₹${d.unitRate.toFixed(2)}` : '—'}</td>
+            <td style="text-align:right;font-weight:bold;color:${m.displayRemainingLitres > 0 ? '#047857' : '#dc2626'};">${m.displayRemainingLitres.toFixed(2)} ${u}</td>
           </tr>
         `;
           })
@@ -123,30 +124,31 @@ function buildRemainingOilPrintableHtml(params: {
   <html lang="${language}">
   <head>
     <meta charset="utf-8" />
-    <title>Remaining Oil Stock Report</title>
+    <title>Oil Stock Summary Report</title>
     <style>
-      @page { size: A4 portrait; margin: 12mm; }
+      @page { size: A4 landscape; margin: 12mm; }
       body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; color: #0f172a; }
       h1 { font-size: 18px; text-align: center; margin-bottom: 4px; }
       p { text-align: center; font-size: 12px; color: #64748b; margin-top: 0; }
-      table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 16px; }
-      th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
-      th { background: #f1f5f9; color: #334155; font-size: 11px; text-transform: uppercase; }
+      table { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 16px; }
+      th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; }
+      th { background: #f1f5f9; color: #334155; font-size: 10px; text-transform: uppercase; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     </style>
   </head>
   <body>
-    <h1>RackStock Remaining Oil Stock Report</h1>
+    <h1>RackStock Oil Stock Summary Report</h1>
     <p>Generated on: ${generatedAt}</p>
     <table>
       <thead>
         <tr>
           <th style="text-align:center;">#</th>
-          <th>Container ID</th>
-          <th>Oil Grade</th>
+          <th>Container ID (DRM)</th>
+          <th>Oil Part No</th>
+          <th>Oil Name / Grade</th>
           <th>Rack Location</th>
-          <th style="text-align:right;">Capacity</th>
-          <th style="text-align:right;">Issued</th>
-          <th style="text-align:right;">Remaining Stock</th>
+          <th style="text-align:right;">Price (₹)</th>
+          <th style="text-align:right;">Physical Stock Rem.</th>
         </tr>
       </thead>
       <tbody>
@@ -496,11 +498,16 @@ export function LubricantsView({
 
     setSaving(true);
     try {
+      const resolvedPartNum =
+        partNumberInput.trim() ||
+        matchedMasterPart?.partNumber ||
+        `OIL-${oilGrade.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`;
+
       if (editingDrum) {
         const updatedRecord = updateLubricantDrumDetails(editingDrum, {
           oilGrade,
           containerId: cleanContainer,
-          partNumber: partNumberInput.trim(),
+          partNumber: resolvedPartNum,
           partId: matchedMasterPart?.id,
           capacityLitres: cap,
           openingStockLitres: nextOpeningBaseline,
@@ -524,7 +531,7 @@ export function LubricantsView({
         const record = createLubricantDrumRecord({
           organizationId,
           oilGrade,
-          partNumber: partNumberInput.trim(),
+          partNumber: resolvedPartNum,
           partId: matchedMasterPart?.id,
           containerId: cleanContainer,
           capacityLitres: cap,
@@ -1099,6 +1106,7 @@ export function LubricantsView({
                   <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-semibold text-slate-700 dark:text-slate-300">
                     <th className="py-3 px-3 text-center">#</th>
                     <th className="py-3 px-3">Container ID</th>
+                    <th className="py-3 px-3">Oil Part No</th>
                     <th className="py-3 px-3">Oil Grade</th>
                     <th className="py-3 px-3">Rack Location</th>
                     <th className="py-3 px-3 text-right">Capacity</th>
@@ -1112,11 +1120,13 @@ export function LubricantsView({
                     const metrics = computeDrumMetrics(drum);
                     const u = unitText(drum.unitLabel || 'L');
                     const levelIndicator = getDrumLevelIndicator(metrics, drum.status);
+                    const partNo = drum.partNumber || `OIL-${drum.oilGrade.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`;
 
                     return (
                       <tr key={drum.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                         <td className="py-2.5 px-3 text-center font-mono text-slate-400">{idx + 1}</td>
                         <td className="py-2.5 px-3 font-mono font-bold text-blue-700 dark:text-blue-400">{drum.containerId}</td>
+                        <td className="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-300 font-semibold">{partNo}</td>
                         <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-slate-100">{getDisplayOilGrade(drum.oilGrade, language)}</td>
                         <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">{drum.rackLocation}</td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">{metrics.capacityLitres.toFixed(1)} {u}</td>
@@ -2668,8 +2678,10 @@ export function LubricantsView({
                   <thead>
                     <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-700">
                       <th className="py-2.5 px-3">#</th>
+                      <th className="py-2.5 px-3">Container ID (DRM)</th>
                       <th className="py-2.5 px-3">Oil Part No</th>
                       <th className="py-2.5 px-3">Oil Name / Grade</th>
+                      <th className="py-2.5 px-3">Rack Location</th>
                       <th className="py-2.5 px-3 text-right">Price (₹)</th>
                       <th className="py-2.5 px-3 text-right">Physical Stock Rem.</th>
                     </tr>
@@ -2677,7 +2689,7 @@ export function LubricantsView({
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {activeDrums.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-6 text-center text-slate-500">
+                        <td colSpan={7} className="py-6 text-center text-slate-500">
                           No active oil drums found.
                         </td>
                       </tr>
@@ -2685,13 +2697,16 @@ export function LubricantsView({
                       activeDrums.map((drum, idx) => {
                         const m = computeDrumMetrics(drum);
                         const u = drum.unitLabel || 'L';
+                        const partNo = drum.partNumber || `OIL-${drum.oilGrade.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`;
                         return (
                           <tr key={drum.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                             <td className="py-2.5 px-3 text-center text-slate-400">{idx + 1}</td>
-                            <td className="py-2.5 px-3 font-bold text-blue-700 dark:text-blue-400">{drum.partNumber || '—'}</td>
+                            <td className="py-2.5 px-3 font-bold text-blue-700 dark:text-blue-400">{drum.containerId}</td>
+                            <td className="py-2.5 px-3 font-mono">{partNo}</td>
                             <td className="py-2.5 px-3 font-sans font-medium text-slate-900 dark:text-slate-100">
-                              {drum.containerId} · {getDisplayOilGrade(drum.oilGrade, language)} ({drum.rackLocation})
+                              {getDisplayOilGrade(drum.oilGrade, language)}
                             </td>
+                            <td className="py-2.5 px-3">{drum.rackLocation}</td>
                             <td className="py-2.5 px-3 text-right tabular-nums">
                               {drum.unitRate > 0 ? `₹${drum.unitRate.toFixed(2)}` : '—'}
                             </td>
