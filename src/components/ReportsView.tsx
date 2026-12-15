@@ -211,10 +211,11 @@ export function ReportsView({
         entriesCount: 0,
       };
 
-      const paid = Number(entry.paidPrice) || 0;
-      const amc = Number(entry.amcPrice) || 0;
-      const warranty = Number(entry.warrantyPrice) || 0;
-      const fms = Number(entry.fmsPrice) || 0;
+      const qty = Math.max(0, Number(entry.quantity) || 1);
+      const paid = qty * (Number(entry.paidPrice) || 0);
+      const amc = qty * (Number(entry.amcPrice) || 0);
+      const warranty = qty * (Number(entry.warrantyPrice) || 0);
+      const fms = qty * (Number(entry.fmsPrice) || 0);
       const total = paid + amc + warranty + fms;
 
       existing.paid += paid;
