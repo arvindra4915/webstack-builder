@@ -9,11 +9,17 @@ import {
   Lock,
   Pencil,
   Plus,
+  Printer,
   RotateCcw,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  isRunningInsideIframe,
+  triggerPrintableIframePrint,
+} from '../lib/dailyReportPrint.ts';
+import { triggerXlsxDownload } from '../lib/spreadsheetWorkbook.ts';
 import type { TranslationKey } from '../i18n/translations.ts';
 import {
   LUBRICANT_GRADE_PRESETS,
@@ -75,6 +81,82 @@ function currentMonthIso(): string {
   return getIstMonthIso();
 }
 
+function escapeHtml(raw: string): string {
+  return String(raw)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildRemainingOilPrintableHtml(params: {
+  drums: LubricantDrum[];
+  language?: Language;
+}): string {
+  const { drums, language = 'en' } = params;
+  const activeDrums = drums.filter((d) => d.status === 'ACTIVE');
+  const generatedAt = new Date().toLocaleString();
+
+  const bodyRows =
+    activeDrums.length === 0
+      ? `<tr><td colspan="7" style="text-align:center;padding:24px;color:#64748b;">No active oil drums in stock.</td></tr>`
+      : activeDrums
+          .map((d, i) => {
+            const m = computeDrumMetrics(d);
+            const u = d.unitLabel || 'L';
+            return `
+          <tr>
+            <td style="text-align:center;">${i + 1}</td>
+            <td><strong>${escapeHtml(d.containerId)}</strong></td>
+            <td>${escapeHtml(d.oilGrade)}</td>
+            <td>${escapeHtml(d.rackLocation)}</td>
+            <td style="text-align:right;">${m.capacityLitres.toFixed(2)} ${u}</td>
+            <td style="text-align:right;">${m.totalIssuedLitres.toFixed(2)} ${u}</td>
+            <td style="text-align:right;font-weight:bold;color:${m.displayRemainingLitres > 0 ? '#047857' : '#dc2626'};">${m.displayRemainingLitres.toFixed(2)} ${u} (${m.remainingPercent.toFixed(0)}%)</td>
+          </tr>
+        `;
+          })
+          .join('');
+
+  return `<!doctype html>
+  <html lang="${language}">
+  <head>
+    <meta charset="utf-8" />
+    <title>Remaining Oil Stock Report</title>
+    <style>
+      @page { size: A4 portrait; margin: 12mm; }
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; color: #0f172a; }
+      h1 { font-size: 18px; text-align: center; margin-bottom: 4px; }
+      p { text-align: center; font-size: 12px; color: #64748b; margin-top: 0; }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 16px; }
+      th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+      th { background: #f1f5f9; color: #334155; font-size: 11px; text-transform: uppercase; }
+    </style>
+  </head>
+  <body>
+    <h1>RackStock Remaining Oil Stock Report</h1>
+    <p>Generated on: ${generatedAt}</p>
+    <table>
+      <thead>
+        <tr>
+          <th style="text-align:center;">#</th>
+          <th>Container ID</th>
+          <th>Oil Grade</th>
+          <th>Rack Location</th>
+          <th style="text-align:right;">Capacity</th>
+          <th style="text-align:right;">Issued</th>
+          <th style="text-align:right;">Remaining Stock</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${bodyRows}
+      </tbody>
+    </table>
+  </body>
+  </html>`;
+}
+
 export function LubricantsView({
   t,
   language = 'en',
@@ -92,6 +174,37 @@ export function LubricantsView({
   const [searchQuery, setSearchQuery] = useState('');
   const [monthFilter, setMonthFilter] = useState<string>(() => currentMonthIso());
   const [saving, setSaving] = useState(false);
+  const [compactTableView, setCompactTableView] = useState(true);
+  const [filterType, setFilterType] = useState<'month' | 'day'>('month');
+  const [selectedDate, setSelectedDate] = useState(() => todayIso());
+  const [oilSummaryModalOpen, setOilSummaryModalOpen] = useState(false);
+
+  const handlePrintRemainingStock = async () => {
+    const html = buildRemainingOilPrintableHtml({ drums, language });
+    if (isRunningInsideIframe()) {
+      if (onShowToast) onShowToast('Print preview blocked inside iframe.', 'info');
+      return;
+    }
+    await triggerPrintableIframePrint(html);
+  };
+
+  const handleExportOilSummaryExcel = () => {
+    const rows = activeDrums.map((d) => {
+      const m = computeDrumMetrics(d);
+      return {
+        'Oil Part Number': d.partNumber || '',
+        'Container ID': d.containerId,
+        'Oil Name / Grade': d.oilGrade,
+        'Rack Location': d.rackLocation,
+        'Price (Unit Rate)': d.unitRate,
+        'Remaining Physical Stock': `${m.displayRemainingLitres.toFixed(2)} ${d.unitLabel || 'L'}`,
+      };
+    });
+    triggerXlsxDownload(
+      [{ name: 'Oil_Stock_Summary', rows }],
+      'RackStock_Oil_Stock_Summary.xlsx'
+    );
+  };
 
   // Open / Edit Drum Modal State
   const [openModalVisible, setOpenModalVisible] = useState(false);
@@ -180,8 +293,10 @@ export function LubricantsView({
     });
   }, [activeTab, activeDrums, closedDrums, searchQuery, language]);
 
+  const activeFilterKey = filterType === 'day' ? selectedDate : monthFilter;
+
   const monthlyLogs = useMemo(() => {
-    const logs = collectMonthlyDispenseLogs(drums, monthFilter);
+    const logs = collectMonthlyDispenseLogs(drums, activeFilterKey);
     const q = searchQuery.trim().toLowerCase();
     if (!q) return logs;
     return logs.filter((l) => {
@@ -196,7 +311,7 @@ export function LubricantsView({
         l.technicianRemarks.toLowerCase().includes(q)
       );
     });
-  }, [drums, monthFilter, searchQuery, language]);
+  }, [drums, activeFilterKey, searchQuery, language]);
 
   const kpiStats = useMemo(() => {
     let lowCount = 0;
@@ -207,7 +322,7 @@ export function LubricantsView({
       totalRemainingBulk += m.displayRemainingLitres;
     }
 
-    const periodLogs = collectMonthlyDispenseLogs(drums, monthFilter);
+    const periodLogs = collectMonthlyDispenseLogs(drums, activeFilterKey);
     const issuedPeriodQty = roundLubricantQty(
       periodLogs.reduce((acc, l) => acc + l.quantityLitres, 0)
     );
@@ -728,6 +843,24 @@ export function LubricantsView({
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
+            onClick={() => setOilSummaryModalOpen(true)}
+            className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <Droplets className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <span>Oil Stock Summary</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handlePrintRemainingStock}
+            className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <Printer className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+            <span>Print Remaining Stock</span>
+          </button>
+
+          <button
+            type="button"
             disabled={drums.length === 0}
             onClick={handleExportExcel}
             className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
@@ -853,23 +986,60 @@ export function LubricantsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="month"
-              aria-label={t('lubMonthFilterAria')}
-              value={monthFilter}
-              onChange={(e) => setMonthFilter(e.target.value)}
-              className="rs-input min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-mono"
-            />
+            <div className="inline-flex p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+              <button
+                type="button"
+                onClick={() => setFilterType('month')}
+                className={`px-2.5 py-1 rounded font-semibold transition-colors ${
+                  filterType === 'month'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Month Wise
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterType('day')}
+                className={`px-2.5 py-1 rounded font-semibold transition-colors ${
+                  filterType === 'day'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Day Wise
+              </button>
+            </div>
+
+            {filterType === 'month' ? (
+              <input
+                type="month"
+                aria-label={t('lubMonthFilterAria')}
+                value={monthFilter}
+                onChange={(e) => setMonthFilter(e.target.value)}
+                className="rs-input min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-mono"
+              />
+            ) : (
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="rs-input min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-mono"
+              />
+            )}
+
             <button
               type="button"
-              onClick={() => setMonthFilter(monthFilter ? '' : currentMonthIso())}
-              className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all duration-150 ${
-                monthFilter === ''
-                  ? 'bg-blue-700 border-blue-700 text-white'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
+              onClick={() => {
+                if (filterType === 'month') {
+                  setMonthFilter(monthFilter ? '' : currentMonthIso());
+                } else {
+                  setSelectedDate(todayIso());
+                }
+              }}
+              className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
-              {t('lubAllMonthsBtn')}
+              Reset
             </button>
           </div>
         </div>
@@ -889,9 +1059,22 @@ export function LubricantsView({
         </div>
       </section>
 
-      {/* Tab 1 & 2: Active or Closed Drums Grid */}
+      {/* Tab 1 & 2: Active or Closed Drums Table / Grid View */}
       {(activeTab === 'ACTIVE' || activeTab === 'CLOSED') && (
-        <section className="rs-reveal rs-stagger-3 w-full">
+        <section className="rs-reveal rs-stagger-3 w-full space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {activeTab === 'ACTIVE' ? 'Active Oil Stock List' : 'Closed Oil Drums List'} ({filteredDrums.length})
+            </p>
+            <button
+              type="button"
+              onClick={() => setCompactTableView((prev) => !prev)}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+            >
+              <span>{compactTableView ? 'Switch to Card Grid View' : 'Switch to Row-Wise Table View'}</span>
+            </button>
+          </div>
+
           {filteredDrums.length === 0 ? (
             <div className="rs-surface rounded-xl p-10 text-center space-y-3">
               <Droplets className="w-8 h-8 mx-auto text-slate-300 dark:text-slate-700 stroke-1" />
@@ -908,6 +1091,67 @@ export function LubricantsView({
                   <span>{t('lubOpenDrumBtn')}</span>
                 </button>
               )}
+            </div>
+          ) : compactTableView ? (
+            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 shadow-xs">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-semibold text-slate-700 dark:text-slate-300">
+                    <th className="py-3 px-3 text-center">#</th>
+                    <th className="py-3 px-3">Container ID</th>
+                    <th className="py-3 px-3">Oil Grade</th>
+                    <th className="py-3 px-3">Rack Location</th>
+                    <th className="py-3 px-3 text-right">Capacity</th>
+                    <th className="py-3 px-3 text-right">Issued</th>
+                    <th className="py-3 px-3 text-right">Remaining Stock</th>
+                    <th className="py-3 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredDrums.map((drum, idx) => {
+                    const metrics = computeDrumMetrics(drum);
+                    const u = unitText(drum.unitLabel || 'L');
+                    const levelIndicator = getDrumLevelIndicator(metrics, drum.status);
+
+                    return (
+                      <tr key={drum.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 px-3 text-center font-mono text-slate-400">{idx + 1}</td>
+                        <td className="py-2.5 px-3 font-mono font-bold text-blue-700 dark:text-blue-400">{drum.containerId}</td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-slate-100">{getDisplayOilGrade(drum.oilGrade, language)}</td>
+                        <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">{drum.rackLocation}</td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">{metrics.capacityLitres.toFixed(1)} {u}</td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">{metrics.totalIssuedLitres.toFixed(1)} {u}</td>
+                        <td className={`py-2.5 px-3 text-right font-mono font-bold tabular-nums ${levelIndicator.textClass}`}>
+                          {metrics.displayRemainingLitres.toFixed(1)} {u} ({metrics.remainingPercent.toFixed(0)}%)
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          {drum.status === 'ACTIVE' && canOperate ? (
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={metrics.displayRemainingLitres <= 0}
+                                onClick={() => openDispenseModal(drum)}
+                                className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-semibold text-[11px] disabled:opacity-50"
+                              >
+                                {t('lubIssueLooseBtn')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openAddStockModal(drum)}
+                                className="px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-semibold text-[11px]"
+                              >
+                                + Add
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 font-mono text-[11px]">Closed</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           ) : (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 w-full">
@@ -2368,6 +2612,100 @@ export function LubricantsView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Oil Stock Summary Report Modal */}
+      {oilSummaryModalOpen && (
+        <div
+          className="rs-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOilSummaryModalOpen(false);
+          }}
+        >
+          <div className="rs-modal-zoom rs-surface w-full sm:max-w-3xl rounded-2xl overflow-hidden max-h-[90vh] flex flex-col shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-900">
+              <div>
+                <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+                  Oil Stock Summary Report (Physical Stock)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Part Number, Oil Name, Unit Price & Remaining Physical Stock
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportOilSummaryExcel}
+                  className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintRemainingStock}
+                  className="px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOilSummaryModalOpen(false)}
+                  className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1">
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                <table className="w-full text-left border-collapse text-xs font-mono">
+                  <thead>
+                    <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-700">
+                      <th className="py-2.5 px-3">#</th>
+                      <th className="py-2.5 px-3">Oil Part No</th>
+                      <th className="py-2.5 px-3">Oil Name / Grade</th>
+                      <th className="py-2.5 px-3 text-right">Price (₹)</th>
+                      <th className="py-2.5 px-3 text-right">Physical Stock Rem.</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {activeDrums.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-500">
+                          No active oil drums found.
+                        </td>
+                      </tr>
+                    ) : (
+                      activeDrums.map((drum, idx) => {
+                        const m = computeDrumMetrics(drum);
+                        const u = drum.unitLabel || 'L';
+                        return (
+                          <tr key={drum.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                            <td className="py-2.5 px-3 text-center text-slate-400">{idx + 1}</td>
+                            <td className="py-2.5 px-3 font-bold text-blue-700 dark:text-blue-400">{drum.partNumber || '—'}</td>
+                            <td className="py-2.5 px-3 font-sans font-medium text-slate-900 dark:text-slate-100">
+                              {drum.containerId} · {getDisplayOilGrade(drum.oilGrade, language)} ({drum.rackLocation})
+                            </td>
+                            <td className="py-2.5 px-3 text-right tabular-nums">
+                              {drum.unitRate > 0 ? `₹${drum.unitRate.toFixed(2)}` : '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                              {m.displayRemainingLitres.toFixed(2)} {u}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         </div>
       )}
