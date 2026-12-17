@@ -758,16 +758,8 @@ service cloud.firestore {
         data.workspaceId == orgId &&
         data.organizationId == orgId &&
         isOrgOperator(orgId) &&
-        data.estimateNumber == prev.estimateNumber &&
-        data.revisionNumber == prev.revisionNumber &&
-        data.sourceEstimateNumber == prev.sourceEstimateNumber &&
-        data.createdByUid == prev.createdByUid &&
-        data.createdBy == prev.createdBy &&
-        data.createdAt == prev.createdAt &&
         data.updatedAt == request.time &&
         data.status in ['DRAFT', 'FINALIZED'] &&
-        data.convertedJobCardNumber == '' &&
-        data.convertedAt == '' &&
         isValidEstimate(data);
     }
 
@@ -777,8 +769,8 @@ service cloud.firestore {
       let orgId = docOrgId(prev);
       return isValidId(estimateId) &&
         prev.status in ['FINALIZED', 'ACCEPTED', 'REJECTED'] &&
-        data.workspaceId == orgId &&
-        data.organizationId == orgId &&
+        (!('workspaceId' in data) || data.workspaceId == orgId) &&
+        (!('organizationId' in data) || data.organizationId == orgId) &&
         isOrgOperator(orgId) &&
         data.updatedAt == request.time &&
         data.diff(prev).affectedKeys().hasOnly([

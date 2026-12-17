@@ -2697,10 +2697,14 @@ export function EstimateView({
                         type="button"
                         disabled={saving}
                         onClick={async () => {
-                          await onUpdateEstimateStatus(viewingEstimate, 'FINALIZED');
-                          setViewingEstimate((prev) =>
-                            prev ? { ...prev, status: 'FINALIZED' } : null
-                          );
+                          try {
+                            await onUpdateEstimateStatus(viewingEstimate, 'FINALIZED');
+                            setViewingEstimate((prev) =>
+                              prev ? { ...prev, status: 'FINALIZED' } : null
+                            );
+                          } catch {
+                            // Error toast handled by caller
+                          }
                         }}
                         className="rs-btn-primary min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
                       >
@@ -2716,10 +2720,14 @@ export function EstimateView({
                         type="button"
                         disabled={saving}
                         onClick={async () => {
-                          await onUpdateEstimateStatus(viewingEstimate, 'ACCEPTED');
-                          setViewingEstimate((prev) =>
-                            prev ? { ...prev, status: 'ACCEPTED' } : null
-                          );
+                          try {
+                            await onUpdateEstimateStatus(viewingEstimate, 'ACCEPTED');
+                            setViewingEstimate((prev) =>
+                              prev ? { ...prev, status: 'ACCEPTED' } : null
+                            );
+                          } catch {
+                            // Error toast handled by caller
+                          }
                         }}
                         className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                       >
@@ -2730,10 +2738,14 @@ export function EstimateView({
                         type="button"
                         disabled={saving}
                         onClick={async () => {
-                          await onUpdateEstimateStatus(viewingEstimate, 'REJECTED');
-                          setViewingEstimate((prev) =>
-                            prev ? { ...prev, status: 'REJECTED' } : null
-                          );
+                          try {
+                            await onUpdateEstimateStatus(viewingEstimate, 'REJECTED');
+                            setViewingEstimate((prev) =>
+                              prev ? { ...prev, status: 'REJECTED' } : null
+                            );
+                          } catch {
+                            // Error toast handled by caller
+                          }
                         }}
                         className="rs-btn-secondary min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold text-red-700 dark:text-red-400 inline-flex items-center gap-1.5"
                       >
@@ -2748,10 +2760,14 @@ export function EstimateView({
                       type="button"
                       disabled={saving}
                       onClick={async () => {
-                        await onUpdateEstimateStatus(viewingEstimate, 'ACCEPTED');
-                        setViewingEstimate((prev) =>
-                          prev ? { ...prev, status: 'ACCEPTED' } : null
-                        );
+                        try {
+                          await onUpdateEstimateStatus(viewingEstimate, 'ACCEPTED');
+                          setViewingEstimate((prev) =>
+                            prev ? { ...prev, status: 'ACCEPTED' } : null
+                          );
+                        } catch {
+                          // Error toast handled by caller
+                        }
                       }}
                       className="rs-btn-secondary min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5"
                     >

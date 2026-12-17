@@ -481,6 +481,17 @@ export async function updateDraftEstimate(
 
   try {
     await updateDoc(doc(db, 'estimates', existing.id), {
+      workspaceId: orgId,
+      organizationId: orgId,
+      revisionNumber: Math.max(1, existing.revisionNumber || 1),
+      sourceEstimateNumber: existing.sourceEstimateNumber ?? '',
+      convertedJobCardNumber: '',
+      convertedAt: '',
+      ...(!existing.createdByUid?.trim() ? { createdByUid: actor.uid } : {}),
+      ...(!existing.createdBy?.trim()
+        ? { createdBy: actor.displayName.trim().slice(0, 120) || 'User' }
+        : {}),
+      ...(!existing.createdAt?.trim() ? { createdAt: serverTimestamp() } : {}),
       ...normalized,
       status: nextStatus,
       updatedAt: serverTimestamp(),
@@ -517,6 +528,9 @@ export async function updateEstimateStatus(
       'Converted estimates are permanently locked.'
     );
   }
+  if (existing.status === nextStatus) {
+    return;
+  }
   if (existing.status === 'DRAFT' && nextStatus !== 'FINALIZED') {
     throw new BusinessRuleError(
       'INVALID_INPUT',
@@ -525,10 +539,52 @@ export async function updateEstimateStatus(
   }
 
   try {
-    await updateDoc(doc(db, 'estimates', existing.id), {
-      status: nextStatus,
-      updatedAt: serverTimestamp(),
-    });
+    const updatePayload =
+      existing.status === 'DRAFT'
+        ? {
+            workspaceId: orgId,
+            organizationId: orgId,
+            revisionNumber: Math.max(1, existing.revisionNumber || 1),
+            sourceEstimateNumber: existing.sourceEstimateNumber ?? '',
+            customerMobile: existing.customerMobile ?? '',
+            items: existing.items,
+            computerCharges: sanitizeNonNegativeNumber(existing.computerCharges),
+            labourCharges: sanitizeNonNegativeNumber(existing.labourCharges),
+            otherCharges: sanitizeNonNegativeNumber(existing.otherCharges),
+            otherChargesLabel: existing.otherChargesLabel ?? '',
+            discountAmount: sanitizeNonNegativeNumber(existing.discountAmount),
+            gstEnabled: Boolean(existing.gstEnabled),
+            gstType: existing.gstType === 'INTER_STATE' ? 'INTER_STATE' : 'INTRA_STATE',
+            gstRate: sanitizeGstRate(existing.gstRate ?? 0),
+            gstin: existing.gstin ?? '',
+            partsSubtotal: sanitizeNonNegativeNumber(existing.partsSubtotal),
+            additionalChargesTotal: sanitizeNonNegativeNumber(existing.additionalChargesTotal),
+            taxableAmount: sanitizeNonNegativeNumber(existing.taxableAmount),
+            cgstAmount: sanitizeNonNegativeNumber(existing.cgstAmount),
+            sgstAmount: sanitizeNonNegativeNumber(existing.sgstAmount),
+            igstAmount: sanitizeNonNegativeNumber(existing.igstAmount),
+            gstAmount: sanitizeNonNegativeNumber(existing.gstAmount),
+            grandTotal: sanitizeNonNegativeNumber(existing.grandTotal),
+            notes: existing.notes ?? '',
+            termsAndConditions: existing.termsAndConditions ?? '',
+            ...(!existing.createdByUid?.trim() ? { createdByUid: actor.uid } : {}),
+            ...(!existing.createdBy?.trim()
+              ? { createdBy: actor.displayName.trim().slice(0, 120) || 'User' }
+              : {}),
+            ...(!existing.createdAt?.trim() ? { createdAt: serverTimestamp() } : {}),
+            status: nextStatus,
+            convertedJobCardNumber: '',
+            convertedAt: '',
+            updatedAt: serverTimestamp(),
+          }
+        : {
+            status: nextStatus,
+            convertedJobCardNumber: '',
+            convertedAt: '',
+            updatedAt: serverTimestamp(),
+          };
+
+    await updateDoc(doc(db, 'estimates', existing.id), updatePayload);
 
     await writeAuditLog(
       actor,
