@@ -966,10 +966,10 @@ export function createEstimatePdfDocument(
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = pdf.internal.pageSize.getWidth(); // 210mm
   const pageHeight = pdf.internal.pageSize.getHeight(); // 297mm
-  const margin = 12;
-  const contentWidth = pageWidth - margin * 2; // 186mm
-  const rightEdge = pageWidth - margin; // 198mm
-  const footerReserve = 16;
+  const margin = 10;
+  const contentWidth = pageWidth - margin * 2; // 190mm
+  const rightEdge = pageWidth - margin; // 200mm
+  const footerReserve = 12;
   let y = margin;
 
   let hasDevanagariFont = false;

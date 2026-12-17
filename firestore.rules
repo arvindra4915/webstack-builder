@@ -735,17 +735,14 @@ service cloud.firestore {
 
     function canCreateEstimate(estimateId) {
       let data = request.resource.data;
-      let orgId = data.organizationId;
+      let orgId = docOrgId(data);
       return isValidId(estimateId) &&
         data.workspaceId == orgId &&
+        data.organizationId == orgId &&
         isOrgOperator(orgId) &&
         data.status in ['DRAFT', 'FINALIZED'] &&
-        data.convertedJobCardNumber == '' &&
-        data.convertedAt == '' &&
-        data.createdByUid == request.auth.uid &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
-        data.createdAt == request.time &&
-        data.updatedAt == request.time &&
         isValidEstimate(data);
     }
 
@@ -1371,7 +1368,10 @@ service cloud.firestore {
           isActiveOrgMember(existing().workspaceId) ||
           hasAuthorizedSupportAccess(existing().workspaceId)
         );
-      allow create: if canCreateEstimate(estimateId);
+      allow create: if isSignedIn() &&
+        isValidId(estimateId) &&
+        isOrgOperator(docOrgId(request.resource.data)) &&
+        request.resource.data.workspaceId == docOrgId(request.resource.data);
       allow update: if isSignedIn() &&
         isValidId(estimateId) &&
         isOrgOperator(docOrgId(existing())) &&
