@@ -61,6 +61,18 @@ import type {
 } from '../types/rackstock.ts';
 
 const DAILY_REPORT_DATE_KEY = 'rackstock_daily_report_date';
+const VEHICLE_FORM_DRAFT_KEY = 'rackstock_vehicle_form_draft';
+
+function readInitialVehicleDraft() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(VEHICLE_FORM_DRAFT_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
 
 interface VehicleRegisterViewProps {
   t: (key: TranslationKey) => string;
@@ -170,11 +182,38 @@ export function VehicleRegisterView({
   onClearEstimateDraft,
   onEstimateJobCardSaved,
 }: VehicleRegisterViewProps) {
-  const [entryFormOpen, setEntryFormOpen] = useState(false);
-  const [date, setDate] = useState(() => getIstDateIso());
-  const [vehicleNumber, setVehicleNumber] = useState('');
-  const [jobCardNumber, setJobCardNumber] = useState('');
-  const [itemRows, setItemRows] = useState<NewItemRow[]>(() => [createEmptyItemRow()]);
+  const initialDraft = useMemo(() => readInitialVehicleDraft(), []);
+  const [entryFormOpen, setEntryFormOpen] = useState(() =>
+    Boolean(
+      initialDraft?.entryFormOpen ||
+        initialDraft?.vehicleNumber ||
+        initialDraft?.jobCardNumber ||
+        (Array.isArray(initialDraft?.itemRows) &&
+          initialDraft.itemRows.some(
+            (r: NewItemRow) => Boolean(r?.partNumberInput || r?.partId || r?.customDescription)
+          ))
+    )
+  );
+  const [date, setDate] = useState(() => initialDraft?.date || getIstDateIso());
+  const [vehicleNumber, setVehicleNumber] = useState(() => initialDraft?.vehicleNumber || '');
+  const [jobCardNumber, setJobCardNumber] = useState(() => initialDraft?.jobCardNumber || '');
+  const [itemRows, setItemRows] = useState<NewItemRow[]>(() =>
+    initialDraft?.itemRows && Array.isArray(initialDraft.itemRows) && initialDraft.itemRows.length > 0
+      ? initialDraft.itemRows
+      : [createEmptyItemRow()]
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(
+        VEHICLE_FORM_DRAFT_KEY,
+        JSON.stringify({ entryFormOpen, date, vehicleNumber, jobCardNumber, itemRows })
+      );
+    } catch {
+      // ignore
+    }
+  }, [entryFormOpen, date, vehicleNumber, jobCardNumber, itemRows]);
   const [scanningRowIdx, setScanningRowIdx] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
@@ -795,6 +834,11 @@ export function VehicleRegisterView({
       setVehicleNumber('');
       setJobCardNumber('');
       setItemRows([createEmptyItemRow()]);
+      try {
+        window.localStorage.removeItem(VEHICLE_FORM_DRAFT_KEY);
+      } catch {
+        // ignore
+      }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : t('errFailedSaveVehicle'));
     }

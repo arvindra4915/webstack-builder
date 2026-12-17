@@ -462,6 +462,8 @@ const EN_TRANSLATIONS = {
     'Generates an Excel workbook with columns: Part Number, Part Description, Rack Number, Total IN, Total OUT, Current Balance, Minimum Stock, Stock Status.',
   downloadExcelBtn: 'Download Inventory Excel',
   downloadTemplateBtn: 'Download Import Template',
+  downloadCsvBtn: 'Download Inventory CSV',
+  downloadCsvTemplateBtn: 'Download CSV Template',
   importCardTitle: 'Import & Reconcile Excel Sheet',
   importCardDesc:
     'Upload an .xlsx, .xls, or .csv file to preview new parts, new Rack Numbers, and balance differences before applying changes.',
@@ -1902,6 +1904,8 @@ const HI_TRANSLATIONS: Record<keyof typeof EN_TRANSLATIONS, string> = {
     'पार्ट नंबर, पार्ट विवरण, रैक नंबर, कुल आवक, कुल जावक, वर्तमान शेष, न्यूनतम स्टॉक और स्टॉक स्थिति कॉलम के साथ एक्सेल फ़ाइल तैयार करता है।',
   downloadExcelBtn: 'इन्वेंटरी एक्सेल डाउनलोड करें',
   downloadTemplateBtn: 'आयात टेम्पलेट डाउनलोड करें',
+  downloadCsvBtn: 'इन्वेंटरी सीएसवी डाउनलोड करें',
+  downloadCsvTemplateBtn: 'सीएसवी टेम्पलेट डाउनलोड करें',
   importCardTitle: 'एक्सेल शीट आयात और मिलान करें',
   importCardDesc:
     'बदलाव लागू करने से पहले नए पार्ट्स, नए रैक नंबर और स्टॉक अंतर का पूर्वावलोकन देखने के लिए एक्सेल या सीएसवी फ़ाइल चुनें।',

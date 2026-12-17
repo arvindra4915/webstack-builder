@@ -4,7 +4,9 @@ import type { TranslationKey } from '../i18n/translations.ts';
 import {
   EXCEL_EXPORT_COLUMNS,
   buildReconciliationPreview,
+  downloadCsvImportTemplate,
   downloadExcelImportTemplate,
+  exportInventoryToCsv,
   exportInventoryToExcel,
   parseExcelFile,
 } from '../lib/excelUtils.ts';
@@ -162,10 +164,28 @@ export function ExcelView({
             </button>
             <button
               type="button"
+              onClick={() => {
+                exportInventoryToCsv(balances, parts);
+                onExcelExported?.();
+              }}
+              className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/40 inline-flex items-center gap-2 whitespace-nowrap"
+            >
+              <Download className="w-4 h-4" aria-hidden="true" />
+              <span>{t('downloadCsvBtn')}</span>
+            </button>
+            <button
+              type="button"
               onClick={downloadExcelImportTemplate}
               className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
             >
               {t('downloadTemplateBtn')}
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadCsvImportTemplate()}
+              className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
+            >
+              {t('downloadCsvTemplateBtn')}
             </button>
           </div>
         </section>

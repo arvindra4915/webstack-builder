@@ -247,6 +247,19 @@ function readInitialTheme(): ThemeMode {
   }
 }
 
+function readInitialSection(): NavSection {
+  if (typeof window === 'undefined') return 'dashboard';
+  const hash = window.location.hash.replace('#', '').trim();
+  const validSections: NavSection[] = [
+    'dashboard', 'inventory', 'operations', 'vehicleRegister', 'reorderPo',
+    'fsnAgeing', 'audit', 'movements', 'reports', 'excel', 'users', 'backup', 'settings', 'platform'
+  ];
+  if (validSections.includes(hash as NavSection)) {
+    return hash as NavSection;
+  }
+  return 'dashboard';
+}
+
 export default function App() {
   const isOnline = useOnlineStatus();
 
@@ -266,7 +279,32 @@ export default function App() {
   const hydratedPrefsForUidRef = useRef<string | null>(null);
 
   // Navigation & UI state
-  const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [activeSection, setActiveSection] = useState<NavSection>(readInitialSection);
+
+  useEffect(() => {
+    try {
+      if (window.location.hash !== `#${activeSection}`) {
+        window.location.hash = activeSection;
+      }
+    } catch {
+      // ignore
+    }
+  }, [activeSection]);
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      const hash = window.location.hash.replace('#', '').trim() as NavSection;
+      const validSections: NavSection[] = [
+        'dashboard', 'inventory', 'operations', 'vehicleRegister', 'reorderPo',
+        'fsnAgeing', 'audit', 'movements', 'reports', 'excel', 'users', 'backup', 'settings', 'platform'
+      ];
+      if (validSections.includes(hash)) {
+        setActiveSection(hash);
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
   const [inventorySubTab, setInventorySubTab] = useState<'parts' | 'racks' | 'lubricants'>('parts');
   const [openAddRackTrigger, setOpenAddRackTrigger] = useState(0);
   const [focusedRackRequest, setFocusedRackRequest] = useState<{

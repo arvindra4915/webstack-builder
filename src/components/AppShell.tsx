@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
+import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   ClipboardList,
   Clock,
   DatabaseBackup,
+  ExternalLink,
   FileSpreadsheet,
   History,
   Layers,
@@ -164,9 +165,30 @@ export function AppShell({
     { id: 'admin', titleKey: 'navGroupAdmin' },
   ];
 
-  const selectMobileDestination = (section: NavSection) => {
+  const getSectionHref = (section: NavSection): string => {
+    if (typeof window === 'undefined') return `#${section}`;
+    try {
+      const url = new URL(window.location.href);
+      url.hash = `#${section}`;
+      return url.toString();
+    } catch {
+      return `#${section}`;
+    }
+  };
+
+  const handleNavLinkClick = (
+    e: ReactMouseEvent<HTMLAnchorElement>,
+    section: NavSection,
+    closeMobileMore = false
+  ) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
     onSelectSection(section);
-    setMobileMoreOpen(false);
+    if (closeMobileMore) {
+      setMobileMoreOpen(false);
+    }
   };
 
   const userInitials = (user.displayName || 'U')
@@ -205,56 +227,70 @@ export function AppShell({
                   <p className="px-3 mb-1.5 text-[11px] font-semibold tracking-wide text-slate-400 dark:text-slate-500">
                     {t(grp.titleKey)}
                   </p>
-                  <nav className="space-y-0.5">
+                  <nav className="space-y-1">
                     {items.map((item) => {
                       const Icon = item.icon;
                       const active = activeSection === item.id;
                       return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => onSelectSection(item.id)}
-                          className={`w-full min-h-[40px] px-3 py-2 rounded-lg flex items-center gap-3 text-sm font-medium transition-all duration-150 ease-out active:scale-[0.985] whitespace-nowrap border ${
-                            active
-                              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300'
-                              : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800/70'
-                          }`}
-                        >
-                          <Icon
-                            className={`w-4 h-4 shrink-0 ${
-                              active ? 'text-blue-700 dark:text-blue-400' : ''
+                        <div key={item.id} className="flex items-center gap-1 w-full">
+                          <a
+                            href={getSectionHref(item.id)}
+                            onClick={(e) => handleNavLinkClick(e, item.id)}
+                            className={`flex-1 min-h-[40px] px-3 py-2 rounded-lg flex items-center gap-3 text-sm font-medium transition-all duration-150 ease-out active:scale-[0.985] whitespace-nowrap border ${
+                              active
+                                ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300'
+                                : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800/70'
                             }`}
-                            aria-hidden="true"
-                          />
-                          <span className="truncate flex-1 text-left">
-                            {t(item.labelKey)}
-                          </span>
-                          {item.id === 'platform' && pendingStoresCount > 0 && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
-                              {pendingStoresCount}
+                          >
+                            <Icon
+                              className={`w-4 h-4 shrink-0 ${
+                                active ? 'text-blue-700 dark:text-blue-400' : ''
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate flex-1 text-left">
+                              {t(item.labelKey)}
                             </span>
-                          )}
-                          {item.id === 'users' && pendingApprovalsCount > 0 && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
-                              {pendingApprovalsCount}
-                            </span>
-                          )}
-                          {item.id === 'reorderPo' && lowStockCount > 0 && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
-                              {lowStockCount}
-                            </span>
-                          )}
-                          {item.id === 'inventory' && lowLubricantCount > 0 && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
-                              {lowLubricantCount}
-                            </span>
-                          )}
-                          {item.id === 'fsnAgeing' && deadStockCount > 0 && (
-                            <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
-                              {deadStockCount}
-                            </span>
-                          )}
-                        </button>
+                            {item.id === 'platform' && pendingStoresCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                                {pendingStoresCount}
+                              </span>
+                            )}
+                            {item.id === 'users' && pendingApprovalsCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                                {pendingApprovalsCount}
+                              </span>
+                            )}
+                            {item.id === 'reorderPo' && lowStockCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                                {lowStockCount}
+                              </span>
+                            )}
+                            {item.id === 'inventory' && lowLubricantCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                                {lowLubricantCount}
+                              </span>
+                            )}
+                            {item.id === 'fsnAgeing' && deadStockCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                                {deadStockCount}
+                              </span>
+                            )}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const targetUrl = `${window.location.origin}${window.location.pathname}#${item.id}`;
+                              window.open(targetUrl, '_blank');
+                            }}
+                            title="Open in new tab"
+                            aria-label="Open in new tab"
+                            className="p-2 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors shrink-0"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       );
                     })}
                   </nav>
@@ -671,11 +707,11 @@ export function AppShell({
             const Icon = tab.icon;
             const active = activeSection === tab.id && !mobileMoreOpen;
             return (
-              <button
+              <a
                 key={tab.id}
-                type="button"
-                onClick={() => selectMobileDestination(tab.id)}
-                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-all duration-150 ease-out active:scale-95 ${
+                href={getSectionHref(tab.id)}
+                onClick={(e) => handleNavLinkClick(e, tab.id, true)}
+                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-all duration-150 ease-out active:scale-95 no-underline ${
                   active
                     ? 'text-blue-700 dark:text-blue-400'
                     : 'text-slate-500 dark:text-slate-400'
@@ -685,10 +721,10 @@ export function AppShell({
                   <motion.span
                     layoutId="rs-mobile-nav-indicator"
                     transition={{ duration: 0.15, ease: 'easeOut' }}
-                    className="absolute top-0 left-3 right-3 h-0.5 bg-blue-700 dark:bg-blue-400 rounded-full"
+                    className="pointer-events-none absolute top-0 left-3 right-3 h-0.5 bg-blue-700 dark:bg-blue-400 rounded-full"
                   />
                 )}
-                <span className="relative inline-flex">
+                <span className="pointer-events-none relative inline-flex">
                   <Icon className="w-5 h-5" aria-hidden="true" />
                   {tab.id === 'inventory' && lowLubricantCount > 0 && (
                     <span className="absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-600 text-white text-[9px] font-mono font-bold flex items-center justify-center tabular-nums">
@@ -696,10 +732,10 @@ export function AppShell({
                     </span>
                   )}
                 </span>
-                <span className="text-[10px] font-medium truncate max-w-full px-0.5">
+                <span className="pointer-events-none text-[10px] font-medium truncate max-w-full px-0.5">
                   {t(tab.labelKey)}
                 </span>
-              </button>
+              </a>
             );
           })}
 
@@ -792,40 +828,40 @@ export function AppShell({
                     const Icon = item.icon;
                     const active = activeSection === item.id;
                     return (
-                      <button
+                      <a
                         key={item.id}
-                        type="button"
-                        onClick={() => selectMobileDestination(item.id)}
-                        className={`w-full min-h-[46px] px-4 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors active:scale-[0.99] ${
+                        href={getSectionHref(item.id)}
+                        onClick={(e) => handleNavLinkClick(e, item.id, true)}
+                        className={`w-full min-h-[46px] px-4 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors active:scale-[0.99] no-underline ${
                           active
                             ? 'bg-blue-600/10 text-blue-800 dark:bg-blue-500/15 dark:text-blue-300 border border-blue-600/15 dark:border-blue-400/20'
                             : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                         }`}
                       >
-                        <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
-                        <span className="flex-1 text-left">{t(item.labelKey)}</span>
+                        <Icon className="pointer-events-none w-5 h-5 shrink-0" aria-hidden="true" />
+                        <span className="pointer-events-none flex-1 text-left">{t(item.labelKey)}</span>
                         {item.id === 'platform' && pendingStoresCount > 0 && (
-                          <span className="px-2 py-0.5 rounded-md bg-amber-600 text-white text-xs font-mono tabular-nums font-bold">
+                          <span className="pointer-events-none px-2 py-0.5 rounded-md bg-amber-600 text-white text-xs font-mono tabular-nums font-bold">
                             {pendingStoresCount}
                           </span>
                         )}
                         {item.id === 'users' && pendingApprovalsCount > 0 && (
-                          <span className="px-2 py-0.5 rounded-md bg-amber-600 text-white text-xs font-mono tabular-nums font-bold">
+                          <span className="pointer-events-none px-2 py-0.5 rounded-md bg-amber-600 text-white text-xs font-mono tabular-nums font-bold">
                             {pendingApprovalsCount}
                           </span>
                         )}
                         {item.id === 'reorderPo' && lowStockCount > 0 && (
-                          <span className="px-2 py-0.5 rounded-md bg-amber-600 text-white text-xs font-mono tabular-nums font-bold">
+                          <span className="pointer-events-none px-2 py-0.5 rounded-md bg-amber-600 text-white text-xs font-mono tabular-nums font-bold">
                             {lowStockCount}
                           </span>
                         )}
 
                         {item.id === 'fsnAgeing' && deadStockCount > 0 && (
-                          <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-xs font-mono tabular-nums font-bold">
+                          <span className="pointer-events-none px-2 py-0.5 rounded-md bg-rose-600 text-white text-xs font-mono tabular-nums font-bold">
                             {deadStockCount}
                           </span>
                         )}
-                      </button>
+                      </a>
                     );
                   })}
 

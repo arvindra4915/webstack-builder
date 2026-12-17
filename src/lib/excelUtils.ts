@@ -841,4 +841,102 @@ export function exportReportsWorkbookToExcel(
   triggerXlsxDownload(sheets, filename);
 }
 
+export function exportInventoryToCsv(
+  balances: StockBalance[],
+  parts: Part[],
+  filename = 'rackstock-inventory.csv'
+): void {
+  const partMap = new Map(parts.map((p) => [p.id, p]));
+  const headers = [...EXCEL_EXPORT_COLUMNS];
+  const csvRows = [headers.join(',')];
+
+  for (const b of balances) {
+    const part = partMap.get(b.partId);
+    const effectiveMin = b.rackMinStock > 0 ? b.rackMinStock : part?.partMinStock ?? 0;
+    const rowValues = [
+      `"${String(b.partNumber).replace(/"/g, '""')}"`,
+      `"${String(b.partDescription).replace(/"/g, '""')}"`,
+      `"${String(b.rackCode).replace(/"/g, '""')}"`,
+      b.totalIn,
+      b.totalOut,
+      b.currentBalance,
+      effectiveMin,
+      `"${statusToExportText(b.currentBalance, effectiveMin)}"`,
+    ];
+    csvRows.push(rowValues.join(','));
+  }
+
+  const csvContent = '\uFEFF' + csvRows.join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export function downloadCsvImportTemplate(filename = 'rackstock-import-template.csv'): void {
+  const headers = [
+    'Part Number',
+    'Part Description',
+    'Rack Number',
+    'Total IN',
+    'Total OUT',
+    'Current Balance',
+    'Minimum Stock',
+    'Stock Status',
+    'Barcode',
+    'Category',
+    'Unit',
+  ];
+  const sample = [
+    [
+      'BRG-6205-2RS',
+      'Deep Groove Ball Bearing 25x52x15mm',
+      'A1',
+      20,
+      4,
+      16,
+      5,
+      'In Stock',
+      '8901000620501',
+      'Bearings',
+      'PCS',
+    ],
+    [
+      'BRG-6205-2RS',
+      'Deep Groove Ball Bearing 25x52x15mm',
+      'B2',
+      10,
+      0,
+      10,
+      3,
+      'In Stock',
+      '8901000620501',
+      'Bearings',
+      'PCS',
+    ],
+  ];
+
+  const csvRows = [headers.join(',')];
+  for (const s of sample) {
+    csvRows.push(s.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
+  }
+
+  const csvContent = '\uFEFF' + csvRows.join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+
 
