@@ -52,6 +52,7 @@ import type {
   EstimateInputPayload,
   EstimateItem,
   EstimateJobCardDraft,
+  EstimateManualCharge,
   EstimateStatus,
   Language,
   LubricantDrum,
@@ -112,6 +113,24 @@ function createEmptyRow(): DraftRowState {
     rate: '0',
     isManualPart: false,
     referenceStock: 0,
+    gstEnabled: false,
+    gstRate: '18',
+  };
+}
+
+interface DraftManualChargeRow {
+  id: string;
+  label: string;
+  amount: string;
+  gstEnabled: boolean;
+  gstRate: string;
+}
+
+function createEmptyManualChargeRow(label = ''): DraftManualChargeRow {
+  return {
+    id: `mc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    label,
+    amount: '0',
     gstEnabled: false,
     gstRate: '18',
   };
@@ -203,10 +222,9 @@ export function EstimateView({
   const [labourCharges, setLabourCharges] = useState('0');
   const [labourGstEnabled, setLabourGstEnabled] = useState(false);
   const [labourGstRate, setLabourGstRate] = useState('18');
-  const [otherCharges, setOtherCharges] = useState('0');
-  const [otherChargesLabel, setOtherChargesLabel] = useState('');
-  const [otherGstEnabled, setOtherGstEnabled] = useState(false);
-  const [otherGstRate, setOtherGstRate] = useState('18');
+  const [manualChargeRows, setManualChargeRows] = useState<DraftManualChargeRow[]>(() => [
+    createEmptyManualChargeRow(),
+  ]);
   const [discountAmount, setDiscountAmount] = useState('0');
   const [gstType, setGstType] = useState<EstimateGstType>('INTRA_STATE');
   const [gstin, setGstin] = useState(() => branding.gstin);
@@ -236,6 +254,20 @@ export function EstimateView({
 
   // Live totals calculation (independent per-component GST engine)
   const liveTotals = useMemo(() => {
+    const manualInputs = manualChargeRows.map((mc, idx) => ({
+      id: mc.id,
+      label: mc.label.trim() || `${t('estOtherChargesDefault')} #${idx + 1}`,
+      amount: sanitizeNonNegativeNumber(mc.amount),
+      gstEnabled: mc.gstEnabled,
+      gstRate: mc.gstEnabled ? sanitizeGstRate(mc.gstRate) : 0,
+    }));
+    const otherTotal = manualInputs.reduce((sum, mc) => sum + mc.amount, 0);
+    const otherLabels = manualInputs
+      .filter((mc) => mc.amount > 0 || mc.label.trim())
+      .map((mc) => mc.label.trim())
+      .join(', ')
+      .slice(0, 80);
+
     return calculateEstimateTotals({
       items: rows.map((r) => ({
         id: r.id,
@@ -252,10 +284,11 @@ export function EstimateView({
       labourCharges: sanitizeNonNegativeNumber(labourCharges),
       labourGstEnabled,
       labourGstRate: labourGstEnabled ? sanitizeGstRate(labourGstRate) : 0,
-      otherCharges: sanitizeNonNegativeNumber(otherCharges),
-      otherChargesLabel: otherChargesLabel.trim(),
-      otherGstEnabled,
-      otherGstRate: otherGstEnabled ? sanitizeGstRate(otherGstRate) : 0,
+      otherCharges: otherTotal,
+      otherChargesLabel: otherLabels,
+      otherGstEnabled: manualInputs.some((mc) => mc.gstEnabled),
+      otherGstRate: 0,
+      manualCharges: manualInputs,
       discountAmount: sanitizeNonNegativeNumber(discountAmount),
       gstMode: 'COMPONENT',
       gstType,
@@ -268,12 +301,10 @@ export function EstimateView({
     labourCharges,
     labourGstEnabled,
     labourGstRate,
-    otherCharges,
-    otherChargesLabel,
-    otherGstEnabled,
-    otherGstRate,
+    manualChargeRows,
     discountAmount,
     gstType,
+    t,
   ]);
 
   const viewingSummary = useMemo(
@@ -311,6 +342,8 @@ export function EstimateView({
           e.customerMobile.toLowerCase().includes(q) ||
           e.estimateDate.toLowerCase().includes(q) ||
           e.convertedJobCardNumber.toLowerCase().includes(q) ||
+          (e.otherChargesLabel || '').toLowerCase().includes(q) ||
+          Boolean(e.manualCharges?.some((mc) => mc.label.toLowerCase().includes(q))) ||
           e.items.some(
             (item) =>
               item.partNumber.toLowerCase().includes(q) ||
@@ -335,10 +368,7 @@ export function EstimateView({
     setLabourCharges('0');
     setLabourGstEnabled(false);
     setLabourGstRate('18');
-    setOtherCharges('0');
-    setOtherChargesLabel('');
-    setOtherGstEnabled(false);
-    setOtherGstRate('18');
+    setManualChargeRows([createEmptyManualChargeRow()]);
     setDiscountAmount('0');
     setGstType('INTRA_STATE');
     setGstin(branding.gstin);
@@ -414,16 +444,35 @@ export function EstimateView({
         ? String(est.labourGstRate && est.labourGstRate > 0 ? est.labourGstRate : 18)
         : legacyRateStr
     );
-    setOtherCharges(String(est.otherCharges ?? 0));
-    setOtherChargesLabel(est.otherChargesLabel || '');
-    setOtherGstEnabled(
-      isComponent ? Boolean(est.otherGstEnabled) : legacyActive && est.otherCharges > 0
-    );
-    setOtherGstRate(
-      isComponent
-        ? String(est.otherGstRate && est.otherGstRate > 0 ? est.otherGstRate : 18)
-        : legacyRateStr
-    );
+    if (Array.isArray(est.manualCharges) && est.manualCharges.length > 0) {
+      setManualChargeRows(
+        est.manualCharges.map((mc) => ({
+          id: mc.id,
+          label: mc.label,
+          amount: String(mc.amount ?? 0),
+          gstEnabled: isComponent ? Boolean(mc.gstEnabled) : legacyActive && mc.amount > 0,
+          gstRate: isComponent
+            ? String(mc.gstRate && mc.gstRate > 0 ? mc.gstRate : 18)
+            : legacyRateStr,
+        }))
+      );
+    } else if ((est.otherCharges ?? 0) > 0 || (est.otherChargesLabel ?? '').trim()) {
+      setManualChargeRows([
+        {
+          id: `mc_legacy_${Date.now().toString(36)}`,
+          label: est.otherChargesLabel || t('estOtherChargesDefault'),
+          amount: String(est.otherCharges ?? 0),
+          gstEnabled: isComponent
+            ? Boolean(est.otherGstEnabled)
+            : legacyActive && est.otherCharges > 0,
+          gstRate: isComponent
+            ? String(est.otherGstRate && est.otherGstRate > 0 ? est.otherGstRate : 18)
+            : legacyRateStr,
+        },
+      ]);
+    } else {
+      setManualChargeRows([createEmptyManualChargeRow()]);
+    }
     setDiscountAmount(String(est.discountAmount ?? 0));
     setGstType(est.gstType === 'INTER_STATE' ? 'INTER_STATE' : 'INTRA_STATE');
     setGstin(est.gstin || '');
@@ -516,6 +565,52 @@ export function EstimateView({
     setRows((prev) => (prev.length <= 1 ? [createEmptyRow()] : prev.filter((r) => r.id !== rowId)));
   };
 
+  const addManualChargeRow = (presetLabel = '') => {
+    setManualChargeRows((prev) => [...prev, createEmptyManualChargeRow(presetLabel)]);
+  };
+
+  const addPresetManualCharge = (presetLabel: string) => {
+    setManualChargeRows((prev) => {
+      const emptyIdx = prev.findIndex(
+        (mc) => mc.label.trim() === '' && sanitizeNonNegativeNumber(mc.amount) === 0
+      );
+      if (emptyIdx >= 0) {
+        return prev.map((mc, i) => (i === emptyIdx ? { ...mc, label: presetLabel } : mc));
+      }
+      return [...prev, createEmptyManualChargeRow(presetLabel)];
+    });
+  };
+
+  const updateManualChargeField = (
+    rowId: string,
+    field: 'label' | 'amount' | 'gstRate',
+    value: string
+  ) => {
+    setManualChargeRows((prev) =>
+      prev.map((row) => (row.id === rowId ? { ...row, [field]: value } : row))
+    );
+  };
+
+  const toggleManualChargeGst = (rowId: string, enabled: boolean) => {
+    setManualChargeRows((prev) =>
+      prev.map((row) =>
+        row.id === rowId
+          ? {
+              ...row,
+              gstEnabled: enabled,
+              gstRate: enabled && (!row.gstRate || Number(row.gstRate) <= 0) ? '18' : row.gstRate,
+            }
+          : row
+      )
+    );
+  };
+
+  const removeManualChargeRow = (rowId: string) => {
+    setManualChargeRows((prev) =>
+      prev.length <= 1 ? [createEmptyManualChargeRow()] : prev.filter((r) => r.id !== rowId)
+    );
+  };
+
   const buildValidatedPayload = (targetStatus: 'DRAFT' | 'FINALIZED'): EstimateInputPayload | null => {
     setFormError(null);
     const cleanDate = estimateDate.trim();
@@ -592,12 +687,10 @@ export function EstimateView({
 
     const compNum = Number(computerCharges || 0);
     const labNum = Number(labourCharges || 0);
-    const othNum = Number(otherCharges || 0);
     const discNum = Number(discountAmount || 0);
     if (
       !Number.isFinite(compNum) || compNum < 0 ||
       !Number.isFinite(labNum) || labNum < 0 ||
-      !Number.isFinite(othNum) || othNum < 0 ||
       !Number.isFinite(discNum) || discNum < 0
     ) {
       setFormError(t('estErrChargesNonNeg'));
@@ -606,7 +699,6 @@ export function EstimateView({
 
     const compGstNum = computerGstEnabled ? Number(computerGstRate) : 0;
     const labGstNum = labourGstEnabled ? Number(labourGstRate) : 0;
-    const othGstNum = otherGstEnabled ? Number(otherGstRate) : 0;
 
     if (computerGstEnabled && (!Number.isFinite(compGstNum) || compGstNum < 0 || compGstNum > 100)) {
       setFormError(`${t('estComputerCharges')}: ${t('estErrInvalidGstPct')}`);
@@ -616,10 +708,48 @@ export function EstimateView({
       setFormError(`${t('estLabourCharges')}: ${t('estErrInvalidGstPct')}`);
       return null;
     }
-    if (otherGstEnabled && (!Number.isFinite(othGstNum) || othGstNum < 0 || othGstNum > 100)) {
-      setFormError(`${t('estOtherChargesDefault')}: ${t('estErrInvalidGstPct')}`);
-      return null;
+
+    const manualCharges: EstimateManualCharge[] = [];
+    for (let i = 0; i < manualChargeRows.length; i++) {
+      const mc = manualChargeRows[i];
+      const cleanLabel = mc.label.trim();
+      const rawAmt = Number(mc.amount || 0);
+      if (!cleanLabel && (!mc.amount.trim() || rawAmt === 0)) {
+        continue;
+      }
+      if (!cleanLabel) {
+        setFormError(`${t('estErrManualLabelReq')} #${i + 1}`);
+        return null;
+      }
+      if (!Number.isFinite(rawAmt) || rawAmt < 0) {
+        setFormError(t('estErrChargesNonNeg'));
+        return null;
+      }
+      const mcGstNum = mc.gstEnabled ? Number(mc.gstRate) : 0;
+      if (mc.gstEnabled && (!Number.isFinite(mcGstNum) || mcGstNum < 0 || mcGstNum > 100)) {
+        setFormError(`${cleanLabel}: ${t('estErrInvalidGstPct')}`);
+        return null;
+      }
+      manualCharges.push({
+        id: mc.id,
+        label: cleanLabel.slice(0, 80),
+        amount: sanitizeNonNegativeNumber(rawAmt),
+        gstEnabled: mc.gstEnabled,
+        gstRate: mc.gstEnabled ? sanitizeGstRate(mcGstNum) : 0,
+      });
     }
+
+    const othNum = manualCharges.reduce((sum, mc) => sum + mc.amount, 0);
+    const othLabel =
+      manualCharges.length === 1
+        ? manualCharges[0].label
+        : manualCharges
+            .map((mc) => mc.label)
+            .join(', ')
+            .slice(0, 80);
+    const activeManualRates = new Set(
+      manualCharges.filter((mc) => mc.gstEnabled && mc.gstRate > 0).map((mc) => mc.gstRate)
+    );
 
     return {
       estimateDate: cleanDate,
@@ -635,9 +765,10 @@ export function EstimateView({
       labourGstEnabled,
       labourGstRate: labourGstEnabled ? sanitizeGstRate(labGstNum) : 0,
       otherCharges: sanitizeNonNegativeNumber(othNum),
-      otherChargesLabel: otherChargesLabel.trim(),
-      otherGstEnabled,
-      otherGstRate: otherGstEnabled ? sanitizeGstRate(othGstNum) : 0,
+      otherChargesLabel: othLabel,
+      otherGstEnabled: manualCharges.some((mc) => mc.gstEnabled),
+      otherGstRate: activeManualRates.size === 1 ? Array.from(activeManualRates)[0] : 0,
+      manualCharges,
       discountAmount: sanitizeNonNegativeNumber(discNum),
       gstMode: 'COMPONENT',
       gstType,
@@ -1305,76 +1436,163 @@ export function EstimateView({
                       </div>
                     </div>
 
-                    {/* Other Charges — Compact Single Row + Slim Optional Label */}
-                    <div className="px-3 py-2 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <label className="w-[74px] sm:w-[116px] shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                          {t('estOtherLabel')}
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={otherCharges}
-                          onChange={(e) => setOtherCharges(e.target.value)}
-                          aria-label={t('estOtherChargesDefault')}
-                          className="rs-input flex-1 min-w-[110px] max-w-[160px] min-h-[34px] px-2.5 py-1 rounded-lg text-sm font-mono text-right tabular-nums"
-                        />
-                        <div className="flex items-center gap-2 ml-auto">
-                          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap">
-                            <input
-                              type="checkbox"
-                              checked={otherGstEnabled}
-                              onChange={(e) => setOtherGstEnabled(e.target.checked)}
-                              aria-label={`${t('estEnableGstAria')} - ${t('estOtherChargesDefault')}`}
-                              className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                            />
-                            <span
-                              className={`text-[11px] font-semibold ${
-                                otherGstEnabled
-                                  ? 'text-blue-700 dark:text-blue-400'
-                                  : 'text-slate-500 dark:text-slate-400'
-                              }`}
+                    {/* Manual Work / Extra Charges — Multi-Row Below Computer & Labour */}
+                    <div className="px-3 py-3 space-y-2.5 bg-blue-50/35 dark:bg-blue-950/15">
+                      <datalist id="rs-estimate-manual-datalist">
+                        <option value="Up-down Charges" />
+                        <option value="Engine Opening & Fitting Charges" />
+                        <option value="Transportation Charges" />
+                        <option value="Lathe Work Charges" />
+                        <option value="Diesel" />
+                        <option value="Cleaning" />
+                        <option value="Washing" />
+                        <option value="Greasing" />
+                        <option value="Towing Charges" />
+                      </datalist>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">
+                            {t('estManualBoxTitle')}
+                          </span>
+                          <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                            {t('estManualBoxHint')}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => addManualChargeRow()}
+                          className="rs-btn-secondary min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>{t('estAddManualChargeBtn')}</span>
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[
+                          t('estPresetUpdown'),
+                          t('estPresetEngineOpening'),
+                          t('estPresetTransport'),
+                          t('estPresetLatheWork'),
+                          t('estPresetDiesel'),
+                          t('estPresetCleaning'),
+                        ].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => addPresetManualCharge(preset)}
+                            className="px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:border-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
+                          >
+                            + {preset}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="space-y-2">
+                        {manualChargeRows.map((mc, idx) => {
+                          const mcCalc = liveTotals.manualChargeCalculations?.[idx];
+                          const mcGstAmt = mcCalc?.gstAmount ?? 0;
+                          const mcAmtNum = sanitizeNonNegativeNumber(mc.amount);
+                          return (
+                            <div
+                              key={mc.id}
+                              className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 space-y-2"
                             >
-                              {otherGstEnabled ? t('estGstLabel') : t('estNoGstLabel')}
-                            </span>
-                          </label>
-                          {otherGstEnabled && (
-                            <>
-                              <div className="relative w-[68px]">
+                              <div className="flex items-center gap-2">
+                                <span className="text-[11px] font-mono text-slate-400 w-5 shrink-0">
+                                  #{idx + 1}
+                                </span>
+                                <input
+                                  type="text"
+                                  list="rs-estimate-manual-datalist"
+                                  value={mc.label}
+                                  onChange={(e) =>
+                                    updateManualChargeField(mc.id, 'label', e.target.value)
+                                  }
+                                  placeholder={t('estManualChargePlaceholder')}
+                                  maxLength={80}
+                                  aria-label={`${t('estLabelWord')} #${idx + 1}`}
+                                  className="rs-input flex-1 min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => removeManualChargeRow(mc.id)}
+                                  aria-label={t('estRemoveManualRowLabel')}
+                                  className="min-h-[32px] min-w-[32px] rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 pl-0 sm:pl-7">
                                 <input
                                   type="number"
                                   min="0"
-                                  max="100"
                                   step="any"
-                                  value={otherGstRate}
-                                  onChange={(e) => setOtherGstRate(e.target.value)}
-                                  aria-label={`${t('estOtherChargesDefault')} ${t('estGstPctCol')}`}
-                                  className="rs-input w-full min-h-[32px] pl-1.5 pr-4 py-0.5 rounded-lg text-xs font-mono text-right tabular-nums"
+                                  value={mc.amount}
+                                  onChange={(e) =>
+                                    updateManualChargeField(mc.id, 'amount', e.target.value)
+                                  }
+                                  aria-label={`${t('estOtherChargesDefault')} #${idx + 1}`}
+                                  className="rs-input flex-1 min-w-[110px] max-w-[160px] min-h-[34px] px-2.5 py-1 rounded-lg text-sm font-mono text-right tabular-nums"
                                 />
-                                <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-mono">
-                                  %
-                                </span>
+                                <div className="flex items-center gap-2 ml-auto">
+                                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap">
+                                    <input
+                                      type="checkbox"
+                                      checked={mc.gstEnabled}
+                                      onChange={(e) =>
+                                        toggleManualChargeGst(mc.id, e.target.checked)
+                                      }
+                                      aria-label={`${t('estEnableGstAria')} - ${mc.label || t('estOtherChargesDefault')} #${idx + 1}`}
+                                      className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                                    />
+                                    <span
+                                      className={`text-[11px] font-semibold ${
+                                        mc.gstEnabled
+                                          ? 'text-blue-700 dark:text-blue-400'
+                                          : 'text-slate-500 dark:text-slate-400'
+                                      }`}
+                                    >
+                                      {mc.gstEnabled ? t('estGstLabel') : t('estNoGstLabel')}
+                                    </span>
+                                  </label>
+                                  {mc.gstEnabled && (
+                                    <>
+                                      <div className="relative w-[68px]">
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          max="100"
+                                          step="any"
+                                          value={mc.gstRate}
+                                          onChange={(e) =>
+                                            updateManualChargeField(mc.id, 'gstRate', e.target.value)
+                                          }
+                                          aria-label={`${mc.label || t('estOtherChargesDefault')} #${idx + 1} ${t('estGstPctCol')}`}
+                                          className="rs-input w-full min-h-[32px] pl-1.5 pr-4 py-0.5 rounded-lg text-xs font-mono text-right tabular-nums"
+                                        />
+                                        <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-mono">
+                                          %
+                                        </span>
+                                      </div>
+                                      <span className="text-[11px] font-mono font-semibold text-blue-700 dark:text-blue-400 whitespace-nowrap tabular-nums">
+                                        +{formatInrCurrency(mcGstAmt)}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
                               </div>
-                              <span className="text-[11px] font-mono font-semibold text-blue-700 dark:text-blue-400 whitespace-nowrap tabular-nums">
-                                +{formatInrCurrency(liveTotals.otherGstAmount)}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="w-[74px] sm:w-[116px] shrink-0 text-[11px] text-slate-400">
-                          {t('estLabelWord')}
-                        </span>
-                        <input
-                          type="text"
-                          value={otherChargesLabel}
-                          onChange={(e) => setOtherChargesLabel(e.target.value)}
-                          placeholder={t('estOtherLabelPlaceholder')}
-                          maxLength={80}
-                          className="rs-input flex-1 min-h-[32px] px-2.5 py-1 rounded-lg text-xs"
-                        />
+
+                              {mc.label.trim().length > 0 && mcAmtNum <= 0 && (
+                                <p className="text-[11px] text-amber-700 dark:text-amber-400 pl-0 sm:pl-7">
+                                  {t('estManualAmountZeroHint')}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -1509,19 +1727,28 @@ export function EstimateView({
                         {formatInrCurrency(sanitizeNonNegativeNumber(labourCharges))}
                       </span>
                     </div>
-                    <div className="flex justify-between text-slate-600 dark:text-slate-400 text-xs">
-                      <span>
-                        {otherChargesLabel.trim() || t('estOtherChargesDefault')}{' '}
-                        <span className="text-[10px] font-mono text-slate-400">
-                          {otherGstEnabled
-                            ? `(${t('estGstLabel')} ${formatRateLabel(sanitizeGstRate(otherGstRate))})`
-                            : `(${t('estNoGstLabel')})`}
-                        </span>
-                      </span>
-                      <span className="font-mono tabular-nums">
-                        {formatInrCurrency(sanitizeNonNegativeNumber(otherCharges))}
-                      </span>
-                    </div>
+                    {manualChargeRows.map((mc, idx) => {
+                      const amt = sanitizeNonNegativeNumber(mc.amount);
+                      if (amt <= 0 && !mc.label.trim()) return null;
+                      return (
+                        <div
+                          key={mc.id}
+                          className="flex justify-between text-slate-600 dark:text-slate-400 text-xs gap-2"
+                        >
+                          <span className="truncate">
+                            {mc.label.trim() || `${t('estOtherChargesDefault')} #${idx + 1}`}{' '}
+                            <span className="text-[10px] font-mono text-slate-400">
+                              {mc.gstEnabled
+                                ? `(${t('estGstLabel')} ${formatRateLabel(sanitizeGstRate(mc.gstRate))})`
+                                : `(${t('estNoGstLabel')})`}
+                            </span>
+                          </span>
+                          <span className="font-mono tabular-nums whitespace-nowrap">
+                            {formatInrCurrency(amt)}
+                          </span>
+                        </div>
+                      );
+                    })}
                     {liveTotals.discountAmount > 0 && (
                       <>
                         <div className="flex justify-between text-emerald-700 dark:text-emerald-400 text-xs">
@@ -2220,23 +2447,44 @@ export function EstimateView({
                       </span>
                     </div>
                   )}
-                  {viewingEstimate.otherCharges > 0 && (
-                    <div className="flex justify-between">
-                      <span className="text-slate-600 dark:text-slate-400">
-                        {viewingEstimate.otherChargesLabel || t('estOtherChargesDefault')}
-                        {viewingSummary?.isComponentMode && (
-                          <span className="ml-1 text-[10px] font-mono text-slate-400">
-                            {viewingEstimate.otherGstEnabled &&
-                            (viewingEstimate.otherGstRate ?? 0) > 0
-                              ? `(${t('estGstLabel')} ${formatRateLabel(viewingEstimate.otherGstRate ?? 0)})`
-                              : `(${t('estNoGstLabel')})`}
-                          </span>
-                        )}
-                      </span>
-                      <span className="font-mono tabular-nums">
-                        {formatInrCurrency(viewingEstimate.otherCharges)}
-                      </span>
-                    </div>
+                  {Array.isArray(viewingEstimate.manualCharges) &&
+                  viewingEstimate.manualCharges.length > 0 ? (
+                    viewingEstimate.manualCharges.map((mc) => (
+                      <div key={mc.id} className="flex justify-between gap-2">
+                        <span className="text-slate-600 dark:text-slate-400">
+                          {mc.label || t('estOtherChargesDefault')}
+                          {viewingSummary?.isComponentMode && (
+                            <span className="ml-1 text-[10px] font-mono text-slate-400">
+                              {mc.gstEnabled && (mc.gstRate ?? 0) > 0
+                                ? `(${t('estGstLabel')} ${formatRateLabel(mc.gstRate ?? 0)})`
+                                : `(${t('estNoGstLabel')})`}
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-mono tabular-nums whitespace-nowrap">
+                          {formatInrCurrency(mc.amount)}
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    viewingEstimate.otherCharges > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-600 dark:text-slate-400">
+                          {viewingEstimate.otherChargesLabel || t('estOtherChargesDefault')}
+                          {viewingSummary?.isComponentMode && (
+                            <span className="ml-1 text-[10px] font-mono text-slate-400">
+                              {viewingEstimate.otherGstEnabled &&
+                              (viewingEstimate.otherGstRate ?? 0) > 0
+                                ? `(${t('estGstLabel')} ${formatRateLabel(viewingEstimate.otherGstRate ?? 0)})`
+                                : `(${t('estNoGstLabel')})`}
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-mono tabular-nums">
+                          {formatInrCurrency(viewingEstimate.otherCharges)}
+                        </span>
+                      </div>
+                    )
                   )}
                   {viewingEstimate.discountAmount > 0 && (
                     <>

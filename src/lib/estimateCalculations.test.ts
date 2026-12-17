@@ -1059,3 +1059,164 @@ test('STORE_STAFF RBAC: Store Staff is strictly blocked from all Estimate mutati
   assert.match(deleteClause, /isOrgAdmin\(docOrgId\(existing\(\)\)\)/);
   assert.doesNotMatch(deleteClause, /isActiveOrgMember/);
 });
+
+test('11. Multi-row manualCharges support independent per-row GST ON/OFF, mixed GST rates, discount allocation, Print HTML, and PDF', () => {
+  const totals = calculateEstimateTotals({
+    items: [
+      { id: 'p1', partNumber: 'P-1', description: 'Oil Filter', quantity: 1, rate: 1000, gstEnabled: true, gstRate: 18 },
+    ],
+    computerCharges: 0,
+    computerGstEnabled: false,
+    computerGstRate: 18,
+    labourCharges: 500,
+    labourGstEnabled: true,
+    labourGstRate: 18,
+    otherCharges: 0,
+    manualCharges: [
+      { id: 'mc_1', label: 'Up-down Charges', amount: 800, gstEnabled: true, gstRate: 18 },
+      { id: 'mc_2', label: 'Engine Opening & Fitting Charges', amount: 2500, gstEnabled: true, gstRate: 18 },
+      { id: 'mc_3', label: 'Transportation Charges', amount: 1200, gstEnabled: false, gstRate: 18 },
+      { id: 'mc_4', label: 'Lathe Work Charges', amount: 600, gstEnabled: true, gstRate: 12 },
+      { id: 'mc_5', label: 'Diesel', amount: 400, gstEnabled: false, gstRate: 0 },
+      { id: 'mc_6', label: 'Cleaning', amount: 300, gstEnabled: true, gstRate: 5 },
+    ],
+    discountAmount: 0,
+    gstMode: 'COMPONENT',
+    gstType: 'INTRA_STATE',
+  });
+
+  // Sum of manual charges = 800 + 2500 + 1200 + 600 + 400 + 300 = 5800
+  // Plus labour 500 => additionalChargesTotal = 6300
+  assert.equal(totals.partsSubtotal, 1000);
+  assert.equal(totals.additionalChargesTotal, 6300);
+  assert.equal(totals.netSubtotal, 7300);
+
+  // Non-taxable: Transportation (1200) + Diesel (400) = 1600
+  assert.equal(totals.nonTaxableAmount, 1600);
+  // Taxable: Part (1000) + Labour (500) + Up-down (800) + Engine Opening (2500) + Lathe (600) + Cleaning (300) = 5700
+  assert.equal(totals.taxableAmount, 5700);
+  assert.equal(totals.otherTaxableAmount, 4200);
+
+  // Per-row GST:
+  // Up-down: 800 * 18% = 144
+  // Engine Opening: 2500 * 18% = 450
+  // Transportation: 0
+  // Lathe Work: 600 * 12% = 72
+  // Diesel: 0
+  // Cleaning: 300 * 5% = 15
+  // Manual charges GST sum = 144 + 450 + 0 + 72 + 0 + 15 = 681
+  assert.equal(totals.manualChargeCalculations?.length, 6);
+  assert.equal(totals.manualChargeCalculations?.[0]?.gstAmount, 144);
+  assert.equal(totals.manualChargeCalculations?.[1]?.gstAmount, 450);
+  assert.equal(totals.manualChargeCalculations?.[2]?.taxableAmount, 0);
+  assert.equal(totals.manualChargeCalculations?.[2]?.gstAmount, 0);
+  assert.equal(totals.manualChargeCalculations?.[3]?.gstAmount, 72);
+  assert.equal(totals.manualChargeCalculations?.[4]?.taxableAmount, 0);
+  assert.equal(totals.manualChargeCalculations?.[5]?.gstAmount, 15);
+  assert.equal(totals.otherGstAmount, 681);
+
+  // Total GST = Part (180) + Labour (90) + Manual (681) = 951
+  assert.equal(totals.gstAmount, 951);
+  assert.equal(totals.grandTotal, 8251);
+
+  // Proportional 10% discount across empty/populated manual charges
+  const discounted = calculateEstimateTotals({
+    items: [],
+    computerCharges: 0,
+    labourCharges: 0,
+    otherCharges: 0,
+    manualCharges: [
+      { id: 'mc_a', label: 'Lathe Work Charges', amount: 1000, gstEnabled: true, gstRate: 18 },
+      { id: 'mc_b', label: 'Diesel', amount: 1000, gstEnabled: false, gstRate: 18 },
+    ],
+    discountAmount: 200,
+    gstMode: 'COMPONENT',
+    gstType: 'INTRA_STATE',
+  });
+  assert.equal(discounted.netSubtotal, 1800);
+  assert.equal(discounted.nonTaxableAmount, 900);
+  assert.equal(discounted.taxableAmount, 900);
+  assert.equal(discounted.otherGstAmount, 162);
+  assert.equal(discounted.grandTotal, 1962);
+
+  // Print HTML & PDF breakdown emit individual manual charge lines with GST tags
+  const estWithManualRows = makeEstimate({
+    gstMode: 'COMPONENT',
+    gstEnabled: true,
+    gstType: 'INTRA_STATE',
+    gstRate: 18,
+    items: [
+      {
+        id: 'p1',
+        partId: 'part_FILTER01',
+        partNumber: 'FILTER-01',
+        description: 'Oil Filter',
+        quantity: 1,
+        rate: 1000,
+        amount: 1000,
+        isManualPart: false,
+        referenceStockAtCreation: 5,
+        gstEnabled: true,
+        gstRate: 18,
+        taxableAmount: 1000,
+        cgstAmount: 90,
+        sgstAmount: 90,
+        igstAmount: 0,
+        gstAmount: 180,
+        lineTotal: 1180,
+      },
+    ],
+    computerCharges: 0,
+    computerGstEnabled: false,
+    computerGstRate: 18,
+    computerTaxableAmount: 0,
+    computerGstAmount: 0,
+    labourCharges: 500,
+    labourGstEnabled: true,
+    labourGstRate: 18,
+    labourTaxableAmount: 500,
+    labourGstAmount: 90,
+    otherCharges: 5800,
+    otherChargesLabel: 'Up-down Charges, Engine Opening & Fitting Charges +4 more',
+    manualCharges: [
+      { id: 'mc_1', label: 'Up-down Charges', amount: 800, gstEnabled: true, gstRate: 18, taxableAmount: 800, cgstAmount: 72, sgstAmount: 72, igstAmount: 0, gstAmount: 144, lineTotal: 944 },
+      { id: 'mc_2', label: 'Engine Opening & Fitting Charges', amount: 2500, gstEnabled: true, gstRate: 18, taxableAmount: 2500, cgstAmount: 225, sgstAmount: 225, igstAmount: 0, gstAmount: 450, lineTotal: 2950 },
+      { id: 'mc_3', label: 'Transportation Charges', amount: 1200, gstEnabled: false, gstRate: 0, taxableAmount: 0, cgstAmount: 0, sgstAmount: 0, igstAmount: 0, gstAmount: 0, lineTotal: 1200 },
+      { id: 'mc_4', label: 'Lathe Work Charges', amount: 600, gstEnabled: true, gstRate: 12, taxableAmount: 600, cgstAmount: 36, sgstAmount: 36, igstAmount: 0, gstAmount: 72, lineTotal: 672 },
+      { id: 'mc_5', label: 'Diesel', amount: 400, gstEnabled: false, gstRate: 0, taxableAmount: 0, cgstAmount: 0, sgstAmount: 0, igstAmount: 0, gstAmount: 0, lineTotal: 400 },
+      { id: 'mc_6', label: 'Cleaning', amount: 300, gstEnabled: true, gstRate: 5, taxableAmount: 300, cgstAmount: 7.5, sgstAmount: 7.5, igstAmount: 0, gstAmount: 15, lineTotal: 315 },
+    ],
+    discountAmount: 0,
+    partsSubtotal: 1000,
+    additionalChargesTotal: 6300,
+    nonTaxableAmount: 1600,
+    taxableAmount: 5700,
+    cgstAmount: 475.5,
+    sgstAmount: 475.5,
+    igstAmount: 0,
+    gstAmount: 951,
+    grandTotal: 8251,
+  });
+
+  const display = getEstimateDisplaySummary(estWithManualRows);
+  assert.equal(display.isComponentMode, true);
+  assert.equal(display.gstAmount, 951);
+  assert.equal(display.grandTotal, 8251);
+
+  const html = buildEstimatePrintableHtml(estWithManualRows, resolveEstimateBranding(null, null));
+  assert.match(html, /Up-down Charges/);
+  assert.match(html, /Engine Opening &amp; Fitting Charges/);
+  assert.match(html, /Transportation Charges/);
+  assert.match(html, /Lathe Work Charges/);
+  assert.match(html, /Diesel/);
+  assert.match(html, /Cleaning/);
+  assert.match(html, /₹8,251\.00/);
+
+  const pdfBreakdown = buildEstimatePdfBreakdown(estWithManualRows);
+  assert.ok(pdfBreakdown.summaryRows.some((r) => r.label === 'Up-down Charges (GST 18%)' && r.value === 'Rs. 800.00'));
+  assert.ok(pdfBreakdown.summaryRows.some((r) => r.label === 'Transportation Charges' && r.value === 'Rs. 1,200.00'));
+  assert.ok(pdfBreakdown.summaryRows.some((r) => r.label === 'Lathe Work Charges (GST 12%)' && r.value === 'Rs. 600.00'));
+  assert.ok(pdfBreakdown.summaryRows.some((r) => r.label === 'Cleaning (GST 5%)' && r.value === 'Rs. 300.00'));
+  assert.ok(pdfBreakdown.summaryRows.some((r) => r.label === 'GRAND TOTAL' && r.value === 'Rs. 8,251.00'));
+});
+

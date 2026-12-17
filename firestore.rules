@@ -607,6 +607,27 @@ service cloud.firestore {
         item.isManualPart is bool;
     }
 
+    function isValidEstimateManualCharge(charge) {
+      return charge is map &&
+        charge.keys().hasOnly([
+          'id', 'label', 'amount', 'gstEnabled', 'gstRate',
+          'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount',
+          'gstAmount', 'lineTotal'
+        ]) &&
+        charge.id is string && charge.id.size() >= 1 && charge.id.size() <= 80 &&
+        charge.label is string && charge.label.size() >= 1 && charge.label.size() <= 80 &&
+        charge.amount is number && charge.amount >= 0 && charge.amount <= 1000000000 &&
+        charge.gstEnabled is bool &&
+        charge.gstRate is number && charge.gstRate >= 0 && charge.gstRate <= 100;
+    }
+
+    function isValidEstimateManualChargeTail(charge) {
+      return charge is map &&
+        charge.keys().size() >= 5 && charge.keys().size() <= 11 &&
+        charge.label is string && charge.label.size() >= 1 && charge.label.size() <= 80 &&
+        charge.amount is number && charge.amount >= 0 && charge.amount <= 1000000000;
+    }
+
     function isValidEstimateHeader(data) {
       return data.keys().hasOnly([
           'workspaceId', 'organizationId', 'estimateNumber', 'revisionNumber', 'sourceEstimateNumber',
@@ -615,6 +636,7 @@ service cloud.firestore {
           'computerGstEnabled', 'computerGstRate', 'computerTaxableAmount', 'computerGstAmount',
           'labourGstEnabled', 'labourGstRate', 'labourTaxableAmount', 'labourGstAmount',
           'otherGstEnabled', 'otherGstRate', 'otherTaxableAmount', 'otherGstAmount',
+          'manualCharges',
           'discountAmount', 'gstMode', 'gstEnabled', 'gstType', 'gstRate', 'gstin',
           'partsSubtotal', 'additionalChargesTotal', 'nonTaxableAmount', 'taxableAmount',
           'cgstAmount', 'sgstAmount', 'igstAmount', 'gstAmount', 'grandTotal',
@@ -630,7 +652,15 @@ service cloud.firestore {
         data.customerMobile is string && data.customerMobile.size() <= 30 &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
         isValidEstimateItem(data.items[0]) &&
-        (data.items.size() == 1 || isValidEstimateItemTail(data.items[data.items.size() - 1]));
+        (data.items.size() == 1 || isValidEstimateItemTail(data.items[data.items.size() - 1])) &&
+        (!('manualCharges' in data) || (
+          data.manualCharges is list &&
+          data.manualCharges.size() <= 50 &&
+          (data.manualCharges.size() == 0 || (
+            isValidEstimateManualCharge(data.manualCharges[0]) &&
+            (data.manualCharges.size() == 1 || isValidEstimateManualChargeTail(data.manualCharges[data.manualCharges.size() - 1]))
+          ))
+        ));
     }
 
     function isValidEstimateTotals(data) {

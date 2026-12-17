@@ -59,6 +59,7 @@ export function estimateNeedsDevanagariFont(
     estimate.otherChargesLabel ?? '',
     estimate.termsAndConditions ?? '',
     ...estimate.items.flatMap((i) => [i.partNumber, i.description]),
+    ...(estimate.manualCharges ?? []).map((mc) => mc.label),
   ];
   return fields.some((value) => containsDevanagari(value));
 }
@@ -356,7 +357,16 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
       value: formatPdfInr(estimate.labourCharges),
     });
   }
-  if (estimate.otherCharges > 0) {
+  if (Array.isArray(estimate.manualCharges) && estimate.manualCharges.length > 0) {
+    for (const mc of estimate.manualCharges) {
+      if (mc.amount > 0 || mc.label.trim()) {
+        summaryRows.push({
+          label: `${mc.label.trim() || otherLabel}${chargeTag(mc.gstEnabled, mc.gstRate)}`,
+          value: formatPdfInr(mc.amount),
+        });
+      }
+    }
+  } else if (estimate.otherCharges > 0) {
     summaryRows.push({
       label: `${otherLabel}${chargeTag(estimate.otherGstEnabled, estimate.otherGstRate)}`,
       value: formatPdfInr(estimate.otherCharges),

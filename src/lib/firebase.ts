@@ -2,10 +2,12 @@ import { deleteApp, initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   browserLocalPersistence,
+  browserPopupRedirectResolver,
   createUserWithEmailAndPassword,
   getAuth,
+  indexedDBLocalPersistence,
+  initializeAuth,
   sendPasswordResetEmail,
-  setPersistence,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
   updateProfile,
@@ -50,7 +52,7 @@ function createFirestoreInstance(): Firestore {
   const isBrowser = typeof window !== 'undefined';
   const transportSettings = isBrowser
     ? {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
       }
     : {};
 
@@ -85,10 +87,24 @@ function createFirestoreInstance(): Firestore {
 }
 
 export const db = createFirestoreInstance();
-export const auth = getAuth(app);
-if (storageAccessible) {
-  setPersistence(auth, browserLocalPersistence).catch(() => {});
+
+function createAuthInstance() {
+  if (typeof window !== 'undefined') {
+    try {
+      return initializeAuth(app, {
+        persistence: storageAccessible
+          ? [browserLocalPersistence, indexedDBLocalPersistence]
+          : [indexedDBLocalPersistence, browserLocalPersistence],
+        popupRedirectResolver: browserPopupRedirectResolver,
+      });
+    } catch {
+      // Fallback if already initialized (e.g. HMR)
+    }
+  }
+  return getAuth(app);
 }
+
+export const auth = createAuthInstance();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 export {
@@ -228,17 +244,28 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+let connectionTested = false;
+
 async function testConnection(): Promise<void> {
+  if (connectionTested) return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
     return;
   }
   try {
     await auth.authStateReady().catch(() => {});
+    if (!auth.currentUser) {
+      return;
+    }
+    connectionTested = true;
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (message.includes('the client is offline')) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        connectionTested = false;
         return;
       }
       try {
@@ -257,16 +284,32 @@ async function testConnection(): Promise<void> {
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => {
-    void enableNetwork(db).catch(() => {});
+  let sawOffline = typeof navigator !== 'undefined' ? !navigator.onLine : false;
+
+  window.addEventListener('offline', () => {
+    sawOffline = true;
   });
+
+  window.addEventListener('online', () => {
+    sawOffline = false;
+    void enableNetwork(db)
+      .then(() => testConnection())
+      .catch(() => {});
+  });
+
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       if (
         document.visibilityState === 'visible' &&
         (typeof navigator === 'undefined' || navigator.onLine)
       ) {
-        void enableNetwork(db).catch(() => {});
+        if (sawOffline) {
+          sawOffline = false;
+          void enableNetwork(db).catch(() => {});
+        }
+        if (!connectionTested) {
+          void testConnection();
+        }
       }
     });
   }

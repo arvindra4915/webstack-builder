@@ -12,6 +12,7 @@ import type {
   EstimateGstType,
   EstimateInputPayload,
   EstimateItem,
+  EstimateManualCharge,
   EstimateStatus,
   UserProfile,
 } from '../types/rackstock.ts';
@@ -98,6 +99,85 @@ function normalizeEstimateItems(rawItems: EstimateItem[]): EstimateItem[] {
   return cleaned;
 }
 
+function normalizeManualCharges(rawCharges?: EstimateManualCharge[]): EstimateManualCharge[] {
+  if (!Array.isArray(rawCharges) || rawCharges.length === 0) return [];
+  const cleaned: EstimateManualCharge[] = [];
+  for (let i = 0; i < rawCharges.length; i++) {
+    const raw = rawCharges[i];
+    const label = sanitizeTextInput(raw.label, { maxLength: 80 });
+    const amount = sanitizeNonNegativeNumber(raw.amount);
+    const gstEnabled = Boolean(raw.gstEnabled);
+    const gstRate = gstEnabled ? sanitizeGstRate(raw.gstRate ?? 0) : 0;
+
+    if (!label && amount <= 0) {
+      continue;
+    }
+    if (!label) {
+      throw new BusinessRuleError(
+        'INVALID_INPUT',
+        `Manual charge row ${i + 1}: Description / Work Name is required.`
+      );
+    }
+
+    const safeId =
+      String(raw.id ?? '')
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 64) || `mc_${i + 1}_${Date.now().toString(36)}`;
+
+    cleaned.push({
+      id: safeId,
+      label,
+      amount,
+      gstEnabled,
+      gstRate,
+    });
+  }
+
+  if (cleaned.length > 50) {
+    throw new BusinessRuleError(
+      'INVALID_INPUT',
+      'An estimate can contain at most 50 manual charge rows.'
+    );
+  }
+  return cleaned;
+}
+
+function summarizeManualChargesForLegacyFields(
+  charges: EstimateManualCharge[],
+  fallbackAmount: number,
+  fallbackLabel: string,
+  fallbackGstEnabled: boolean,
+  fallbackGstRate: number
+): {
+  otherCharges: number;
+  otherChargesLabel: string;
+  otherGstEnabled: boolean;
+  otherGstRate: number;
+} {
+  if (charges.length === 0) {
+    return {
+      otherCharges: fallbackAmount,
+      otherChargesLabel: fallbackLabel,
+      otherGstEnabled: fallbackGstEnabled,
+      otherGstRate: fallbackGstRate,
+    };
+  }
+  const totalAmount = charges.reduce((sum, c) => sum + c.amount, 0);
+  const combinedLabel =
+    charges.length === 1
+      ? charges[0].label
+      : charges.map((c) => c.label).join(', ').slice(0, 80);
+  const enabledRates = new Set(
+    charges.filter((c) => c.gstEnabled && c.gstRate > 0).map((c) => c.gstRate)
+  );
+  return {
+    otherCharges: Math.round((totalAmount + Number.EPSILON) * 100) / 100,
+    otherChargesLabel: combinedLabel,
+    otherGstEnabled: charges.some((c) => c.gstEnabled),
+    otherGstRate: enabledRates.size === 1 ? Array.from(enabledRates)[0] : 0,
+  };
+}
+
 function normalizePayload(input: EstimateInputPayload) {
   const estimateDate = sanitizeTextInput(input.estimateDate, { maxLength: 20 });
   const vehicleNumber = sanitizeVehicleNumber(input.vehicleNumber);
@@ -123,10 +203,26 @@ function normalizePayload(input: EstimateInputPayload) {
   const labourGstEnabled = Boolean(input.labourGstEnabled);
   const labourGstRate = labourGstEnabled ? sanitizeGstRate(input.labourGstRate ?? 0) : 0;
 
-  const otherCharges = sanitizeNonNegativeNumber(input.otherCharges);
-  const otherChargesLabel = sanitizeTextInput(input.otherChargesLabel, { maxLength: 80 });
-  const otherGstEnabled = Boolean(input.otherGstEnabled);
-  const otherGstRate = otherGstEnabled ? sanitizeGstRate(input.otherGstRate ?? 0) : 0;
+  const hasManualInputArray = Array.isArray(input.manualCharges);
+  const baseManualCharges = hasManualInputArray
+    ? normalizeManualCharges(input.manualCharges)
+    : [];
+
+  const legacyOtherCharges = sanitizeNonNegativeNumber(input.otherCharges);
+  const legacyOtherChargesLabel = sanitizeTextInput(input.otherChargesLabel, { maxLength: 80 });
+  const legacyOtherGstEnabled = Boolean(input.otherGstEnabled);
+  const legacyOtherGstRate = legacyOtherGstEnabled
+    ? sanitizeGstRate(input.otherGstRate ?? 0)
+    : 0;
+
+  const otherRollup = hasManualInputArray
+    ? summarizeManualChargesForLegacyFields(baseManualCharges, 0, '', false, 0)
+    : {
+        otherCharges: legacyOtherCharges,
+        otherChargesLabel: legacyOtherChargesLabel,
+        otherGstEnabled: legacyOtherGstEnabled,
+        otherGstRate: legacyOtherGstRate,
+      };
 
   const rawDiscount = sanitizeNonNegativeNumber(input.discountAmount);
   const gstType: EstimateGstType = input.gstType === 'INTER_STATE' ? 'INTER_STATE' : 'INTRA_STATE';
@@ -145,10 +241,11 @@ function normalizePayload(input: EstimateInputPayload) {
     labourCharges,
     labourGstEnabled,
     labourGstRate,
-    otherCharges,
-    otherChargesLabel,
-    otherGstEnabled,
-    otherGstRate,
+    otherCharges: otherRollup.otherCharges,
+    otherChargesLabel: otherRollup.otherChargesLabel,
+    otherGstEnabled: otherRollup.otherGstEnabled,
+    otherGstRate: otherRollup.otherGstRate,
+    manualCharges: hasManualInputArray ? baseManualCharges : undefined,
     discountAmount: rawDiscount,
     gstMode: 'COMPONENT',
     gstType,
@@ -158,6 +255,22 @@ function normalizePayload(input: EstimateInputPayload) {
     const calc = totals.itemCalculations[idx];
     return {
       ...item,
+      gstEnabled: calc.gstEnabled,
+      gstRate: calc.gstRate,
+      taxableAmount: calc.taxableAmount,
+      cgstAmount: calc.cgstAmount,
+      sgstAmount: calc.sgstAmount,
+      igstAmount: calc.igstAmount,
+      gstAmount: calc.gstAmount,
+      lineTotal: calc.lineTotal,
+    };
+  });
+
+  const manualCharges: EstimateManualCharge[] = baseManualCharges.map((mc, idx) => {
+    const calc = totals.manualChargeCalculations?.[idx];
+    if (!calc) return mc;
+    return {
+      ...mc,
       gstEnabled: calc.gstEnabled,
       gstRate: calc.gstRate,
       taxableAmount: calc.taxableAmount,
@@ -185,12 +298,13 @@ function normalizePayload(input: EstimateInputPayload) {
     labourGstRate,
     labourTaxableAmount: totals.labourTaxableAmount,
     labourGstAmount: totals.labourGstAmount,
-    otherCharges,
-    otherChargesLabel,
-    otherGstEnabled,
-    otherGstRate,
+    otherCharges: otherRollup.otherCharges,
+    otherChargesLabel: otherRollup.otherChargesLabel,
+    otherGstEnabled: otherRollup.otherGstEnabled,
+    otherGstRate: otherRollup.otherGstRate,
     otherTaxableAmount: totals.otherTaxableAmount,
     otherGstAmount: totals.otherGstAmount,
+    manualCharges,
     discountAmount: totals.discountAmount,
     gstMode: 'COMPONENT' as const,
     gstEnabled: totals.anyGstEnabled,
@@ -500,6 +614,21 @@ export async function duplicateEstimate(
       : source.otherCharges > 0
         ? legacyRate
         : 0,
+    manualCharges:
+      Array.isArray(source.manualCharges) && source.manualCharges.length > 0
+        ? source.manualCharges.map((mc, idx) => ({
+            ...mc,
+            id: `mc_${idx + 1}_${Date.now().toString(36)}`,
+            gstEnabled: isSourceComponent
+              ? Boolean(mc.gstEnabled)
+              : legacyActive && mc.amount > 0,
+            gstRate: isSourceComponent
+              ? Boolean(mc.gstEnabled)
+                ? sanitizeGstRate(mc.gstRate ?? 0)
+                : 0
+              : legacyRate,
+          }))
+        : undefined,
     discountAmount: source.discountAmount,
     gstMode: 'COMPONENT',
     gstType: source.gstType,

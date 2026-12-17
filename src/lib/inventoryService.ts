@@ -2926,6 +2926,9 @@ export async function restoreFromBackupSnapshot(
           labourCharges: Math.max(0, Number(est.labourCharges) || 0),
           otherCharges: Math.max(0, Number(est.otherCharges) || 0),
           otherChargesLabel: String(est.otherChargesLabel ?? '').slice(0, 80),
+          ...(Array.isArray(est.manualCharges) && est.manualCharges.length > 0
+            ? { manualCharges: est.manualCharges.slice(0, 50) }
+            : {}),
           discountAmount: Math.max(0, Number(est.discountAmount) || 0),
           gstMode: est.gstMode === 'COMPONENT' ? 'COMPONENT' : 'LEGACY_GLOBAL',
           gstEnabled: Boolean(est.gstEnabled),

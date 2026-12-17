@@ -1004,6 +1004,10 @@
         "otherGstRate": { "type": "number" },
         "otherTaxableAmount": { "type": "number" },
         "otherGstAmount": { "type": "number" },
+        "manualCharges": {
+          "type": "array",
+          "description": "Optional bounded list of manual custom charges (0 to 50 items) with per-charge GST."
+        },
         "discountAmount": { "type": "number" },
         "gstMode": { "type": "string", "enum": ["COMPONENT", "LEGACY_GLOBAL"] },
         "gstEnabled": { "type": "boolean" },

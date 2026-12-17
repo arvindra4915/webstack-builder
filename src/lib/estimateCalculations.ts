@@ -79,6 +79,14 @@ export interface EstimateCalculationItemInput {
   gstRate?: number;
 }
 
+export interface EstimateCalculationManualChargeInput {
+  id?: string;
+  label?: string;
+  amount: number;
+  gstEnabled?: boolean;
+  gstRate?: number;
+}
+
 export interface EstimateCalculationInput {
   items: EstimateCalculationItemInput[];
   computerCharges: number;
@@ -91,6 +99,7 @@ export interface EstimateCalculationInput {
   otherChargesLabel?: string;
   otherGstEnabled?: boolean;
   otherGstRate?: number;
+  manualCharges?: EstimateCalculationManualChargeInput[];
   discountAmount?: number;
   gstMode?: EstimateGstMode;
   gstEnabled?: boolean;
@@ -166,6 +175,7 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
     input.computerGstEnabled !== undefined ||
     input.labourGstEnabled !== undefined ||
     input.otherGstEnabled !== undefined ||
+    input.manualCharges !== undefined ||
     input.items.some((i) => i.gstEnabled !== undefined);
 
   const isLegacyGlobal =
@@ -179,7 +189,13 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
 
   const computer = sanitizeNonNegativeNumber(input.computerCharges);
   const labour = sanitizeNonNegativeNumber(input.labourCharges);
-  const other = sanitizeNonNegativeNumber(input.otherCharges);
+  const hasManualChargesArray = Array.isArray(input.manualCharges);
+  const manualList = hasManualChargesArray ? input.manualCharges! : [];
+  const other = hasManualChargesArray
+    ? roundCurrency(
+        manualList.reduce((sum, mc) => sum + sanitizeNonNegativeNumber(mc.amount), 0)
+      )
+    : sanitizeNonNegativeNumber(input.otherCharges);
   const additionalChargesTotal = roundCurrency(computer + labour + other);
 
   const grossSubtotal = roundCurrency(partsSubtotal + additionalChargesTotal);
@@ -293,14 +309,30 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
     gstRate: Boolean(input.labourGstEnabled) ? sanitizeGstRate(input.labourGstRate ?? 0) : 0,
   });
 
-  rawComponents.push({
-    key: 'charge_other',
-    category: 'OTHER',
-    label: input.otherChargesLabel?.trim() || 'Other Charges',
-    baseAmount: other,
-    gstEnabled: Boolean(input.otherGstEnabled),
-    gstRate: Boolean(input.otherGstEnabled) ? sanitizeGstRate(input.otherGstRate ?? 0) : 0,
-  });
+  if (hasManualChargesArray) {
+    manualList.forEach((mc, idx) => {
+      const enabled = Boolean(mc.gstEnabled);
+      const rate = enabled ? sanitizeGstRate(mc.gstRate ?? 0) : 0;
+      const baseAmount = sanitizeNonNegativeNumber(mc.amount);
+      rawComponents.push({
+        key: mc.id || `charge_manual_${idx}`,
+        category: 'OTHER',
+        label: mc.label?.trim() || `Manual Charge #${idx + 1}`,
+        baseAmount,
+        gstEnabled: enabled,
+        gstRate: rate,
+      });
+    });
+  } else {
+    rawComponents.push({
+      key: 'charge_other',
+      category: 'OTHER',
+      label: input.otherChargesLabel?.trim() || 'Other Charges',
+      baseAmount: other,
+      gstEnabled: Boolean(input.otherGstEnabled),
+      gstRate: Boolean(input.otherGstEnabled) ? sanitizeGstRate(input.otherGstRate ?? 0) : 0,
+    });
+  }
 
   // Allocate flat discount proportionally across positive components with exact residual reconciliation
   const discountShares = new Array<number>(rawComponents.length).fill(0);
@@ -339,6 +371,7 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
   let otherGstAmount = 0;
 
   const itemCalculations: EstimateTotals['itemCalculations'] = [];
+  const manualChargeCalculations: NonNullable<EstimateTotals['manualChargeCalculations']> = [];
   const componentBreakdown: EstimateGstComponentBreakdown[] = [];
   const slabMap = new Map<number, EstimateGstRateSlab>();
   const activeRates = new Set<number>();
@@ -398,8 +431,23 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
       labourTaxableAmount = tax.taxableAmount;
       labourGstAmount = tax.gstAmount;
     } else if (comp.category === 'OTHER') {
-      otherTaxableAmount = tax.taxableAmount;
-      otherGstAmount = tax.gstAmount;
+      otherTaxableAmount = roundCurrency(otherTaxableAmount + tax.taxableAmount);
+      otherGstAmount = roundCurrency(otherGstAmount + tax.gstAmount);
+      if (hasManualChargesArray) {
+        manualChargeCalculations.push({
+          baseAmount: comp.baseAmount,
+          discountShare: disc,
+          netBaseAmount: netBase,
+          gstEnabled: comp.gstEnabled,
+          gstRate: comp.gstRate,
+          taxableAmount: tax.taxableAmount,
+          cgstAmount: tax.cgstAmount,
+          sgstAmount: tax.sgstAmount,
+          igstAmount: tax.igstAmount,
+          gstAmount: tax.gstAmount,
+          lineTotal: totalWithGst,
+        });
+      }
     }
 
     if (comp.baseAmount > 0) {
@@ -448,6 +496,7 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
     labourGstAmount,
     otherTaxableAmount,
     otherGstAmount,
+    manualChargeCalculations: hasManualChargesArray ? manualChargeCalculations : undefined,
     itemCalculations,
     componentBreakdown,
     rateBreakdown,
@@ -539,6 +588,16 @@ export function getEstimateDisplaySummary(estimate: Estimate): EstimateDisplaySu
     otherChargesLabel: estimate.otherChargesLabel,
     otherGstEnabled: Boolean(estimate.otherGstEnabled),
     otherGstRate: estimate.otherGstRate ?? 0,
+    manualCharges:
+      Array.isArray(estimate.manualCharges) && estimate.manualCharges.length > 0
+        ? estimate.manualCharges.map((mc) => ({
+            id: mc.id,
+            label: mc.label,
+            amount: mc.amount,
+            gstEnabled: Boolean(mc.gstEnabled),
+            gstRate: mc.gstRate ?? 0,
+          }))
+        : undefined,
     discountAmount: estimate.discountAmount,
     gstMode: 'COMPONENT',
     gstType: estimate.gstType,

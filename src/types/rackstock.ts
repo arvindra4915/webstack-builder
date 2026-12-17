@@ -512,6 +512,20 @@ export interface EstimateGstRateSlab {
   gstAmount: number;
 }
 
+export interface EstimateManualCharge {
+  id: string;
+  label: string;
+  amount: number;
+  gstEnabled: boolean;
+  gstRate: number;
+  taxableAmount?: number;
+  cgstAmount?: number;
+  sgstAmount?: number;
+  igstAmount?: number;
+  gstAmount?: number;
+  lineTotal?: number;
+}
+
 export interface EstimateTotals {
   partsSubtotal: number;
   additionalChargesTotal: number;
@@ -533,6 +547,19 @@ export interface EstimateTotals {
   labourGstAmount: number;
   otherTaxableAmount: number;
   otherGstAmount: number;
+  manualChargeCalculations?: Array<{
+    baseAmount: number;
+    discountShare: number;
+    netBaseAmount: number;
+    gstEnabled: boolean;
+    gstRate: number;
+    taxableAmount: number;
+    cgstAmount: number;
+    sgstAmount: number;
+    igstAmount: number;
+    gstAmount: number;
+    lineTotal: number;
+  }>;
   itemCalculations: Array<{
     baseAmount: number;
     discountShare: number;
@@ -579,6 +606,7 @@ export interface Estimate {
   otherGstRate?: number;
   otherTaxableAmount?: number;
   otherGstAmount?: number;
+  manualCharges?: EstimateManualCharge[];
   discountAmount: number;
   gstMode?: EstimateGstMode;
   gstEnabled: boolean;
@@ -621,6 +649,7 @@ export interface EstimateInputPayload {
   otherChargesLabel: string;
   otherGstEnabled?: boolean;
   otherGstRate?: number;
+  manualCharges?: EstimateManualCharge[];
   discountAmount: number;
   gstMode?: EstimateGstMode;
   gstEnabled?: boolean;

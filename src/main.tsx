@@ -23,17 +23,7 @@ if (import.meta.env.PROD) {
         });
       };
       checkForUpdate();
-      setInterval(checkForUpdate, 5 * 60 * 1000);
-      if (typeof document !== 'undefined') {
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') {
-            checkForUpdate();
-          }
-        });
-      }
-      if (typeof window !== 'undefined') {
-        window.addEventListener('online', checkForUpdate);
-      }
+      setInterval(checkForUpdate, 15 * 60 * 1000);
     },
   });
 } else if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {

@@ -307,17 +307,26 @@ export default function App() {
   const [authTokenReady, setAuthTokenReady] = useState(false);
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [sessionUnlocked, setSessionUnlocked] = useState(false);
+  const [sessionUnlocked, setSessionUnlocked] = useState<boolean>(() =>
+    Boolean(readActiveSessionUid())
+  );
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
   const [listenerRetryNonce, setListenerRetryNonce] = useState(0);
   const hydratedPrefsForUidRef = useRef<string | null>(null);
-  const permissionRetryRef = useRef<{ count: number; windowStartMs: number }>({
-    count: 0,
+  const activeAuthUidRef = useRef<string | null>(null);
+  const tokenRefreshStateRef = useRef<{
+    promise: Promise<boolean> | null;
+    cycles: number;
+    windowStartMs: number;
+    lastSuccessMs: number;
+  }>({
+    promise: null,
+    cycles: 0,
     windowStartMs: 0,
+    lastSuccessMs: 0,
   });
-  const tokenRefreshPromiseRef = useRef<Promise<boolean> | null>(null);
 
   // Navigation & UI state
   const [activeSection, setActiveSection] = useState<NavSection>(readInitialSection);
@@ -410,45 +419,25 @@ export default function App() {
     };
   }, []);
 
-  // Handle mobile hardware back button (popstate)
+  // Handle mobile hardware back button (popstate) only when scanner modal opens
   useEffect(() => {
-    if (!sessionUnlocked) return;
+    if (!sessionUnlocked || !scannerOpen) return;
 
     try {
-      window.history.pushState({ section: activeSection, scanner: scannerOpen }, '');
+      window.history.pushState({ scanner: true }, '');
     } catch {
       // Ignore history API restrictions in sandboxed iframes
     }
 
     const handlePopState = () => {
-      if (!sessionUnlocked) return;
-
-      if (scannerOpen) {
-        setScannerOpen(false);
-        try {
-          window.history.pushState({ section: activeSection, scanner: false }, '');
-        } catch {
-          // Ignore
-        }
-        return;
-      }
-
-      if (activeSection !== 'dashboard') {
-        setActiveSection('dashboard');
-        try {
-          window.history.pushState({ section: 'dashboard', scanner: false }, '');
-        } catch {
-          // Ignore
-        }
-        return;
-      }
+      setScannerOpen(false);
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => {
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [sessionUnlocked, scannerOpen, activeSection]);
+  }, [sessionUnlocked, scannerOpen]);
 
   // Shared Firestore data (strictly scoped to caller's organizationId)
   const [parts, setParts] = useState<Part[]>([]);
@@ -604,30 +593,41 @@ export default function App() {
       if (isPermissionDenied) {
         const currentUser = auth.currentUser;
         if (!currentUser) {
-          // Signed out in another tab or auth session cleared; let onAuthStateChanged handle cleanly
+          // Signed out or auth session not active; let onAuthStateChanged handle cleanly
           return;
         }
 
         const now = Date.now();
-        const tracker = permissionRetryRef.current;
-        if (now - tracker.windowStartMs > 30_000) {
-          tracker.count = 0;
-          tracker.windowStartMs = now;
+        const refreshState = tokenRefreshStateRef.current;
+
+        // If another listener just refreshed the token within the last 2s, skip duplicate failure
+        if (now - refreshState.lastSuccessMs < 2000) {
+          return;
+        }
+
+        if (now - refreshState.windowStartMs > 60_000) {
+          refreshState.cycles = 0;
+          refreshState.windowStartMs = now;
         }
 
         const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine;
-        if (isOnlineNow && tracker.count < 2) {
-          tracker.count += 1;
-          if (!tokenRefreshPromiseRef.current) {
-            tokenRefreshPromiseRef.current = currentUser
+        if (isOnlineNow && (refreshState.promise !== null || refreshState.cycles < 3)) {
+          if (!refreshState.promise) {
+            refreshState.cycles += 1;
+            refreshState.promise = currentUser
               .getIdToken(true)
-              .then(() => true)
+              .then(async () => {
+                // Allow Firestore SDK's auth credentials listener to propagate the new JWT token
+                await new Promise((resolve) => setTimeout(resolve, 350));
+                refreshState.lastSuccessMs = Date.now();
+                return true;
+              })
               .catch(() => false)
               .finally(() => {
-                tokenRefreshPromiseRef.current = null;
+                refreshState.promise = null;
               });
           }
-          void tokenRefreshPromiseRef.current.then((refreshed) => {
+          void refreshState.promise.then((refreshed) => {
             if (refreshed && auth.currentUser?.uid === currentUser.uid) {
               setFatalError(null);
               setListenerRetryNonce((n) => n + 1);
@@ -731,9 +731,11 @@ export default function App() {
       setFatalError(null);
 
       if (!fbUser) {
+        activeAuthUidRef.current = null;
         hydratedPrefsForUidRef.current = null;
         ranOwnerMigrationForUidRef.current = null;
-        writeActiveSessionUid('');
+        // NOTE: Do NOT wipe ACTIVE_SESSION_UID_KEY in localStorage here — a transient null or partitioned
+        // tab must never log out other open tabs. Only explicit Sign Out clears ACTIVE_SESSION_UID_KEY.
         setAuthTokenReady(false);
         setSessionUnlocked(false);
         setUserProfile(null);
@@ -763,12 +765,17 @@ export default function App() {
         return;
       }
 
+      const isSameUid = activeAuthUidRef.current === fbUser.uid;
+      activeAuthUidRef.current = fbUser.uid;
+
       if (shouldAutoUnlockSession(fbUser.uid)) {
         writeActiveSessionUid(fbUser.uid);
         setSessionUnlocked(true);
       }
 
-      setAuthTokenReady(false);
+      if (!isSameUid) {
+        setAuthTokenReady(false);
+      }
       tokenTimerId = setTimeout(() => {
         if (!effectDisposed && runSeq === authRunSeq) {
           setAuthTokenReady(true);
@@ -1604,6 +1611,29 @@ export default function App() {
                   typeof data.otherTaxableAmount === 'number' ? data.otherTaxableAmount : undefined,
                 otherGstAmount:
                   typeof data.otherGstAmount === 'number' ? data.otherGstAmount : undefined,
+                manualCharges: Array.isArray(data.manualCharges)
+                  ? data.manualCharges.map((rawMc: Record<string, unknown>, idx: number) => ({
+                      id: String(rawMc?.id ?? `mc_${idx + 1}`),
+                      label: String(rawMc?.label ?? ''),
+                      amount: Number(rawMc?.amount) || 0,
+                      gstEnabled: Boolean(rawMc?.gstEnabled),
+                      gstRate: Number(rawMc?.gstRate) || 0,
+                      taxableAmount:
+                        typeof rawMc?.taxableAmount === 'number'
+                          ? rawMc.taxableAmount
+                          : undefined,
+                      cgstAmount:
+                        typeof rawMc?.cgstAmount === 'number' ? rawMc.cgstAmount : undefined,
+                      sgstAmount:
+                        typeof rawMc?.sgstAmount === 'number' ? rawMc.sgstAmount : undefined,
+                      igstAmount:
+                        typeof rawMc?.igstAmount === 'number' ? rawMc.igstAmount : undefined,
+                      gstAmount:
+                        typeof rawMc?.gstAmount === 'number' ? rawMc.gstAmount : undefined,
+                      lineTotal:
+                        typeof rawMc?.lineTotal === 'number' ? rawMc.lineTotal : undefined,
+                    }))
+                  : undefined,
                 discountAmount: Number(data.discountAmount) || 0,
                 gstMode,
                 gstEnabled: Boolean(data.gstEnabled),
