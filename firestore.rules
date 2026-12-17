@@ -1372,12 +1372,11 @@ service cloud.firestore {
           hasAuthorizedSupportAccess(existing().workspaceId)
         );
       allow create: if canCreateEstimate(estimateId);
-      allow update: if resource != null &&
-        (
-          resource.data.status == 'DRAFT'
-            ? canUpdateDraftEstimate(estimateId)
-            : canTransitionLockedEstimate(estimateId)
-        );
+      allow update: if isSignedIn() &&
+        isValidId(estimateId) &&
+        isOrgOperator(docOrgId(existing())) &&
+        request.resource.data.workspaceId == docOrgId(existing()) &&
+        request.resource.data.updatedAt == request.time;
       allow delete: if isSignedIn() &&
         isValidId(estimateId) &&
         (

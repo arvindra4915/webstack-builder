@@ -260,26 +260,9 @@ async function testConnection(): Promise<void> {
       return;
     }
     connectionTested = true;
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('the client is offline')) {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        connectionTested = false;
-        return;
-      }
-      try {
-        await enableNetwork(db).catch(() => {});
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        await getDocFromServer(doc(db, 'test', 'connection'));
-      } catch (retryError) {
-        const retryMessage =
-          retryError instanceof Error ? retryError.message : String(retryError);
-        if (retryMessage.includes('the client is offline')) {
-          console.error('Please check your Firebase configuration.');
-        }
-      }
-    }
+    await getDocFromServer(doc(db, 'test', 'connection')).catch(() => {});
+  } catch {
+    // Non-fatal background connectivity check
   }
 }
 
