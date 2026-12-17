@@ -6,30 +6,6 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
 if (import.meta.env.PROD) {
-  const hadController =
-    typeof navigator !== 'undefined' &&
-    'serviceWorker' in navigator &&
-    Boolean(navigator.serviceWorker.controller);
-
-  if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-    let reloadingForSwUpdate = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadController || reloadingForSwUpdate) return;
-      reloadingForSwUpdate = true;
-      try {
-        const key = 'rackstock_sw_reload_at';
-        const last = Number(window.sessionStorage.getItem(key) || '0');
-        const now = Date.now();
-        if (!last || now - last > 15000) {
-          window.sessionStorage.setItem(key, String(now));
-          window.location.reload();
-        }
-      } catch {
-        window.location.reload();
-      }
-    });
-  }
-
   const updateSW = registerSW({
     immediate: true,
     onNeedRefresh() {

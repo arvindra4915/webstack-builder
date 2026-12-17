@@ -109,9 +109,9 @@ export function AuthScreen({
   const [resetNotice, setResetNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [rememberLogin, setRememberLogin] = useState(() => {
     try {
-      return window.localStorage.getItem('rackstock_remember_login') === 'true';
+      return window.localStorage.getItem('rackstock_remember_login') !== 'false';
     } catch {
-      return false;
+      return true;
     }
   });
 

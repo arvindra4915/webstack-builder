@@ -260,6 +260,40 @@ function readInitialSection(): NavSection {
   return 'dashboard';
 }
 
+const ACTIVE_SESSION_UID_KEY = 'rackstock_active_session_uid';
+
+function readActiveSessionUid(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(ACTIVE_SESSION_UID_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeActiveSessionUid(uid: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (uid) {
+      window.localStorage.setItem(ACTIVE_SESSION_UID_KEY, uid);
+    } else {
+      window.localStorage.removeItem(ACTIVE_SESSION_UID_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function shouldAutoUnlockSession(uid: string): boolean {
+  if (!uid || typeof window === 'undefined') return false;
+  try {
+    if (readActiveSessionUid() === uid) return true;
+    return window.localStorage.getItem('rackstock_remember_login') !== 'false';
+  } catch {
+    return true;
+  }
+}
+
 export default function App() {
   const isOnline = useOnlineStatus();
 
@@ -268,15 +302,22 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const t = useMemo(() => createTranslator(language), [language]);
 
-  // Auth state (sessionUnlocked always starts false on open/refresh so Login screen is always shown)
+  // Auth state (persisted per active UID in localStorage so new tabs & reloads stay logged in)
   const [authReady, setAuthReady] = useState(false);
+  const [authTokenReady, setAuthTokenReady] = useState(false);
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [sessionUnlocked, setSessionUnlocked] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
+  const [listenerRetryNonce, setListenerRetryNonce] = useState(0);
   const hydratedPrefsForUidRef = useRef<string | null>(null);
+  const permissionRetryRef = useRef<{ count: number; windowStartMs: number }>({
+    count: 0,
+    windowStartMs: 0,
+  });
+  const tokenRefreshPromiseRef = useRef<Promise<boolean> | null>(null);
 
   // Navigation & UI state
   const [activeSection, setActiveSection] = useState<NavSection>(readInitialSection);
@@ -540,7 +581,7 @@ export default function App() {
     return undefined;
   }, [theme]);
 
-  // Helper that logs structured Firestore error and forwards to ErrorBoundary
+  // Helper that recovers from transient token-refresh races and forwards persistent Firestore errors to ErrorBoundary
   const reportListenerError = useCallback(
     (error: unknown, operationType: OperationType, path: string) => {
       const code =
@@ -557,6 +598,51 @@ export default function App() {
       if (isTransientTransportError) {
         return;
       }
+
+      const isPermissionDenied =
+        code === 'permission-denied' || message.includes('Missing or insufficient permissions');
+      if (isPermissionDenied) {
+        const currentUser = auth.currentUser;
+        if (!currentUser) {
+          // Signed out in another tab or auth session cleared; let onAuthStateChanged handle cleanly
+          return;
+        }
+
+        const now = Date.now();
+        const tracker = permissionRetryRef.current;
+        if (now - tracker.windowStartMs > 30_000) {
+          tracker.count = 0;
+          tracker.windowStartMs = now;
+        }
+
+        const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine;
+        if (isOnlineNow && tracker.count < 2) {
+          tracker.count += 1;
+          if (!tokenRefreshPromiseRef.current) {
+            tokenRefreshPromiseRef.current = currentUser
+              .getIdToken(true)
+              .then(() => true)
+              .catch(() => false)
+              .finally(() => {
+                tokenRefreshPromiseRef.current = null;
+              });
+          }
+          void tokenRefreshPromiseRef.current.then((refreshed) => {
+            if (refreshed && auth.currentUser?.uid === currentUser.uid) {
+              setFatalError(null);
+              setListenerRetryNonce((n) => n + 1);
+              return;
+            }
+            try {
+              handleFirestoreError(error, operationType, path);
+            } catch (wrapped) {
+              setFatalError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+            }
+          });
+          return;
+        }
+      }
+
       try {
         handleFirestoreError(error, operationType, path);
       } catch (wrapped) {
@@ -566,12 +652,46 @@ export default function App() {
     []
   );
 
+  // Sync login / sign-out across browser tabs and proactively keep auth tokens fresh on tab resume
+  useEffect(() => {
+    const handleStorageSync = (event: StorageEvent) => {
+      if (event.key !== ACTIVE_SESSION_UID_KEY) return;
+      if (!event.newValue) {
+        setIsPinLocked(false);
+        setPinModalOpen(false);
+        setSessionUnlocked(false);
+        setFatalError(null);
+      } else if (auth.currentUser && event.newValue === auth.currentUser.uid) {
+        setSessionUnlocked(true);
+        setFatalError(null);
+      }
+    };
+
+    const handleTabVisible = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        auth.currentUser &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        void auth.currentUser.getIdToken().catch(() => {});
+      }
+    };
+
+    window.addEventListener('storage', handleStorageSync);
+    document.addEventListener('visibilitychange', handleTabVisible);
+    return () => {
+      window.removeEventListener('storage', handleStorageSync);
+      document.removeEventListener('visibilitychange', handleTabVisible);
+    };
+  }, []);
+
   // Firebase Auth listener + live UserProfile subscription
   useEffect(() => {
     let effectDisposed = false;
     let authRunSeq = 0;
     let profileUnsub: (() => void) | null = null;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let tokenTimerId: ReturnType<typeof setTimeout> | null = null;
     let resubTimerId: ReturnType<typeof setTimeout> | null = null;
     let authBootTimeoutId: ReturnType<typeof setTimeout> | null = setTimeout(() => {
       if (!effectDisposed) {
@@ -601,13 +721,20 @@ export default function App() {
         clearTimeout(timeoutId);
         timeoutId = null;
       }
+      if (tokenTimerId) {
+        clearTimeout(tokenTimerId);
+        tokenTimerId = null;
+      }
 
       setAuthUser(fbUser);
       setAuthError(null);
+      setFatalError(null);
 
       if (!fbUser) {
         hydratedPrefsForUidRef.current = null;
         ranOwnerMigrationForUidRef.current = null;
+        writeActiveSessionUid('');
+        setAuthTokenReady(false);
         setSessionUnlocked(false);
         setUserProfile(null);
         setCurrentOrganization(null);
@@ -635,6 +762,30 @@ export default function App() {
         setAuthReady(true);
         return;
       }
+
+      if (shouldAutoUnlockSession(fbUser.uid)) {
+        writeActiveSessionUid(fbUser.uid);
+        setSessionUnlocked(true);
+      }
+
+      setAuthTokenReady(false);
+      tokenTimerId = setTimeout(() => {
+        if (!effectDisposed && runSeq === authRunSeq) {
+          setAuthTokenReady(true);
+        }
+      }, 2500);
+      void fbUser
+        .getIdToken()
+        .catch(() => '')
+        .finally(() => {
+          if (tokenTimerId) {
+            clearTimeout(tokenTimerId);
+            tokenTimerId = null;
+          }
+          if (!effectDisposed && runSeq === authRunSeq) {
+            setAuthTokenReady(true);
+          }
+        });
 
       const attachProfileListener = (retryCount = 0) => {
         if (effectDisposed || runSeq !== authRunSeq) return;
@@ -812,6 +963,7 @@ export default function App() {
       effectDisposed = true;
       if (authBootTimeoutId) clearTimeout(authBootTimeoutId);
       if (timeoutId) clearTimeout(timeoutId);
+      if (tokenTimerId) clearTimeout(tokenTimerId);
       detachProfileListener();
       authUnsub();
     };
@@ -1072,9 +1224,10 @@ export default function App() {
     [savedCompanyProfile, settings, currentOrganization]
   );
 
-  // Firestore real-time subscriptions (strictly gated on active unlocked session & active organization)
+  // Firestore real-time subscriptions (strictly gated on active unlocked session, valid ID token, & active org)
   const canSubscribe = Boolean(
     authReady &&
+      authTokenReady &&
       authUser &&
       userProfile &&
       userProfile.active &&
@@ -1533,7 +1686,7 @@ export default function App() {
     return () => {
       for (const unsub of unsubs) unsub();
     };
-  }, [canSubscribe, canOperate, authUser, activeOrgId, reportListenerError]);
+  }, [canSubscribe, canOperate, authUser, activeOrgId, listenerRetryNonce, reportListenerError]);
 
   // One-time safe upload of any locally saved mobile oil drums to Cloud Firestore
   useEffect(() => {
@@ -1643,7 +1796,7 @@ export default function App() {
     );
 
     return () => unsub();
-  }, [canSubscribe, canOperate, activeOrgId, reportListenerError]);
+  }, [canSubscribe, canOperate, activeOrgId, listenerRetryNonce, reportListenerError]);
 
   // Role-gated subscriptions: Users list
   // - PLATFORM_OWNER: lists all users (to compute per-store user counts & manage owner store)
@@ -1709,7 +1862,7 @@ export default function App() {
     );
 
     return () => unsub();
-  }, [canSubscribe, isAdmin, isPlatformOwner, activeOrgId, reportListenerError]);
+  }, [canSubscribe, isAdmin, isPlatformOwner, activeOrgId, listenerRetryNonce, reportListenerError]);
 
   // Platform Owner exclusive subscriptions: organizations, storeRegistrations, platformAuditLogs
   // (Never queries customer inventory collections!)
@@ -1765,7 +1918,7 @@ export default function App() {
     return () => {
       for (const unsub of unsubs) unsub();
     };
-  }, [canSubscribe, isPlatformOwner, reportListenerError]);
+  }, [canSubscribe, isPlatformOwner, listenerRetryNonce, reportListenerError]);
 
   const pendingStoresCount = useMemo(
     () =>
@@ -1850,8 +2003,11 @@ export default function App() {
     }
     setSigningIn(true);
     setAuthError(null);
+    setFatalError(null);
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), pass);
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), pass);
+      writeActiveSessionUid(cred.user.uid);
+      setAuthTokenReady(true);
       setSessionUnlocked(true);
     } catch (err) {
       setAuthError(formatFirebaseAuthError(err, language));
@@ -1870,6 +2026,7 @@ export default function App() {
     pendingStoreRegistrationRef.current = true;
     setSigningIn(true);
     setAuthError(null);
+    setFatalError(null);
     try {
       const cred = await createUserWithEmailAndPassword(auth, cleanedEmail, payload.password);
       void updateProfile(cred.user, { displayName: payload.adminName.trim() }).catch(() => {});
@@ -1900,6 +2057,8 @@ export default function App() {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       });
+      writeActiveSessionUid(cred.user.uid);
+      setAuthTokenReady(true);
       setSessionUnlocked(true);
       showToast(t('storeRegisteredToast'), 'info');
     } catch (err) {
@@ -1922,6 +2081,7 @@ export default function App() {
     }
     setSigningIn(true);
     setAuthError(null);
+    setFatalError(null);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       if (cred.user.email) {
@@ -1931,6 +2091,8 @@ export default function App() {
           // ignore
         }
       }
+      writeActiveSessionUid(cred.user.uid);
+      setAuthTokenReady(true);
       setSessionUnlocked(true);
     } catch (err) {
       setAuthError(formatFirebaseAuthError(err, language));
@@ -1952,6 +2114,8 @@ export default function App() {
           // ignore
         }
       }
+      writeActiveSessionUid(authUser.uid);
+      setFatalError(null);
       setSessionUnlocked(true);
     }
   };
@@ -1962,6 +2126,9 @@ export default function App() {
     } catch {
       // ignore
     }
+    writeActiveSessionUid('');
+    setFatalError(null);
+    setAuthTokenReady(false);
     setSessionUnlocked(false);
     await signOut(auth);
   };
@@ -1972,6 +2139,9 @@ export default function App() {
     } catch {
       // ignore
     }
+    writeActiveSessionUid('');
+    setFatalError(null);
+    setAuthTokenReady(false);
     setIsPinLocked(false);
     setPinModalOpen(false);
     setSessionUnlocked(false);
