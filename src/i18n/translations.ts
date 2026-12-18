@@ -293,6 +293,8 @@ const EN_TRANSLATIONS = {
   inventoryTitle: 'Spare Parts Inventory',
   inventorySubtitle:
     'Track each Part Number independently across multiple Rack Numbers such as A1, A2, B1, and B2.',
+  multiRackFilter: 'Parts in Multiple Racks',
+  multiRackFilterHint: 'Showing parts stored across 2+ racks',
   viewModeLocator: 'Smart Part Locator',
   viewModeLedger: 'Rack Stock Table',
   addPart: 'Add Part',
@@ -1749,6 +1751,8 @@ const HI_TRANSLATIONS: Record<keyof typeof EN_TRANSLATIONS, string> = {
   inventoryTitle: 'स्पेयर पार्ट्स इन्वेंटरी',
   inventorySubtitle:
     'प्रत्येक पार्ट नंबर को कई रैक नंबरों में स्वतंत्र स्टॉक शेष के साथ ट्रैक करें।',
+  multiRackFilter: 'एक से अधिक रैक में पार्ट्स',
+  multiRackFilterHint: '2+ रैक में रखे गए पार्ट्स दिखा रहा है',
   viewModeLocator: 'स्मार्ट पार्ट लोकेटर',
   viewModeLedger: 'रैक स्टॉक तालिका',
   addPart: 'नया पार्ट जोड़ें',

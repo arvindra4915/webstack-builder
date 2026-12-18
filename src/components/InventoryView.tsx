@@ -104,6 +104,7 @@ export function InventoryView({
   const [viewMode, setViewMode] = useState<'locator' | 'ledger'>('locator');
   const [rackFilter, setRackFilter] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'all' | StockStatus>('all');
+  const [multiRackOnly, setMultiRackOnly] = useState<boolean>(false);
 
   // Part Modal (supports Add New Part + Opening Rack/Qty, Add Existing Part to Another Rack, or Edit Part)
   const [partModalOpen, setPartModalOpen] = useState(false);
@@ -464,6 +465,8 @@ export function InventoryView({
 
     for (const part of parts) {
       const allPartBals = balancesByPartId.get(part.id);
+      if (multiRackOnly && (!allPartBals || allPartBals.length <= 1)) continue;
+
       const partBalances = !allPartBals
         ? []
         : rackFilter
@@ -485,7 +488,7 @@ export function InventoryView({
       groups.push({ part, partBalances, totalQty, overallStatus, supersession });
     }
     return groups;
-  }, [parts, balances, balancesByPartId, rackFilter, statusFilter, deferredSearchQuery]);
+  }, [parts, balances, balancesByPartId, rackFilter, statusFilter, deferredSearchQuery, multiRackOnly]);
 
   // Live supersession / replacement alert for searched Part Number (including 0-stock or reverse-linked old parts)
   const searchSupersession = useMemo(() => {
@@ -776,37 +779,55 @@ export function InventoryView({
           </div>
         </div>
 
-        {/* View Mode Segmented Switch */}
+        {/* View Mode & Multi-Rack Filter Segmented Switch */}
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div
-            role="tablist"
-            className="inline-flex p-1 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70"
-          >
+          <div className="flex items-center gap-2 flex-wrap">
+            <div
+              role="tablist"
+              className="inline-flex p-1 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'locator'}
+                onClick={() => setViewMode('locator')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.98] ${
+                  viewMode === 'locator'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {t('viewModeLocator')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'ledger'}
+                onClick={() => setViewMode('ledger')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.98] ${
+                  viewMode === 'ledger'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {t('viewModeLedger')}
+              </button>
+            </div>
+
             <button
               type="button"
-              role="tab"
-              aria-selected={viewMode === 'locator'}
-              onClick={() => setViewMode('locator')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.98] ${
-                viewMode === 'locator'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              onClick={() => {
+                setMultiRackOnly((prev) => !prev);
+                if (viewMode !== 'locator') setViewMode('locator');
+              }}
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                multiRackOnly
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-slate-700/70 hover:bg-slate-200/70 dark:hover:bg-slate-700/70'
               }`}
+              title={t('multiRackFilterHint')}
             >
-              {t('viewModeLocator')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'ledger'}
-              onClick={() => setViewMode('ledger')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.98] ${
-                viewMode === 'ledger'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              {t('viewModeLedger')}
+              <span>{t('multiRackFilter')}</span>
             </button>
           </div>
 
