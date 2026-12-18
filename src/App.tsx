@@ -7,7 +7,7 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import type { User as FirebaseUser } from 'firebase/auth';
-import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
   AlertTriangle,
   Boxes,
@@ -97,6 +97,7 @@ import {
   formatFirebaseAuthError,
   googleProvider,
   handleFirestoreError,
+  isFirestoreQuotaExceededError,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
 } from './lib/firebase.ts';
@@ -313,6 +314,8 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
+  const [quotaExceeded, setQuotaExceeded] = useState(false);
+  const [quotaBannerDismissed, setQuotaBannerDismissed] = useState(false);
   const [listenerRetryNonce, setListenerRetryNonce] = useState(0);
   const hydratedPrefsForUidRef = useRef<string | null>(null);
   const activeAuthUidRef = useRef<string | null>(null);
@@ -585,6 +588,11 @@ export default function App() {
         code === 'already-exists' ||
         message.includes('Target ID already exists');
       if (isTransientTransportError) {
+        return;
+      }
+
+      if (isFirestoreQuotaExceededError(error)) {
+        setQuotaExceeded(true);
         return;
       }
 
@@ -962,7 +970,11 @@ export default function App() {
           };
           setUserProfile(defaultProf);
           setAuthReady(true);
-          setAuthError(err instanceof Error ? err.message : String(err));
+          if (isFirestoreQuotaExceededError(err)) {
+            setQuotaExceeded(true);
+          } else {
+            setAuthError(err instanceof Error ? err.message : String(err));
+          }
         });
     });
 
@@ -978,15 +990,19 @@ export default function App() {
 
   // Inactivity lock is handled cleanly via the 15-minute Read-Only Mode lock below.
 
+  const authUid = authUser?.uid ?? '';
+  const userProfileUid = userProfile?.uid ?? '';
+  const userProfileActive = Boolean(userProfile?.active);
+
   // Live subscription to caller's own Store Registration Request when awaiting approval or rejected
   useEffect(() => {
-    if (!authReady || !authUser || !userProfile || userProfile.active) {
+    if (!authReady || !authUid || !userProfileUid || userProfileActive) {
       setMyRegistration(null);
       return;
     }
 
     const unsub = onSnapshot(
-      doc(db, 'storeRegistrations', authUser.uid),
+      doc(db, 'storeRegistrations', authUid),
       (snap) => {
         if (!snap.exists()) {
           setMyRegistration(null);
@@ -1003,7 +1019,7 @@ export default function App() {
     );
 
     return () => unsub();
-  }, [authReady, authUser, userProfile]);
+  }, [authReady, authUid, userProfileUid, userProfileActive]);
 
   const activeOrgId = (userProfile?.organizationId ?? '').trim();
   const isPlatformOwner = isPlatformOwnerRole(userProfile?.role);
@@ -1012,7 +1028,7 @@ export default function App() {
 
   // Live subscription to caller's own Organization doc (enforces immediate SUSPENDED gate)
   useEffect(() => {
-    if (!authReady || !authUser || !userProfile || !userProfile.active || activeOrgId.length < 3) {
+    if (!authReady || !authUid || !userProfileUid || !userProfileActive || activeOrgId.length < 3) {
       setCurrentOrganization(null);
       return;
     }
@@ -1035,7 +1051,7 @@ export default function App() {
     );
 
     return () => unsub();
-  }, [authReady, authUser, userProfile, activeOrgId]);
+  }, [authReady, authUid, userProfileUid, userProfileActive, activeOrgId]);
 
   const isStoreSuspended = Boolean(
     !isPlatformOwner && currentOrganization && currentOrganization.status === 'SUSPENDED'
@@ -1240,18 +1256,95 @@ export default function App() {
       userProfile.active &&
       sessionUnlocked &&
       activeOrgId.length >= 3 &&
-      !isStoreSuspended
+      !isStoreSuspended &&
+      !quotaExceeded
   );
 
-  // Auto-run safe idempotent owner organization creation & legacy staff migration once per owner session
+  // Lazy-latch secondary collection listeners once a relevant tab is opened in the current session,
+  // avoiding startup reads while also preventing duplicate re-reads when switching tabs.
+  const subscriptionScopeKey = `${authUid ?? ''}:${activeOrgId}`;
+  const [deferredSyncFlags, setDeferredSyncFlags] = useState({
+    scope: '',
+    vehicle: false,
+    estimates: false,
+    auditLogs: false,
+  });
+
+  const needsVehicleSync =
+    activeSection === 'vehicleRegister' ||
+    activeSection === 'estimate' ||
+    activeSection === 'reorderPo' ||
+    activeSection === 'fsnAgeing' ||
+    activeSection === 'reports' ||
+    activeSection === 'backup';
+  const needsEstimatesSync =
+    activeSection === 'estimate' ||
+    activeSection === 'vehicleRegister' ||
+    activeSection === 'backup';
+  const needsAuditLogsSync = activeSection === 'movements';
+
+  useEffect(() => {
+    setDeferredSyncFlags((prev) => {
+      const sameScope = prev.scope === subscriptionScopeKey;
+      const nextVehicle = (sameScope ? prev.vehicle : false) || needsVehicleSync;
+      const nextEstimates = (sameScope ? prev.estimates : false) || needsEstimatesSync;
+      const nextAuditLogs = (sameScope ? prev.auditLogs : false) || needsAuditLogsSync;
+      if (
+        sameScope &&
+        prev.vehicle === nextVehicle &&
+        prev.estimates === nextEstimates &&
+        prev.auditLogs === nextAuditLogs
+      ) {
+        return prev;
+      }
+      return {
+        scope: subscriptionScopeKey,
+        vehicle: nextVehicle,
+        estimates: nextEstimates,
+        auditLogs: nextAuditLogs,
+      };
+    });
+  }, [subscriptionScopeKey, needsVehicleSync, needsEstimatesSync, needsAuditLogsSync]);
+
+  const vehicleSyncEnabled =
+    deferredSyncFlags.scope === subscriptionScopeKey
+      ? deferredSyncFlags.vehicle
+      : needsVehicleSync;
+  const estimatesSyncEnabled =
+    deferredSyncFlags.scope === subscriptionScopeKey
+      ? deferredSyncFlags.estimates
+      : needsEstimatesSync;
+  const auditLogsSyncEnabled =
+    deferredSyncFlags.scope === subscriptionScopeKey
+      ? deferredSyncFlags.auditLogs
+      : needsAuditLogsSync;
+
+  // Auto-run safe idempotent owner organization creation & legacy staff migration once per account/browser
+  // (Manual re-verification remains available anytime in Platform Control -> Owner Store Integrity)
   useEffect(() => {
     if (!canSubscribe || !isPlatformOwner || !userProfile) return;
     if (ranOwnerMigrationForUidRef.current === userProfile.uid) return;
     ranOwnerMigrationForUidRef.current = userProfile.uid;
 
+    const ownerMigratedKey = `rackstock_owner_migrated_v1_${userProfile.uid}`;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage.getItem(ownerMigratedKey) === '1') {
+        return;
+      }
+    } catch {
+      // ignore storage read failure
+    }
+
     void ensureOwnerOrganizationAndMigrate(userProfile, settings?.organizationName)
       .then((report) => {
         setMigrationReport(report);
+        try {
+          if (typeof window !== 'undefined') {
+            window.localStorage.setItem(ownerMigratedKey, '1');
+          }
+        } catch {
+          // ignore storage write failure
+        }
       })
       .catch(() => {
         // Non-fatal; Owner can also re-run manually in Platform Owner Dashboard
@@ -1259,9 +1352,8 @@ export default function App() {
   }, [canSubscribe, isPlatformOwner, userProfile, settings?.organizationName]);
 
   useEffect(() => {
-    if (!canSubscribe || !authUser || activeOrgId.length < 3) return;
+    if (!canSubscribe || !authUid || activeOrgId.length < 3) return;
 
-    const uid = authUser.uid;
     const orgId = activeOrgId;
     const unsubs: Array<() => void> = [];
     setPartsLoaded(false);
@@ -1462,217 +1554,7 @@ export default function App() {
       )
     );
 
-    // 6. Vehicle Register (Strictly scoped to activeOrgId)
-    const vehicleQuery = canOperate
-      ? query(collection(db, 'vehicleRegisters'), where('workspaceId', '==', orgId))
-      : query(
-          collection(db, 'vehicleRegisters'),
-          where('workspaceId', '==', orgId),
-          where('createdByUid', '==', uid)
-        );
-    unsubs.push(
-      onSnapshot(
-        vehicleQuery,
-        (snap) => {
-          const list: VehicleRegisterEntry[] = snap.docs
-            .map((d) => {
-              const data = d.data();
-              return {
-                id: d.id,
-                workspaceId: orgId,
-                organizationId: orgId,
-                date: String(data.date ?? ''),
-                vehicleNumber: String(data.vehicleNumber ?? ''),
-                partId: String(data.partId ?? ''),
-                partNumber: String(data.partNumber ?? ''),
-                description: String(data.description ?? ''),
-                quantity: Number(data.quantity) || 0,
-                jobCardNumber: String(data.jobCardNumber ?? ''),
-                issueType: (
-                  data.issueType === 'OTC'
-                    ? 'OTC'
-                    : data.issueType === 'FLOOR'
-                      ? 'FLOOR'
-                      : undefined
-                ) as VehicleRegisterEntry['issueType'],
-                paidPrice: Number(data.paidPrice) || 0,
-                warrantyPrice: Number(data.warrantyPrice) || 0,
-                amcPrice: Number(data.amcPrice) || 0,
-                fmsPrice: Number(data.fmsPrice) || 0,
-                rackId: data.rackId ? String(data.rackId) : undefined,
-                rackCode: data.rackCode ? String(data.rackCode) : undefined,
-                movementId: data.movementId ? String(data.movementId) : undefined,
-                createdByUid: String(data.createdByUid ?? ''),
-                createdBy: String(data.createdBy ?? ''),
-                createdAt: timestampToIso(data.createdAt),
-                updatedAt: timestampToIso(data.updatedAt),
-              };
-            })
-            .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
-          setVehicleEntries(list);
-          void saveOrgCollectionToIdb(orgId, 'vehicleEntries', list);
-        },
-        (err) => reportListenerError(err, OperationType.LIST, 'vehicleRegisters')
-      )
-    );
-
-    // 7. Estimates / Quotations (Strictly scoped to activeOrgId; zero stock impact)
-    const estimatesQuery = query(collection(db, 'estimates'), where('workspaceId', '==', orgId));
-    unsubs.push(
-      onSnapshot(
-        estimatesQuery,
-        (snap) => {
-          const validStatuses: EstimateStatus[] = [
-            'DRAFT',
-            'FINALIZED',
-            'ACCEPTED',
-            'REJECTED',
-            'CONVERTED',
-          ];
-          const list: Estimate[] = snap.docs
-            .map((d) => {
-              const data = d.data();
-              const rawStatus = String(data.status ?? 'DRAFT') as EstimateStatus;
-              const status: EstimateStatus = validStatuses.includes(rawStatus)
-                ? rawStatus
-                : 'DRAFT';
-              const rawGstType = String(data.gstType ?? 'INTRA_STATE');
-              const gstType: EstimateGstType =
-                rawGstType === 'INTER_STATE' ? 'INTER_STATE' : 'INTRA_STATE';
-              const rawItems = Array.isArray(data.items) ? data.items : [];
-              const items: EstimateItem[] = rawItems.map((item: Record<string, unknown>, idx) => {
-                const parsed: EstimateItem = {
-                  id: String(item?.id ?? `item_${idx + 1}`),
-                  partId: String(item?.partId ?? ''),
-                  partNumber: String(item?.partNumber ?? ''),
-                  description: String(item?.description ?? ''),
-                  quantity: Number(item?.quantity) || 0,
-                  rate: Number(item?.rate) || 0,
-                  amount: Number(item?.amount) || 0,
-                  isManualPart: Boolean(item?.isManualPart),
-                  referenceStockAtCreation: Number(item?.referenceStockAtCreation) || 0,
-                };
-                if (typeof item?.gstEnabled === 'boolean') parsed.gstEnabled = item.gstEnabled;
-                if (typeof item?.gstRate === 'number') parsed.gstRate = item.gstRate;
-                if (typeof item?.taxableAmount === 'number') parsed.taxableAmount = item.taxableAmount;
-                if (typeof item?.cgstAmount === 'number') parsed.cgstAmount = item.cgstAmount;
-                if (typeof item?.sgstAmount === 'number') parsed.sgstAmount = item.sgstAmount;
-                if (typeof item?.igstAmount === 'number') parsed.igstAmount = item.igstAmount;
-                if (typeof item?.gstAmount === 'number') parsed.gstAmount = item.gstAmount;
-                if (typeof item?.lineTotal === 'number') parsed.lineTotal = item.lineTotal;
-                return parsed;
-              });
-
-              const gstMode: Estimate['gstMode'] =
-                data.gstMode === 'COMPONENT' ? 'COMPONENT' : 'LEGACY_GLOBAL';
-
-              return {
-                id: d.id,
-                workspaceId: orgId,
-                organizationId: orgId,
-                estimateNumber: String(data.estimateNumber ?? ''),
-                revisionNumber: Number(data.revisionNumber) || 1,
-                sourceEstimateNumber: String(data.sourceEstimateNumber ?? ''),
-                estimateDate: String(data.estimateDate ?? ''),
-                vehicleNumber: String(data.vehicleNumber ?? ''),
-                customerName: String(data.customerName ?? ''),
-                customerMobile: String(data.customerMobile ?? ''),
-                status,
-                items,
-                computerCharges: Number(data.computerCharges) || 0,
-                computerGstEnabled:
-                  typeof data.computerGstEnabled === 'boolean' ? data.computerGstEnabled : undefined,
-                computerGstRate:
-                  typeof data.computerGstRate === 'number' ? data.computerGstRate : undefined,
-                computerTaxableAmount:
-                  typeof data.computerTaxableAmount === 'number'
-                    ? data.computerTaxableAmount
-                    : undefined,
-                computerGstAmount:
-                  typeof data.computerGstAmount === 'number' ? data.computerGstAmount : undefined,
-                labourCharges: Number(data.labourCharges) || 0,
-                labourGstEnabled:
-                  typeof data.labourGstEnabled === 'boolean' ? data.labourGstEnabled : undefined,
-                labourGstRate:
-                  typeof data.labourGstRate === 'number' ? data.labourGstRate : undefined,
-                labourTaxableAmount:
-                  typeof data.labourTaxableAmount === 'number'
-                    ? data.labourTaxableAmount
-                    : undefined,
-                labourGstAmount:
-                  typeof data.labourGstAmount === 'number' ? data.labourGstAmount : undefined,
-                otherCharges: Number(data.otherCharges) || 0,
-                otherChargesLabel: String(data.otherChargesLabel ?? ''),
-                otherGstEnabled:
-                  typeof data.otherGstEnabled === 'boolean' ? data.otherGstEnabled : undefined,
-                otherGstRate:
-                  typeof data.otherGstRate === 'number' ? data.otherGstRate : undefined,
-                otherTaxableAmount:
-                  typeof data.otherTaxableAmount === 'number' ? data.otherTaxableAmount : undefined,
-                otherGstAmount:
-                  typeof data.otherGstAmount === 'number' ? data.otherGstAmount : undefined,
-                manualCharges: Array.isArray(data.manualCharges)
-                  ? data.manualCharges.map((rawMc: Record<string, unknown>, idx: number) => ({
-                      id: String(rawMc?.id ?? `mc_${idx + 1}`),
-                      label: String(rawMc?.label ?? ''),
-                      amount: Number(rawMc?.amount) || 0,
-                      gstEnabled: Boolean(rawMc?.gstEnabled),
-                      gstRate: Number(rawMc?.gstRate) || 0,
-                      taxableAmount:
-                        typeof rawMc?.taxableAmount === 'number'
-                          ? rawMc.taxableAmount
-                          : undefined,
-                      cgstAmount:
-                        typeof rawMc?.cgstAmount === 'number' ? rawMc.cgstAmount : undefined,
-                      sgstAmount:
-                        typeof rawMc?.sgstAmount === 'number' ? rawMc.sgstAmount : undefined,
-                      igstAmount:
-                        typeof rawMc?.igstAmount === 'number' ? rawMc.igstAmount : undefined,
-                      gstAmount:
-                        typeof rawMc?.gstAmount === 'number' ? rawMc.gstAmount : undefined,
-                      lineTotal:
-                        typeof rawMc?.lineTotal === 'number' ? rawMc.lineTotal : undefined,
-                    }))
-                  : undefined,
-                discountAmount: Number(data.discountAmount) || 0,
-                gstMode,
-                gstEnabled: Boolean(data.gstEnabled),
-                gstType,
-                gstRate: Number(data.gstRate) || 0,
-                gstin: String(data.gstin ?? ''),
-                partsSubtotal: Number(data.partsSubtotal) || 0,
-                additionalChargesTotal: Number(data.additionalChargesTotal) || 0,
-                nonTaxableAmount:
-                  typeof data.nonTaxableAmount === 'number' ? data.nonTaxableAmount : undefined,
-                taxableAmount: Number(data.taxableAmount) || 0,
-                cgstAmount: Number(data.cgstAmount) || 0,
-                sgstAmount: Number(data.sgstAmount) || 0,
-                igstAmount: Number(data.igstAmount) || 0,
-                gstAmount: Number(data.gstAmount) || 0,
-                grandTotal: Number(data.grandTotal) || 0,
-                notes: String(data.notes ?? ''),
-                termsAndConditions: String(data.termsAndConditions ?? ''),
-                convertedJobCardNumber: String(data.convertedJobCardNumber ?? ''),
-                convertedAt: String(data.convertedAt ?? ''),
-                createdByUid: String(data.createdByUid ?? ''),
-                createdBy: String(data.createdBy ?? ''),
-                createdAt: timestampToIso(data.createdAt),
-                updatedAt: timestampToIso(data.updatedAt),
-              };
-            })
-            .sort((a, b) => {
-              const dateCmp = (b.estimateDate ?? '').localeCompare(a.estimateDate ?? '');
-              if (dateCmp !== 0) return dateCmp;
-              return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
-            });
-          setEstimates(list);
-          void saveOrgCollectionToIdb(orgId, 'estimates', list);
-        },
-        (err) => reportListenerError(err, OperationType.LIST, 'estimates')
-      )
-    );
-
-    // 8. Lubricants & Drums (Strictly scoped to activeOrgId; synced across all devices)
+    // 6. Lubricant Drums (Strictly scoped to activeOrgId; synced across all devices)
     const lubricantsQuery = query(
       collection(db, 'lubricantDrums'),
       where('workspaceId', '==', orgId)
@@ -1716,7 +1598,241 @@ export default function App() {
     return () => {
       for (const unsub of unsubs) unsub();
     };
-  }, [canSubscribe, canOperate, authUser, activeOrgId, listenerRetryNonce, reportListenerError]);
+  }, [canSubscribe, canOperate, authUid, activeOrgId, listenerRetryNonce, reportListenerError]);
+
+  // Deferred Vehicle Register subscription (latches once Vehicle Register, Estimate, Reorder, FSN, Reports, or Backup opens)
+  useEffect(() => {
+    if (!canSubscribe || !authUid || activeOrgId.length < 3 || !vehicleSyncEnabled) {
+      return;
+    }
+
+    const uid = authUid;
+    const orgId = activeOrgId;
+    const vehicleQuery = canOperate
+      ? query(collection(db, 'vehicleRegisters'), where('workspaceId', '==', orgId))
+      : query(
+          collection(db, 'vehicleRegisters'),
+          where('workspaceId', '==', orgId),
+          where('createdByUid', '==', uid)
+        );
+
+    const unsub = onSnapshot(
+      vehicleQuery,
+      (snap) => {
+        const list: VehicleRegisterEntry[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              workspaceId: orgId,
+              organizationId: orgId,
+              date: String(data.date ?? ''),
+              vehicleNumber: String(data.vehicleNumber ?? ''),
+              partId: String(data.partId ?? ''),
+              partNumber: String(data.partNumber ?? ''),
+              description: String(data.description ?? ''),
+              quantity: Number(data.quantity) || 0,
+              jobCardNumber: String(data.jobCardNumber ?? ''),
+              issueType: (
+                data.issueType === 'OTC'
+                  ? 'OTC'
+                  : data.issueType === 'FLOOR'
+                    ? 'FLOOR'
+                    : undefined
+              ) as VehicleRegisterEntry['issueType'],
+              paidPrice: Number(data.paidPrice) || 0,
+              warrantyPrice: Number(data.warrantyPrice) || 0,
+              amcPrice: Number(data.amcPrice) || 0,
+              fmsPrice: Number(data.fmsPrice) || 0,
+              rackId: data.rackId ? String(data.rackId) : undefined,
+              rackCode: data.rackCode ? String(data.rackCode) : undefined,
+              movementId: data.movementId ? String(data.movementId) : undefined,
+              createdByUid: String(data.createdByUid ?? ''),
+              createdBy: String(data.createdBy ?? ''),
+              createdAt: timestampToIso(data.createdAt),
+              updatedAt: timestampToIso(data.updatedAt),
+            };
+          })
+          .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+        setVehicleEntries(list);
+        void saveOrgCollectionToIdb(orgId, 'vehicleEntries', list);
+      },
+      (err) => reportListenerError(err, OperationType.LIST, 'vehicleRegisters')
+    );
+
+    return () => unsub();
+  }, [
+    canSubscribe,
+    canOperate,
+    authUid,
+    activeOrgId,
+    vehicleSyncEnabled,
+    listenerRetryNonce,
+    reportListenerError,
+  ]);
+
+  // Deferred Estimates / Quotations subscription (latches once Estimate, Vehicle Register, or Backup opens)
+  useEffect(() => {
+    if (!canSubscribe || activeOrgId.length < 3 || !estimatesSyncEnabled) {
+      return;
+    }
+
+    const orgId = activeOrgId;
+    const estimatesQuery = query(collection(db, 'estimates'), where('workspaceId', '==', orgId));
+    const unsub = onSnapshot(
+      estimatesQuery,
+      (snap) => {
+        const validStatuses: EstimateStatus[] = [
+          'DRAFT',
+          'FINALIZED',
+          'ACCEPTED',
+          'REJECTED',
+          'CONVERTED',
+        ];
+        const list: Estimate[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            const rawStatus = String(data.status ?? 'DRAFT') as EstimateStatus;
+            const status: EstimateStatus = validStatuses.includes(rawStatus)
+              ? rawStatus
+              : 'DRAFT';
+            const rawGstType = String(data.gstType ?? 'INTRA_STATE');
+            const gstType: EstimateGstType =
+              rawGstType === 'INTER_STATE' ? 'INTER_STATE' : 'INTRA_STATE';
+            const rawItems = Array.isArray(data.items) ? data.items : [];
+            const items: EstimateItem[] = rawItems.map((item: Record<string, unknown>, idx) => {
+              const parsed: EstimateItem = {
+                id: String(item?.id ?? `item_${idx + 1}`),
+                partId: String(item?.partId ?? ''),
+                partNumber: String(item?.partNumber ?? ''),
+                description: String(item?.description ?? ''),
+                quantity: Number(item?.quantity) || 0,
+                rate: Number(item?.rate) || 0,
+                amount: Number(item?.amount) || 0,
+                isManualPart: Boolean(item?.isManualPart),
+                referenceStockAtCreation: Number(item?.referenceStockAtCreation) || 0,
+              };
+              if (typeof item?.gstEnabled === 'boolean') parsed.gstEnabled = item.gstEnabled;
+              if (typeof item?.gstRate === 'number') parsed.gstRate = item.gstRate;
+              if (typeof item?.taxableAmount === 'number') parsed.taxableAmount = item.taxableAmount;
+              if (typeof item?.cgstAmount === 'number') parsed.cgstAmount = item.cgstAmount;
+              if (typeof item?.sgstAmount === 'number') parsed.sgstAmount = item.sgstAmount;
+              if (typeof item?.igstAmount === 'number') parsed.igstAmount = item.igstAmount;
+              if (typeof item?.gstAmount === 'number') parsed.gstAmount = item.gstAmount;
+              if (typeof item?.lineTotal === 'number') parsed.lineTotal = item.lineTotal;
+              return parsed;
+            });
+
+            const gstMode: Estimate['gstMode'] =
+              data.gstMode === 'COMPONENT' ? 'COMPONENT' : 'LEGACY_GLOBAL';
+
+            return {
+              id: d.id,
+              workspaceId: orgId,
+              organizationId: orgId,
+              estimateNumber: String(data.estimateNumber ?? ''),
+              revisionNumber: Number(data.revisionNumber) || 1,
+              sourceEstimateNumber: String(data.sourceEstimateNumber ?? ''),
+              estimateDate: String(data.estimateDate ?? ''),
+              vehicleNumber: String(data.vehicleNumber ?? ''),
+              customerName: String(data.customerName ?? ''),
+              customerMobile: String(data.customerMobile ?? ''),
+              status,
+              items,
+              computerCharges: Number(data.computerCharges) || 0,
+              computerGstEnabled:
+                typeof data.computerGstEnabled === 'boolean' ? data.computerGstEnabled : undefined,
+              computerGstRate:
+                typeof data.computerGstRate === 'number' ? data.computerGstRate : undefined,
+              computerTaxableAmount:
+                typeof data.computerTaxableAmount === 'number'
+                  ? data.computerTaxableAmount
+                  : undefined,
+              computerGstAmount:
+                typeof data.computerGstAmount === 'number' ? data.computerGstAmount : undefined,
+              labourCharges: Number(data.labourCharges) || 0,
+              labourGstEnabled:
+                typeof data.labourGstEnabled === 'boolean' ? data.labourGstEnabled : undefined,
+              labourGstRate:
+                typeof data.labourGstRate === 'number' ? data.labourGstRate : undefined,
+              labourTaxableAmount:
+                typeof data.labourTaxableAmount === 'number'
+                  ? data.labourTaxableAmount
+                  : undefined,
+              labourGstAmount:
+                typeof data.labourGstAmount === 'number' ? data.labourGstAmount : undefined,
+              otherCharges: Number(data.otherCharges) || 0,
+              otherChargesLabel: String(data.otherChargesLabel ?? ''),
+              otherGstEnabled:
+                typeof data.otherGstEnabled === 'boolean' ? data.otherGstEnabled : undefined,
+              otherGstRate:
+                typeof data.otherGstRate === 'number' ? data.otherGstRate : undefined,
+              otherTaxableAmount:
+                typeof data.otherTaxableAmount === 'number' ? data.otherTaxableAmount : undefined,
+              otherGstAmount:
+                typeof data.otherGstAmount === 'number' ? data.otherGstAmount : undefined,
+              manualCharges: Array.isArray(data.manualCharges)
+                ? data.manualCharges.map((rawMc: Record<string, unknown>, idx: number) => ({
+                    id: String(rawMc?.id ?? `mc_${idx + 1}`),
+                    label: String(rawMc?.label ?? ''),
+                    amount: Number(rawMc?.amount) || 0,
+                    gstEnabled: Boolean(rawMc?.gstEnabled),
+                    gstRate: Number(rawMc?.gstRate) || 0,
+                    taxableAmount:
+                      typeof rawMc?.taxableAmount === 'number'
+                        ? rawMc.taxableAmount
+                        : undefined,
+                    cgstAmount:
+                      typeof rawMc?.cgstAmount === 'number' ? rawMc.cgstAmount : undefined,
+                    sgstAmount:
+                      typeof rawMc?.sgstAmount === 'number' ? rawMc.sgstAmount : undefined,
+                    igstAmount:
+                      typeof rawMc?.igstAmount === 'number' ? rawMc.igstAmount : undefined,
+                    gstAmount:
+                      typeof rawMc?.gstAmount === 'number' ? rawMc.gstAmount : undefined,
+                    lineTotal:
+                      typeof rawMc?.lineTotal === 'number' ? rawMc.lineTotal : undefined,
+                  }))
+                : undefined,
+              discountAmount: Number(data.discountAmount) || 0,
+              gstMode,
+              gstEnabled: Boolean(data.gstEnabled),
+              gstType,
+              gstRate: Number(data.gstRate) || 0,
+              gstin: String(data.gstin ?? ''),
+              partsSubtotal: Number(data.partsSubtotal) || 0,
+              additionalChargesTotal: Number(data.additionalChargesTotal) || 0,
+              nonTaxableAmount:
+                typeof data.nonTaxableAmount === 'number' ? data.nonTaxableAmount : undefined,
+              taxableAmount: Number(data.taxableAmount) || 0,
+              cgstAmount: Number(data.cgstAmount) || 0,
+              sgstAmount: Number(data.sgstAmount) || 0,
+              igstAmount: Number(data.igstAmount) || 0,
+              gstAmount: Number(data.gstAmount) || 0,
+              grandTotal: Number(data.grandTotal) || 0,
+              notes: String(data.notes ?? ''),
+              termsAndConditions: String(data.termsAndConditions ?? ''),
+              convertedJobCardNumber: String(data.convertedJobCardNumber ?? ''),
+              convertedAt: String(data.convertedAt ?? ''),
+              createdByUid: String(data.createdByUid ?? ''),
+              createdBy: String(data.createdBy ?? ''),
+              createdAt: timestampToIso(data.createdAt),
+              updatedAt: timestampToIso(data.updatedAt),
+            };
+          })
+          .sort((a, b) => {
+            const dateCmp = (b.estimateDate ?? '').localeCompare(a.estimateDate ?? '');
+            if (dateCmp !== 0) return dateCmp;
+            return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+          });
+        setEstimates(list);
+        void saveOrgCollectionToIdb(orgId, 'estimates', list);
+      },
+      (err) => reportListenerError(err, OperationType.LIST, 'estimates')
+    );
+
+    return () => unsub();
+  }, [canSubscribe, activeOrgId, estimatesSyncEnabled, listenerRetryNonce, reportListenerError]);
 
   // One-time safe upload of any locally saved mobile oil drums to Cloud Firestore
   useEffect(() => {
@@ -1791,16 +1907,15 @@ export default function App() {
     showToast,
   ]);
 
-  // Role-gated subscriptions: Audit Logs (Store Operators & Admins, strictly scoped to activeOrgId)
+  // Role-gated subscriptions: Audit Logs (deferred until Movements/Audit Logs view is opened, then latched)
   useEffect(() => {
-    if (!canSubscribe || !canOperate || activeOrgId.length < 3) {
-      setAuditLogs([]);
+    if (!canSubscribe || !canOperate || activeOrgId.length < 3 || !auditLogsSyncEnabled) {
       return;
     }
 
     const orgId = activeOrgId;
     const unsub = onSnapshot(
-      query(collection(db, 'auditLogs'), where('workspaceId', '==', orgId)),
+      query(collection(db, 'auditLogs'), where('workspaceId', '==', orgId), limit(500)),
       (snap) => {
         const list: AuditLog[] = snap.docs
           .map((d) => {
@@ -1826,19 +1941,31 @@ export default function App() {
     );
 
     return () => unsub();
-  }, [canSubscribe, canOperate, activeOrgId, listenerRetryNonce, reportListenerError]);
+  }, [
+    canSubscribe,
+    canOperate,
+    activeOrgId,
+    auditLogsSyncEnabled,
+    listenerRetryNonce,
+    reportListenerError,
+  ]);
 
-  // Role-gated subscriptions: Users list
-  // - PLATFORM_OWNER: lists all users (to compute per-store user counts & manage owner store)
-  // - STORE_ADMIN: strictly lists only users inside their own organizationId
+  // Role-gated subscriptions: Users list (deferred to Users / Platform views; Owner gets lightweight pending query elsewhere)
   useEffect(() => {
     if (!canSubscribe || !isAdmin || activeOrgId.length < 3) {
       setUsers([]);
       return;
     }
 
+    const needFullUsersList = activeSection === 'users' || activeSection === 'platform';
+    if (!needFullUsersList && !isPlatformOwner) {
+      return;
+    }
+
     const usersQuery = isPlatformOwner
-      ? collection(db, 'users')
+      ? needFullUsersList
+        ? collection(db, 'users')
+        : query(collection(db, 'users'), where('active', '==', false), limit(100))
       : query(collection(db, 'users'), where('organizationId', '==', activeOrgId));
 
     const unsub = onSnapshot(
@@ -1892,10 +2019,10 @@ export default function App() {
     );
 
     return () => unsub();
-  }, [canSubscribe, isAdmin, isPlatformOwner, activeOrgId, listenerRetryNonce, reportListenerError]);
+  }, [canSubscribe, isAdmin, isPlatformOwner, activeOrgId, activeSection, listenerRetryNonce, reportListenerError]);
 
-  // Platform Owner exclusive subscriptions: organizations, storeRegistrations, platformAuditLogs
-  // (Never queries customer inventory collections!)
+  // Platform Owner exclusive subscriptions: organizations & platformAuditLogs deferred to Platform tab;
+  // only PENDING storeRegistrations are subscribed outside Platform tab for the notification badge.
   useEffect(() => {
     if (!canSubscribe || !isPlatformOwner) {
       setOrganizations([]);
@@ -1905,23 +2032,43 @@ export default function App() {
     }
 
     const unsubs: Array<() => void> = [];
+    const onPlatformTab = activeSection === 'platform';
+
+    if (onPlatformTab) {
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'organizations'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => mapOrganizationDoc(d.id, d.data() as Record<string, unknown>))
+              .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+            setOrganizations(list);
+          },
+          (err) => reportListenerError(err, OperationType.LIST, 'organizations')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'platformAuditLogs'), limit(300)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => mapPlatformAuditLogDoc(d.id, d.data() as Record<string, unknown>))
+              .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+            setPlatformAuditLogs(list);
+          },
+          (err) => reportListenerError(err, OperationType.LIST, 'platformAuditLogs')
+        )
+      );
+    }
+
+    const regQuery = onPlatformTab
+      ? collection(db, 'storeRegistrations')
+      : query(collection(db, 'storeRegistrations'), where('status', '==', 'PENDING'), limit(100));
 
     unsubs.push(
       onSnapshot(
-        collection(db, 'organizations'),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => mapOrganizationDoc(d.id, d.data() as Record<string, unknown>))
-            .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-          setOrganizations(list);
-        },
-        (err) => reportListenerError(err, OperationType.LIST, 'organizations')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        collection(db, 'storeRegistrations'),
+        regQuery,
         (snap) => {
           const list = snap.docs
             .map((d) => mapStoreRegistrationDoc(d.id, d.data() as Record<string, unknown>))
@@ -1932,23 +2079,10 @@ export default function App() {
       )
     );
 
-    unsubs.push(
-      onSnapshot(
-        collection(db, 'platformAuditLogs'),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => mapPlatformAuditLogDoc(d.id, d.data() as Record<string, unknown>))
-            .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-          setPlatformAuditLogs(list);
-        },
-        (err) => reportListenerError(err, OperationType.LIST, 'platformAuditLogs')
-      )
-    );
-
     return () => {
       for (const unsub of unsubs) unsub();
     };
-  }, [canSubscribe, isPlatformOwner, listenerRetryNonce, reportListenerError]);
+  }, [canSubscribe, isPlatformOwner, activeSection, listenerRetryNonce, reportListenerError]);
 
   const pendingStoresCount = useMemo(
     () =>
@@ -3380,6 +3514,8 @@ export default function App() {
         pwaUpdateAvailable={pwaUpdateAvailable}
         onApplyPwaUpdate={handleApplyPwaUpdate}
         onDismissPwaUpdate={handleDismissPwaUpdate}
+        quotaExceeded={quotaExceeded && !quotaBannerDismissed}
+        onDismissQuotaNotice={() => setQuotaBannerDismissed(true)}
       >
         <Suspense
           fallback={

@@ -52,7 +52,7 @@ function createFirestoreInstance(): Firestore {
   const isBrowser = typeof window !== 'undefined';
   const transportSettings = isBrowser
     ? {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
       }
     : {};
 
@@ -216,6 +216,19 @@ export interface FirestoreErrorInfo {
       email?: string | null;
     }[];
   };
+}
+
+export const FIRESTORE_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
+export const FIRESTORE_PRICING_URL = 'https://firebase.google.com/pricing#cloud-firestore';
+
+export function isFirestoreQuotaExceededError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '').toLowerCase()
+      : '';
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (code === 'resource-exhausted') return true;
+  return /quota\s*(limit\s*)?exceeded|free daily .* units|free tier database/i.test(message);
 }
 
 export function handleFirestoreError(
