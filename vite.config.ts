@@ -5,8 +5,31 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { handleD1ApiRequest } from './src/api/d1Router.mjs';
+import { createNodeSqliteAdapter } from './src/api/nodeSqliteAdapter.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+let devDb: ReturnType<typeof createNodeSqliteAdapter> | null = null;
+let cachedProjectId = '';
+
+function getDevDb() {
+  if (!devDb) {
+    devDb = createNodeSqliteAdapter(path.resolve(__dirname, '.data/rackstock.sqlite'));
+  }
+  return devDb;
+}
+
+function getFirebaseProjectId(): string {
+  if (cachedProjectId) return cachedProjectId;
+  try {
+    const raw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf-8');
+    const parsed = JSON.parse(raw) as { projectId?: string };
+    cachedProjectId = String(parsed.projectId || 'instant-badge-94cnq');
+  } catch {
+    cachedProjectId = 'instant-badge-94cnq';
+  }
+  return cachedProjectId;
+}
 
 export default defineConfig(() => {
   return {
@@ -16,8 +39,53 @@ export default defineConfig(() => {
         apply: 'serve',
         enforce: 'pre',
         configureServer(server) {
-          server.middlewares.use((req, res, next) => {
+          server.middlewares.use(async (req, res, next) => {
             const url = req.url?.split('?')[0];
+            if (url?.startsWith('/api/')) {
+              try {
+                const method = (req.method || 'GET').toUpperCase();
+                const chunks: Buffer[] = [];
+                if (method !== 'GET' && method !== 'HEAD') {
+                  for await (const chunk of req) {
+                    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+                  }
+                }
+                const headers = new Headers();
+                for (const [k, v] of Object.entries(req.headers)) {
+                  if (v === undefined) continue;
+                  if (Array.isArray(v)) {
+                    for (const item of v) headers.append(k, item);
+                  } else {
+                    headers.set(k, v);
+                  }
+                }
+                const origin = `http://${req.headers.host || 'localhost:3000'}`;
+                const webReq = new Request(`${origin}${req.url}`, {
+                  method,
+                  headers,
+                  ...(method !== 'GET' && method !== 'HEAD' && chunks.length > 0
+                    ? { body: new Uint8Array(Buffer.concat(chunks)) }
+                    : {}),
+                });
+                const apiRes = await handleD1ApiRequest(webReq, getDevDb(), {
+                  projectId: getFirebaseProjectId(),
+                });
+                res.statusCode = apiRes.status;
+                apiRes.headers.forEach((value, key) => {
+                  res.setHeader(key, value);
+                });
+                const buf = Buffer.from(await apiRes.arrayBuffer());
+                res.end(buf);
+              } catch (err) {
+                console.error('[Vite D1 Dev API Error]', err);
+                if (!res.headersSent) {
+                  res.statusCode = 500;
+                  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                }
+                res.end(JSON.stringify({ ok: false, code: 'INTERNAL_ERROR', message: 'Dev API error.' }));
+              }
+              return;
+            }
             if (url === '/@vite-plugin-pwa/pwa-entry-point-loaded') {
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/javascript; charset=utf-8');

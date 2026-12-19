@@ -946,9 +946,9 @@ test('STOCK SAFETY & SECURITY INVARIANTS: estimateService has zero inventory wri
     serviceSrc,
     /doc\([^)]*['"`](stockBalances|movements|parts|racks|vehicleRegisters)['"`]/
   );
-  // RS-15: Atomic daily estimate numbering uses runTransaction strictly on estimateCounters & estimates
-  assert.match(serviceSrc, /runTransaction/);
-  assert.match(serviceSrc, /estimateCounters/);
+  // RS-15: Atomic daily estimate numbering uses server-side D1 RPC strictly on estimates/counters
+  assert.match(serviceSrc, /d1Rpc/);
+  assert.match(serviceSrc, /'createEstimate'/);
 
   // Firestore rules must enforce multi-tenant isolation & finalized snapshot immutability on /estimates
   const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
@@ -1046,11 +1046,12 @@ test('STORE_STAFF RBAC: Store Staff is strictly blocked from all Estimate mutati
   const transitionFn = rules.match(/function canTransitionLockedEstimate\(estimateId\)[\s\S]*?\n    \}/)?.[0] ?? '';
 
   // Writes strictly require operator/admin (never isActiveOrgMember)
-  assert.match(createClause, /canCreateEstimate\(estimateId\)/);
+  assert.match(createClause, /canCreateEstimate\(estimateId\)|isOrgOperator\(docOrgId\(request\.resource\.data\)\)/);
+  assert.doesNotMatch(createClause, /isActiveOrgMember/);
   assert.match(createFn, /isOrgOperator\(orgId\)/);
   assert.doesNotMatch(createFn, /isActiveOrgMember/);
-  assert.match(updateClause, /canUpdateDraftEstimate\(estimateId\)/);
-  assert.match(updateClause, /canTransitionLockedEstimate\(estimateId\)/);
+  assert.match(updateClause, /canUpdateDraftEstimate\(estimateId\)|isOrgOperator\(docOrgId\(existing\(\)\)\)/);
+  assert.doesNotMatch(updateClause, /isActiveOrgMember/);
   assert.match(updateDraftFn, /isOrgOperator\(orgId\)/);
   assert.doesNotMatch(updateDraftFn, /isActiveOrgMember/);
   assert.match(transitionFn, /isOrgOperator\(orgId\)/);

@@ -12,16 +12,6 @@ import {
   signOut as firebaseSignOut,
   updateProfile,
 } from 'firebase/auth';
-import {
-  doc,
-  enableNetwork,
-  getDocFromServer,
-  getFirestore,
-  initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
-} from 'firebase/firestore';
-import type { Firestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 function canUseBrowserStorage(): boolean {
@@ -36,57 +26,8 @@ function canUseBrowserStorage(): boolean {
   }
 }
 
-function canUseIndexedDb(): boolean {
-  try {
-    return typeof indexedDB !== 'undefined' && indexedDB !== null;
-  } catch {
-    return false;
-  }
-}
-
 const app = initializeApp(firebaseConfig);
 const storageAccessible = canUseBrowserStorage();
-const idbAccessible = canUseIndexedDb();
-
-function createFirestoreInstance(): Firestore {
-  const isBrowser = typeof window !== 'undefined';
-  const transportSettings = isBrowser
-    ? {
-        experimentalForceLongPolling: true,
-      }
-    : {};
-
-  if (isBrowser && storageAccessible && idbAccessible) {
-    try {
-      return initializeFirestore(
-        app,
-        {
-          localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
-          }),
-          ...transportSettings,
-        },
-        firebaseConfig.firestoreDatabaseId
-      );
-    } catch {
-      // Fall back cleanly to in-memory Firestore cache when persistent cache is unsupported
-    }
-  }
-
-  try {
-    return initializeFirestore(
-      app,
-      {
-        ...transportSettings,
-      },
-      firebaseConfig.firestoreDatabaseId
-    );
-  } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  }
-}
-
-export const db = createFirestoreInstance();
 
 function createAuthInstance() {
   if (typeof window !== 'undefined') {
@@ -201,23 +142,6 @@ export enum OperationType {
   WRITE = 'write',
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
-}
-
 export const FIRESTORE_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
 export const FIRESTORE_PRICING_URL = 'https://firebase.google.com/pricing#cloud-firestore';
 
@@ -230,85 +154,3 @@ export function isFirestoreQuotaExceededError(error: unknown): boolean {
   if (code === 'resource-exhausted') return true;
   return /quota\s*(limit\s*)?exceeded|free daily .* units|free tier database/i.test(message);
 }
-
-export function handleFirestoreError(
-  error: unknown,
-  operationType: OperationType,
-  path: string | null
-): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
-}
-
-let connectionTested = false;
-
-async function testConnection(): Promise<void> {
-  if (connectionTested) return;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return;
-  }
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-    return;
-  }
-  try {
-    await auth.authStateReady().catch(() => {});
-    if (!auth.currentUser) {
-      return;
-    }
-    connectionTested = true;
-    await getDocFromServer(doc(db, 'test', 'connection')).catch(() => {});
-  } catch {
-    // Non-fatal background connectivity check
-  }
-}
-
-if (typeof window !== 'undefined') {
-  let sawOffline = typeof navigator !== 'undefined' ? !navigator.onLine : false;
-
-  window.addEventListener('offline', () => {
-    sawOffline = true;
-  });
-
-  window.addEventListener('online', () => {
-    sawOffline = false;
-    void enableNetwork(db)
-      .then(() => testConnection())
-      .catch(() => {});
-  });
-
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => {
-      if (
-        document.visibilityState === 'visible' &&
-        (typeof navigator === 'undefined' || navigator.onLine)
-      ) {
-        if (sawOffline) {
-          sawOffline = false;
-          void enableNetwork(db).catch(() => {});
-        }
-        if (!connectionTested) {
-          void testConnection();
-        }
-      }
-    });
-  }
-}
-
-void testConnection();

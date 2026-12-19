@@ -1,9 +1,14 @@
+import firebaseConfig from '../firebase-applet-config.json';
+import { handleD1ApiRequest } from './api/d1Router.mjs';
+
 export interface WorkerAssetBinding {
   fetch(request: Request): Promise<Response>;
 }
 
 export interface WorkerEnv {
   ASSETS: WorkerAssetBinding;
+  DB?: unknown;
+  FIREBASE_PROJECT_ID?: string;
 }
 
 const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
@@ -45,6 +50,12 @@ RackStock is an offline-capable Progressive Web App (PWA) for automotive dealers
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname.startsWith('/api/')) {
+      return handleD1ApiRequest(request, env.DB, {
+        projectId: env.FIREBASE_PROJECT_ID || firebaseConfig.projectId,
+      });
+    }
 
     if (url.pathname === '/sitemap.xml') {
       return new Response(SITEMAP_XML, {

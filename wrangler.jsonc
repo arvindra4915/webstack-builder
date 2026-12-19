@@ -2,11 +2,19 @@
   "name": "webstack-builder",
   "main": "src/worker.ts",
   "compatibility_date": "2025-12-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "rackstock-db",
+      "database_id": "8e3b77d3-4732-413a-8faf-f3ecd2b98527"
+    }
+  ],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": [
+      "/api/*",
       "/sitemap.xml",
       "/robots.txt",
       "/llms.txt",

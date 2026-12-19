@@ -2,6 +2,8 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { handleD1ApiRequest } from './src/api/d1Router.mjs';
+import { createNodeSqliteAdapter } from './src/api/nodeSqliteAdapter.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,11 +14,68 @@ const HOST = '0.0.0.0';
 const distDir = path.resolve(__dirname, 'dist');
 const indexHtmlPath = path.join(distDir, 'index.html');
 
+let sqliteDb = null;
+function getNodeDb() {
+  if (!sqliteDb) {
+    sqliteDb = createNodeSqliteAdapter(
+      process.env.SQLITE_DB_PATH || path.resolve(__dirname, '.data/rackstock.sqlite')
+    );
+  }
+  return sqliteDb;
+}
+
+function getFirebaseProjectId() {
+  if (process.env.FIREBASE_PROJECT_ID) return process.env.FIREBASE_PROJECT_ID;
+  try {
+    const raw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf-8');
+    const parsed = JSON.parse(raw);
+    return String(parsed.projectId || 'instant-badge-94cnq');
+  } catch {
+    return 'instant-badge-94cnq';
+  }
+}
+
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
 // Lightweight health check for Cloud Run startup/liveness probes
 app.get('/healthz', (_req, res) => {
   res.status(200).json({ ok: true });
+});
+
+app.use('/api', express.raw({ type: '*/*', limit: '5mb' }), async (req, res) => {
+  try {
+    const method = (req.method || 'GET').toUpperCase();
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (v === undefined) continue;
+      if (Array.isArray(v)) {
+        for (const item of v) headers.append(k, item);
+      } else {
+        headers.set(k, v);
+      }
+    }
+    const origin = `http://${req.headers.host || `127.0.0.1:${PORT}`}`;
+    const hasBody = method !== 'GET' && method !== 'HEAD' && Buffer.isBuffer(req.body) && req.body.length > 0;
+    const webReq = new Request(`${origin}${req.originalUrl}`, {
+      method,
+      headers,
+      ...(hasBody ? { body: new Uint8Array(req.body) } : {}),
+    });
+    const apiRes = await handleD1ApiRequest(webReq, getNodeDb(), {
+      projectId: getFirebaseProjectId(),
+    });
+    res.status(apiRes.status);
+    apiRes.headers.forEach((value, key) => {
+      res.setHeader(key, value);
+    });
+    res.send(Buffer.from(await apiRes.arrayBuffer()));
+  } catch (err) {
+    console.error('[Node D1 API Error]', err);
+    if (!res.headersSent) {
+      res.status(500).json({ ok: false, code: 'INTERNAL_ERROR', message: 'Internal API error.' });
+    }
+  }
 });
 
 // Serve sitemap.xml explicitly BEFORE static middleware with correct XML content type

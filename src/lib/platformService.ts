@@ -1,18 +1,4 @@
 import {
-  Timestamp,
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  query,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
-import {
   OWNER_ORGANIZATION_ID,
   isPlatformOwnerEmail,
   normalizeUserRole,
@@ -27,14 +13,8 @@ import type {
   ThemeMode,
   UserProfile,
 } from '../types/rackstock.ts';
-import { OperationType, db, handleFirestoreError } from './firebase.ts';
-import {
-  BusinessRuleError,
-  getSettingsDocId,
-  makeIdempotencyKey,
-  timestampToIso,
-  writeAuditLog,
-} from './inventoryService.ts';
+import { d1AuthPost, d1Rpc } from './d1Client.ts';
+import { BusinessRuleError, timestampToIso } from './inventoryService.ts';
 
 /**
  * Generates a compact, URL-safe, globally unique organizationId (e.g. `org_sharma_k7p9m2`)
@@ -54,31 +34,14 @@ export function generateOrganizationId(storeName: string): string {
 }
 
 export async function writePlatformAuditLog(
-  actor: UserProfile,
-  action: string,
-  entityType: string,
-  entityId: string,
-  targetOrgId: string,
-  summary: string
+  _actor: UserProfile,
+  _action: string,
+  _entityType: string,
+  _entityId: string,
+  _targetOrgId: string,
+  _summary: string
 ): Promise<void> {
-  if (actor.role !== 'PLATFORM_OWNER' && actor.role !== 'STORE_ADMIN') return;
-  const logId = makeIdempotencyKey('paudit');
-  const path = `platformAuditLogs/${logId}`;
-  try {
-    await setDoc(doc(db, 'platformAuditLogs', logId), {
-      action: action.slice(0, 60),
-      entityType: entityType.slice(0, 40),
-      entityId: entityId.slice(0, 128),
-      targetOrgId: targetOrgId.slice(0, 80),
-      summary: summary.slice(0, 300),
-      actorUid: actor.uid,
-      actorName: actor.displayName.slice(0, 120),
-      actorRole: actor.role,
-      createdAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
+  // Server-side RPC handlers write immutable platform audit logs atomically in D1.
 }
 
 export interface StoreRegistrationInput {
@@ -93,10 +56,7 @@ export interface StoreRegistrationInput {
 }
 
 /**
- * Submits a new customer store registration request in PENDING state.
- * Atomically creates `/storeRegistrations/{uid}` (status: PENDING) and `/users/{uid}`
- * (inactive, accountStatus: PENDING, organizationId: '').
- * Prevents duplicate registrations for the same Firebase Auth account.
+ * Submits a new customer store registration request in PENDING state via Cloudflare D1 API.
  */
 export async function submitStoreRegistrationRequest(
   input: StoreRegistrationInput
@@ -129,63 +89,19 @@ export async function submitStoreRegistrationRequest(
     );
   }
 
-  const regRef = doc(db, 'storeRegistrations', input.uid);
-  const userRef = doc(db, 'users', input.uid);
-
-  try {
-    const existingReg = await getDoc(regRef);
-    if (existingReg.exists()) {
-      throw new BusinessRuleError(
-        'INVALID_INPUT',
-        'A store registration request already exists for this account.'
-      );
-    }
-
-    const batch = writeBatch(db);
-    batch.set(regRef, {
-      uid: input.uid,
-      storeName,
-      adminName,
-      mobile,
-      email,
-      address,
-      status: 'PENDING',
-      organizationId: '',
-      reviewedByUid: '',
-      reviewedByName: '',
-      rejectionReason: '',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    batch.set(userRef, {
-      uid: input.uid,
-      email,
-      displayName: adminName,
-      mobile,
-      role: 'STORE_STAFF',
-      organizationId: '',
-      active: false,
-      accountStatus: 'PENDING',
-      approvalStatus: 'pending',
-      language: input.language,
-      theme: input.theme,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    await batch.commit();
-  } catch (error) {
-    if (error instanceof BusinessRuleError) throw error;
-    handleFirestoreError(error, OperationType.CREATE, `storeRegistrations/${input.uid}`);
-  }
+  await d1AuthPost('/api/auth/register-store', {
+    storeName,
+    adminName,
+    mobile,
+    email,
+    address,
+    language: input.language,
+    theme: input.theme,
+  });
 }
 
 /**
  * PLATFORM_OWNER-only atomic approval of a PENDING customer store registration.
- * Creates exactly one unique `organizationId`, `/organizations/{orgId}`, `/settings/{orgId}`,
- * activates `/users/{uid}` as `STORE_ADMIN` bound to that `organizationId`, marks the
- * registration `APPROVED`, and writes an immutable `/platformAuditLogs` entry.
  */
 export async function approveStoreRegistration(
   owner: UserProfile,
@@ -195,140 +111,15 @@ export async function approveStoreRegistration(
     throw new BusinessRuleError('INVALID_INPUT', 'Only Platform Owner can approve stores.');
   }
 
-  const orgId = generateOrganizationId(request.storeName);
-  const auditId = makeIdempotencyKey('paudit');
-  const regRef = doc(db, 'storeRegistrations', request.uid);
-  const userRef = doc(db, 'users', request.uid);
-  const orgRef = doc(db, 'organizations', orgId);
-  const settingsRef = doc(db, 'settings', getSettingsDocId(orgId));
-  const auditRef = doc(db, 'platformAuditLogs', auditId);
-
-  try {
-    let resolvedOrgId = orgId;
-
-    await runTransaction(db, async (tx) => {
-      const [regSnap, userSnap, existingOrgSnap] = await Promise.all([
-        tx.get(regRef),
-        tx.get(userRef),
-        tx.get(orgRef),
-      ]);
-
-      if (!regSnap.exists()) {
-        throw new BusinessRuleError('INVALID_INPUT', 'Registration request was not found.');
-      }
-      const regData = regSnap.data();
-      if (regData.status === 'APPROVED') {
-        throw new BusinessRuleError(
-          'INVALID_INPUT',
-          `This store registration was already approved (Org ID: ${String(regData.organizationId)}).`
-        );
-      }
-      if (existingOrgSnap.exists()) {
-        throw new BusinessRuleError(
-          'INVALID_INPUT',
-          'Organization ID collision detected. Please retry approval.'
-        );
-      }
-
-      const storeName = String(regData.storeName ?? request.storeName).slice(0, 120);
-      const adminName = String(regData.adminName ?? request.adminName).slice(0, 120);
-      const adminEmail = String(regData.email ?? request.email).slice(0, 200);
-      const mobile = String(regData.mobile ?? request.mobile).slice(0, 30);
-      const address = String(regData.address ?? request.address).slice(0, 300);
-
-      // 1. Create independent Store Organization
-      tx.set(orgRef, {
-        organizationId: resolvedOrgId,
-        storeName,
-        adminUid: request.uid,
-        adminName,
-        adminEmail,
-        mobile,
-        address,
-        status: 'ACTIVE',
-        isOwnerStore: false,
-        supportAccessGranted: false,
-        supportAccessExpiresAt: null,
-        approvedByUid: owner.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      // 2. Initialize isolated Store Settings document
-      tx.set(settingsRef, {
-        workspaceId: resolvedOrgId,
-        organizationId: resolvedOrgId,
-        organizationName: storeName,
-        warehouseCode: 'WH-01',
-        defaultMinStock: 5,
-        lowStockAlertPercent: 20,
-        updatedBy: owner.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      // 3. Activate customer account as STORE_ADMIN of the new organizationId
-      if (userSnap.exists()) {
-        tx.update(userRef, {
-          displayName: adminName,
-          mobile,
-          role: 'STORE_ADMIN',
-          organizationId: resolvedOrgId,
-          active: true,
-          accountStatus: 'ACTIVE',
-          approvalStatus: 'approved',
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        tx.set(userRef, {
-          uid: request.uid,
-          email: adminEmail,
-          displayName: adminName,
-          mobile,
-          role: 'STORE_ADMIN',
-          organizationId: resolvedOrgId,
-          active: true,
-          accountStatus: 'ACTIVE',
-          approvalStatus: 'approved',
-          language: 'en',
-          theme: 'system',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      // 4. Mark Store Registration APPROVED (terminal state locked in Firestore rules)
-      tx.update(regRef, {
-        status: 'APPROVED',
-        organizationId: resolvedOrgId,
-        reviewedByUid: owner.uid,
-        reviewedByName: owner.displayName.slice(0, 120),
-        rejectionReason: '',
-        updatedAt: serverTimestamp(),
-      });
-
-      // 5. Append immutable platform audit entry
-      tx.set(auditRef, {
-        action: 'STORE_APPROVED',
-        entityType: 'organization',
-        entityId: resolvedOrgId,
-        targetOrgId: resolvedOrgId,
-        summary: `Approved store "${storeName}" (${adminEmail}) with orgId ${resolvedOrgId}`.slice(
-          0,
-          300
-        ),
-        actorUid: owner.uid,
-        actorName: owner.displayName.slice(0, 120),
-        actorRole: 'PLATFORM_OWNER',
-        createdAt: serverTimestamp(),
-      });
-    });
-
-    return { organizationId: resolvedOrgId };
-  } catch (error) {
-    if (error instanceof BusinessRuleError) throw error;
-    handleFirestoreError(error, OperationType.WRITE, `storeRegistrations/${request.uid}`);
-  }
+  const res = await d1Rpc<{ organizationId: string }>('approveStoreRegistration', {
+    uid: request.uid,
+    storeName: request.storeName,
+    adminName: request.adminName,
+    email: request.email,
+    mobile: request.mobile,
+    address: request.address,
+  });
+  return { organizationId: res.organizationId };
 }
 
 /**
@@ -343,68 +134,14 @@ export async function rejectStoreRegistration(
     throw new BusinessRuleError('INVALID_INPUT', 'Only Platform Owner can reject stores.');
   }
 
-  const cleanedReason = rejectionReason.trim().slice(0, 300);
-  const auditId = makeIdempotencyKey('paudit');
-  const regRef = doc(db, 'storeRegistrations', request.uid);
-  const userRef = doc(db, 'users', request.uid);
-  const auditRef = doc(db, 'platformAuditLogs', auditId);
-
-  try {
-    await runTransaction(db, async (tx) => {
-      const [regSnap, userSnap] = await Promise.all([tx.get(regRef), tx.get(userRef)]);
-      if (!regSnap.exists()) {
-        throw new BusinessRuleError('INVALID_INPUT', 'Registration request not found.');
-      }
-      if (regSnap.data().status === 'APPROVED') {
-        throw new BusinessRuleError(
-          'INVALID_INPUT',
-          'Cannot reject an already approved store. Suspend the store instead.'
-        );
-      }
-
-      tx.update(regRef, {
-        status: 'REJECTED',
-        organizationId: '',
-        reviewedByUid: owner.uid,
-        reviewedByName: owner.displayName.slice(0, 120),
-        rejectionReason: cleanedReason,
-        updatedAt: serverTimestamp(),
-      });
-
-      if (userSnap.exists()) {
-        tx.update(userRef, {
-          active: false,
-          accountStatus: 'REJECTED',
-          approvalStatus: 'rejected',
-          organizationId: '',
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      tx.set(auditRef, {
-        action: 'STORE_REJECTED',
-        entityType: 'storeRegistration',
-        entityId: request.uid,
-        targetOrgId: '',
-        summary: `Rejected store registration "${request.storeName}" (${request.email})${cleanedReason ? `: ${cleanedReason}` : ''}`.slice(
-          0,
-          300
-        ),
-        actorUid: owner.uid,
-        actorName: owner.displayName.slice(0, 120),
-        actorRole: 'PLATFORM_OWNER',
-        createdAt: serverTimestamp(),
-      });
-    });
-  } catch (error) {
-    if (error instanceof BusinessRuleError) throw error;
-    handleFirestoreError(error, OperationType.UPDATE, `storeRegistrations/${request.uid}`);
-  }
+  await d1Rpc('rejectStoreRegistration', {
+    uid: request.uid,
+    rejectionReason: rejectionReason.trim().slice(0, 300),
+  });
 }
 
 /**
  * PLATFORM_OWNER-only Suspend / Reactivate control for a customer store.
- * Suspending immediately blocks every member of that store at Firestore Rules level.
  */
 export async function setOrganizationStatus(
   owner: UserProfile,
@@ -421,37 +158,10 @@ export async function setOrganizationStatus(
     );
   }
 
-  const orgRef = doc(db, 'organizations', org.organizationId);
-  const auditId = makeIdempotencyKey('paudit');
-  const auditRef = doc(db, 'platformAuditLogs', auditId);
-
-  try {
-    const batch = writeBatch(db);
-    batch.update(orgRef, {
-      status: nextStatus,
-      ...(nextStatus === 'SUSPENDED'
-        ? { supportAccessGranted: false, supportAccessExpiresAt: null }
-        : {}),
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(auditRef, {
-      action: nextStatus === 'SUSPENDED' ? 'STORE_SUSPENDED' : 'STORE_REACTIVATED',
-      entityType: 'organization',
-      entityId: org.organizationId,
-      targetOrgId: org.organizationId,
-      summary: `${nextStatus === 'SUSPENDED' ? 'Suspended' : 'Reactivated'} store "${org.storeName}" (${org.organizationId})`.slice(
-        0,
-        300
-      ),
-      actorUid: owner.uid,
-      actorName: owner.displayName.slice(0, 120),
-      actorRole: 'PLATFORM_OWNER',
-      createdAt: serverTimestamp(),
-    });
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `organizations/${org.organizationId}`);
-  }
+  await d1Rpc('setOrganizationStatus', {
+    organizationId: org.organizationId,
+    status: nextStatus,
+  });
 }
 
 /**
@@ -464,10 +174,7 @@ export async function setStoreSupportAccess(
   grant: boolean,
   durationMinutes = 60
 ): Promise<void> {
-  if (
-    storeAdmin.role !== 'STORE_ADMIN' &&
-    storeAdmin.role !== 'PLATFORM_OWNER'
-  ) {
+  if (storeAdmin.role !== 'STORE_ADMIN' && storeAdmin.role !== 'PLATFORM_OWNER') {
     throw new BusinessRuleError('INVALID_INPUT', 'Store Admin permission required.');
   }
   if (storeAdmin.organizationId !== org.organizationId) {
@@ -477,53 +184,16 @@ export async function setStoreSupportAccess(
     );
   }
 
-  const expiresAt = grant
-    ? Timestamp.fromMillis(Date.now() + Math.max(15, Math.min(240, durationMinutes)) * 60_000)
-    : null;
-  const orgRef = doc(db, 'organizations', org.organizationId);
-
-  try {
-    await updateDoc(orgRef, {
-      supportAccessGranted: grant,
-      supportAccessExpiresAt: expiresAt,
-      updatedAt: serverTimestamp(),
-    });
-
-    const summary = grant
-      ? `Store Admin granted temporary ${durationMinutes}-minute read-only support access for "${org.storeName}"`
-      : `Store Admin revoked support access for "${org.storeName}"`;
-
-    await Promise.all([
-      writePlatformAuditLog(
-        storeAdmin,
-        grant ? 'SUPPORT_ACCESS_GRANTED' : 'SUPPORT_ACCESS_REVOKED',
-        'organization',
-        org.organizationId,
-        org.organizationId,
-        summary
-      ),
-      writeAuditLog(
-        storeAdmin,
-        grant ? 'SUPPORT_ACCESS_GRANTED' : 'SUPPORT_ACCESS_REVOKED',
-        'organization',
-        org.organizationId,
-        summary
-      ),
-    ]);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `organizations/${org.organizationId}`);
-  }
+  await d1Rpc('setStoreSupportAccess', {
+    organizationId: org.organizationId,
+    grant: Boolean(grant),
+    durationMinutes: Math.max(15, Math.min(240, durationMinutes)),
+  });
 }
 
 /**
  * Safe, idempotent, non-destructive migration & integrity verification for the
  * Platform Owner's own existing store (`rackstock-main`).
- *
- * - Creates `/organizations/rackstock-main` if missing (`isOwnerStore: true, status: ACTIVE`).
- * - Upgrades legacy staff profiles (`admin` / `store_executive` / `normal_user` without
- *   an `organizationId`) into `rackstock-main` with canonical roles (`STORE_ADMIN` /
- *   `STORE_MANAGER` / `STORE_STAFF`) without touching pending/rejected registrations.
- * - Never alters any stock balances, racks, parts, movements, or vehicle register rows.
  */
 export async function ensureOwnerOrganizationAndMigrate(
   owner: UserProfile,
@@ -533,129 +203,9 @@ export async function ensureOwnerOrganizationAndMigrate(
     throw new BusinessRuleError('INVALID_INPUT', 'Only Platform Owner can run owner migration.');
   }
 
-  const ownerOrgRef = doc(db, 'organizations', OWNER_ORGANIZATION_ID);
-  let ownerOrgCreated = false;
-  let migratedUsersCount = 0;
-
-  try {
-    const ownerOrgSnap = await getDoc(ownerOrgRef);
-    if (!ownerOrgSnap.exists()) {
-      await setDoc(ownerOrgRef, {
-        organizationId: OWNER_ORGANIZATION_ID,
-        storeName: (existingStoreName?.trim() || 'RackStock Main Store').slice(0, 120),
-        adminUid: owner.uid,
-        adminName: owner.displayName.slice(0, 120),
-        adminEmail: owner.email.slice(0, 200),
-        mobile: (owner.mobile ?? '').slice(0, 30),
-        address: 'Primary Owner Warehouse',
-        status: 'ACTIVE',
-        isOwnerStore: true,
-        supportAccessGranted: false,
-        supportAccessExpiresAt: null,
-        approvedByUid: owner.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      ownerOrgCreated = true;
-    }
-
-    // Migrate legacy user profiles belonging to the owner's original workspace
-    const usersSnap = await getDocs(collection(db, 'users'));
-    let batch = writeBatch(db);
-    let batchOps = 0;
-
-    for (const d of usersSnap.docs) {
-      const data = d.data();
-      const rawRole = String(data.role ?? '');
-      const rawOrgId = String(data.organizationId ?? '').trim();
-      const rawApproval = String(data.approvalStatus ?? '');
-      const email = String(data.email ?? '');
-      const isPendingOrRejected = rawApproval === 'pending' || rawApproval === 'rejected';
-
-      // Skip accounts that already belong to a customer store or are pending/rejected customer applicants
-      if (rawOrgId && rawOrgId !== OWNER_ORGANIZATION_ID) continue;
-      if (!rawOrgId && isPendingOrRejected && !isPlatformOwnerEmail(email)) continue;
-
-      const canonicalRole = normalizeUserRole(rawRole, email);
-      const isActive = data.active !== false;
-      const canonicalAccountStatus = isActive ? 'ACTIVE' : 'DEACTIVATED';
-      const needsUpdate =
-        rawOrgId !== OWNER_ORGANIZATION_ID ||
-        rawRole !== canonicalRole ||
-        String(data.accountStatus ?? '') !== canonicalAccountStatus;
-
-      if (needsUpdate) {
-        batch.update(d.ref, {
-          role: canonicalRole,
-          organizationId: OWNER_ORGANIZATION_ID,
-          accountStatus: canonicalAccountStatus,
-          approvalStatus: 'approved',
-          updatedAt: serverTimestamp(),
-        });
-        migratedUsersCount += 1;
-        batchOps += 1;
-        if (batchOps >= 350) {
-          await batch.commit();
-          batch = writeBatch(db);
-          batchOps = 0;
-        }
-      }
-    }
-
-    if (batchOps > 0) {
-      await batch.commit();
-    }
-
-    // Verify existing owner store inventory counts & total balance checksum (read-only)
-    const [partsSnap, racksSnap, balancesSnap, movementsSnap, vehicleSnap] = await Promise.all([
-      getDocs(query(collection(db, 'parts'), where('workspaceId', '==', OWNER_ORGANIZATION_ID))),
-      getDocs(query(collection(db, 'racks'), where('workspaceId', '==', OWNER_ORGANIZATION_ID))),
-      getDocs(
-        query(collection(db, 'stockBalances'), where('workspaceId', '==', OWNER_ORGANIZATION_ID))
-      ),
-      getDocs(
-        query(collection(db, 'movements'), where('workspaceId', '==', OWNER_ORGANIZATION_ID))
-      ),
-      getDocs(
-        query(collection(db, 'vehicleRegisters'), where('workspaceId', '==', OWNER_ORGANIZATION_ID))
-      ),
-    ]);
-
-    const totalUnitsInStock = balancesSnap.docs.reduce(
-      (sum, docSnap) => sum + (Number(docSnap.data().currentBalance) || 0),
-      0
-    );
-
-    const report: OwnerMigrationReport = {
-      ownerOrganizationId: OWNER_ORGANIZATION_ID,
-      ownerOrgCreated,
-      migratedUsersCount,
-      verifiedCounts: {
-        parts: partsSnap.size,
-        racks: racksSnap.size,
-        stockBalances: balancesSnap.size,
-        totalUnitsInStock,
-        movements: movementsSnap.size,
-        vehicleRegisters: vehicleSnap.size,
-      },
-      completedAt: new Date().toISOString(),
-    };
-
-    if (ownerOrgCreated || migratedUsersCount > 0) {
-      await writePlatformAuditLog(
-        owner,
-        'OWNER_ORG_MIGRATED',
-        'organization',
-        OWNER_ORGANIZATION_ID,
-        OWNER_ORGANIZATION_ID,
-        `Migrated owner org (${migratedUsersCount} user(s)); verified ${partsSnap.size} parts, ${balancesSnap.size} balances (${totalUnitsInStock} units)`
-      );
-    }
-
-    return report;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `organizations/${OWNER_ORGANIZATION_ID}`);
-  }
+  return await d1Rpc<OwnerMigrationReport>('ensureOwnerOrganizationAndMigrate', {
+    existingStoreName: existingStoreName?.trim() || '',
+  });
 }
 
 export function mapOrganizationDoc(id: string, data: Record<string, unknown>): Organization {

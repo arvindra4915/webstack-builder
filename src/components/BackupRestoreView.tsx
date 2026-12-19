@@ -40,6 +40,8 @@ interface BackupRestoreViewProps {
   settings: WorkspaceSettings | null;
   backupStatus?: BackupTrackerState;
   saving: boolean;
+  hasRecoverableLocalCache?: boolean;
+  onSyncCachedDataToCloud?: () => Promise<void>;
   onExportBackupLogged: () => Promise<void>;
   onRestoreBackup: (snapshot: BackupSnapshot) => Promise<void>;
 }
@@ -59,6 +61,8 @@ export function BackupRestoreView({
   settings,
   backupStatus,
   saving,
+  hasRecoverableLocalCache = false,
+  onSyncCachedDataToCloud,
   onExportBackupLogged,
   onRestoreBackup,
 }: BackupRestoreViewProps) {
@@ -196,6 +200,40 @@ export function BackupRestoreView({
           </div>
         )}
       </div>
+
+      {hasRecoverableLocalCache && onSyncCachedDataToCloud && (
+        <section className="rs-reveal rs-surface border-amber-300 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/40 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-sm sm:text-base font-display font-semibold text-amber-950 dark:text-amber-200">
+              {language === 'hi'
+                ? 'इस डिवाइस पर लोकल कैश डेटा मिला (क्लाउड डेटाबेस खाली है)'
+                : 'Recoverable Local Device Data Found (Cloud Database Is Empty)'}
+            </h2>
+            <p className="text-xs sm:text-sm text-amber-900/90 dark:text-amber-300 leading-relaxed">
+              {language === 'hi'
+                ? `${parts.length} पार्ट्स, ${racks.length} रैक, ${balances.length} स्टॉक बैलेंस और ${vehicleEntries.length} जॉब कार्ड इस डिवाइस पर सुरक्षित हैं। इन्हें एक क्लिक में नए Cloudflare D1 क्लाउड पर अपलोड करें।`
+                : `Found ${parts.length} parts, ${racks.length} racks, ${balances.length} stock balances, and ${vehicleEntries.length} job cards cached on this device. Upload them directly to your new Cloudflare D1 cloud database.`}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void onSyncCachedDataToCloud()}
+            className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <Upload className="w-4 h-4" aria-hidden="true" />
+            <span>
+              {saving
+                ? language === 'hi'
+                  ? 'अपलोड हो रहा है...'
+                  : 'Syncing to Cloud...'
+                : language === 'hi'
+                  ? 'लोकल डेटा क्लाउड पर सिंक करें'
+                  : 'Sync Cached Data to Cloud'}
+            </span>
+          </button>
+        </section>
+      )}
 
       <div className="rs-reveal rs-stagger-1 grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="rs-card-interactive rounded-2xl p-6 flex flex-col justify-between gap-5">

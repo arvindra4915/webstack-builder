@@ -1,11 +1,3 @@
-import {
-  deleteDoc,
-  doc,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
 import { getIstDateIso } from './dateUtils.ts';
 import type {
   Estimate,
@@ -16,15 +8,14 @@ import type {
   EstimateStatus,
   UserProfile,
 } from '../types/rackstock.ts';
+import { d1Rpc } from './d1Client.ts';
 import {
   calculateEstimateLineAmount,
   calculateEstimateTotals,
-  generateEstimateNumber,
   sanitizeGstRate,
   sanitizeNonNegativeNumber,
   sanitizePositiveQuantity,
 } from './estimateCalculations.ts';
-import { OperationType, db, handleFirestoreError } from './firebase.ts';
 import {
   sanitizePartNumber,
   sanitizeTextInput,
@@ -34,16 +25,13 @@ import {
   BusinessRuleError,
   isAdminRole,
   isStoreOperatorRole,
-  makeIdempotencyKey,
   resolveActorOrgId,
-  writeAuditLog,
 } from './inventoryService.ts';
 
 /**
  * NOTE ON STOCK SAFETY:
- * This module intentionally has ZERO access to `stockBalances`, `movements`,
- * `parts`, or `racks` collections. Every Estimate operation is architecturally
- * incapable of mutating or deducting inventory stock.
+ * This module intentionally has ZERO access to inventory stock tables or mutation endpoints.
+ * Every Estimate operation is architecturally incapable of mutating or deducting inventory stock.
  */
 
 function normalizeEstimateItems(rawItems: EstimateItem[]): EstimateItem[] {
@@ -325,136 +313,26 @@ function normalizePayload(input: EstimateInputPayload) {
   };
 }
 
-function computeDateKeyAndMaxSeq(existingEstimateNumbers: string[], dateIso: string): {
-  dateKey: string;
-  localMaxSeq: number;
-} {
-  const istToday = getIstDateIso();
-  const clean = (dateIso || istToday).replace(/[^0-9]/g, '');
-  const dateKey = clean.length === 8 ? clean : istToday.replace(/-/g, '');
-  const prefix = `EST-${dateKey}-`;
-  let localMaxSeq = 0;
-  for (const raw of existingEstimateNumbers) {
-    const num = raw.trim().toUpperCase();
-    if (num.startsWith(prefix)) {
-      const parsed = Number.parseInt(num.slice(prefix.length), 10);
-      if (Number.isFinite(parsed) && parsed > localMaxSeq) {
-        localMaxSeq = parsed;
-      }
-    }
-  }
-  return { dateKey, localMaxSeq };
-}
-
-/**
- * RS-15: Atomically reserves the next sequential Estimate Number for `(orgId, dateKey)`
- * using `/estimateCounters/{orgId}_{YYYYMMDD}` inside a Firestore transaction, and writes
- * the new Estimate document in the same transaction. Zero inventory collections touched.
- */
-async function createEstimateAtomicallyWithCounter(params: {
-  orgId: string;
-  actorUid: string;
-  dateIso: string;
-  existingEstimateNumbers: string[];
-  estimateId: string;
-  buildDocData: (estimateNumber: string) => Record<string, unknown>;
-}): Promise<string> {
-  const { orgId, actorUid, dateIso, existingEstimateNumbers, estimateId, buildDocData } = params;
-  const { dateKey, localMaxSeq } = computeDateKeyAndMaxSeq(existingEstimateNumbers, dateIso);
-  const counterId = `${orgId}_${dateKey}`;
-  const counterRef = doc(db, 'estimateCounters', counterId);
-  const estimateRef = doc(db, 'estimates', estimateId);
-
-  try {
-    return await runTransaction(db, async (tx) => {
-      const counterSnap = await tx.get(counterRef);
-      const prevSeq = counterSnap.exists() ? Number(counterSnap.data().nextSeq) || 0 : 0;
-      const nextSeq = Math.max(prevSeq, localMaxSeq) + 1;
-      const estimateNumber = `EST-${dateKey}-${String(nextSeq).padStart(4, '0')}`;
-
-      if (counterSnap.exists()) {
-        tx.update(counterRef, {
-          nextSeq,
-          updatedBy: actorUid,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        tx.set(counterRef, {
-          workspaceId: orgId,
-          organizationId: orgId,
-          dateKey,
-          nextSeq,
-          updatedBy: actorUid,
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      tx.set(estimateRef, buildDocData(estimateNumber));
-      return estimateNumber;
-    });
-  } catch (err) {
-    // Offline fallback only when Firestore cannot execute transactions due to network unavailability
-    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
-    if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
-      const fallbackNum = generateEstimateNumber(existingEstimateNumbers, dateIso);
-      await setDoc(estimateRef, buildDocData(fallbackNum));
-      return fallbackNum;
-    }
-    throw err;
-  }
-}
-
 export async function createEstimate(
   actor: UserProfile,
   input: EstimateInputPayload,
-  existingEstimateNumbers: string[]
+  _existingEstimateNumbers: string[]
 ): Promise<{ id: string; estimateNumber: string }> {
   if (!isStoreOperatorRole(actor.role)) {
     throw new BusinessRuleError('INVALID_INPUT', 'You do not have permission to create estimates.');
   }
 
-  const orgId = resolveActorOrgId(actor);
+  resolveActorOrgId(actor);
   const normalized = normalizePayload(input);
-  const estimateId = makeIdempotencyKey('est');
   const status: 'DRAFT' | 'FINALIZED' = input.status === 'FINALIZED' ? 'FINALIZED' : 'DRAFT';
 
-  try {
-    const estimateNumber = await createEstimateAtomicallyWithCounter({
-      orgId,
-      actorUid: actor.uid,
-      dateIso: normalized.estimateDate,
-      existingEstimateNumbers,
-      estimateId,
-      buildDocData: (allocatedNumber) => ({
-        workspaceId: orgId,
-        organizationId: orgId,
-        estimateNumber: allocatedNumber,
-        revisionNumber: 1,
-        sourceEstimateNumber: '',
-        ...normalized,
-        status,
-        convertedJobCardNumber: '',
-        convertedAt: '',
-        createdByUid: actor.uid,
-        createdBy: actor.displayName.trim().slice(0, 120) || 'User',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }),
-    });
-
-    await writeAuditLog(
-      actor,
-      'ESTIMATE_CREATED',
-      'estimate',
-      estimateId,
-      `Created ${status} estimate ${estimateNumber} for ${normalized.vehicleNumber} (${normalized.customerName}) — ₹${normalized.grandTotal.toLocaleString('en-IN')}`
-    );
-
-    return { id: estimateId, estimateNumber };
-  } catch (err) {
-    if (err instanceof BusinessRuleError) throw err;
-    handleFirestoreError(err, OperationType.CREATE, `estimates/${estimateId}`);
-  }
+  const res = await d1Rpc<{ id: string; estimateNumber: string }>('createEstimate', {
+    payload: {
+      ...normalized,
+      status,
+    },
+  });
+  return { id: res.id, estimateNumber: res.estimateNumber };
 }
 
 export async function updateDraftEstimate(
@@ -479,35 +357,13 @@ export async function updateDraftEstimate(
   const normalized = normalizePayload(input);
   const nextStatus: 'DRAFT' | 'FINALIZED' = input.status === 'FINALIZED' ? 'FINALIZED' : 'DRAFT';
 
-  try {
-    await updateDoc(doc(db, 'estimates', existing.id), {
-      workspaceId: orgId,
-      organizationId: orgId,
-      revisionNumber: Math.max(1, existing.revisionNumber || 1),
-      sourceEstimateNumber: existing.sourceEstimateNumber ?? '',
-      convertedJobCardNumber: '',
-      convertedAt: '',
-      ...(!existing.createdByUid?.trim() ? { createdByUid: actor.uid } : {}),
-      ...(!existing.createdBy?.trim()
-        ? { createdBy: actor.displayName.trim().slice(0, 120) || 'User' }
-        : {}),
-      ...(!existing.createdAt?.trim() ? { createdAt: serverTimestamp() } : {}),
+  await d1Rpc('updateDraftEstimate', {
+    estimateId: existing.id,
+    payload: {
       ...normalized,
       status: nextStatus,
-      updatedAt: serverTimestamp(),
-    });
-
-    await writeAuditLog(
-      actor,
-      nextStatus === 'FINALIZED' ? 'ESTIMATE_FINALIZED' : 'ESTIMATE_UPDATED',
-      'estimate',
-      existing.id,
-      `${nextStatus === 'FINALIZED' ? 'Finalized' : 'Updated'} estimate ${existing.estimateNumber} for ${normalized.vehicleNumber} — ₹${normalized.grandTotal.toLocaleString('en-IN')}`
-    );
-  } catch (err) {
-    if (err instanceof BusinessRuleError) throw err;
-    handleFirestoreError(err, OperationType.UPDATE, `estimates/${existing.id}`);
-  }
+    },
+  });
 }
 
 export async function updateEstimateStatus(
@@ -538,63 +394,16 @@ export async function updateEstimateStatus(
     );
   }
 
-  try {
-    const updatePayload = {
-      workspaceId: orgId,
-      organizationId: orgId,
-      revisionNumber: Math.max(1, existing.revisionNumber || 1),
-      sourceEstimateNumber: existing.sourceEstimateNumber ?? '',
-      customerMobile: existing.customerMobile ?? '',
-      items: existing.items,
-      computerCharges: sanitizeNonNegativeNumber(existing.computerCharges),
-      labourCharges: sanitizeNonNegativeNumber(existing.labourCharges),
-      otherCharges: sanitizeNonNegativeNumber(existing.otherCharges),
-      otherChargesLabel: existing.otherChargesLabel ?? '',
-      discountAmount: sanitizeNonNegativeNumber(existing.discountAmount),
-      gstEnabled: Boolean(existing.gstEnabled),
-      gstType: existing.gstType === 'INTER_STATE' ? 'INTER_STATE' : 'INTRA_STATE',
-      gstRate: sanitizeGstRate(existing.gstRate ?? 0),
-      gstin: existing.gstin ?? '',
-      partsSubtotal: sanitizeNonNegativeNumber(existing.partsSubtotal),
-      additionalChargesTotal: sanitizeNonNegativeNumber(existing.additionalChargesTotal),
-      taxableAmount: sanitizeNonNegativeNumber(existing.taxableAmount),
-      cgstAmount: sanitizeNonNegativeNumber(existing.cgstAmount),
-      sgstAmount: sanitizeNonNegativeNumber(existing.sgstAmount),
-      igstAmount: sanitizeNonNegativeNumber(existing.igstAmount),
-      gstAmount: sanitizeNonNegativeNumber(existing.gstAmount),
-      grandTotal: sanitizeNonNegativeNumber(existing.grandTotal),
-      notes: existing.notes ?? '',
-      termsAndConditions: existing.termsAndConditions ?? '',
-      ...(!existing.createdByUid?.trim() ? { createdByUid: actor.uid } : {}),
-      ...(!existing.createdBy?.trim()
-        ? { createdBy: actor.displayName.trim().slice(0, 120) || 'User' }
-        : {}),
-      ...(!existing.createdAt?.trim() ? { createdAt: serverTimestamp() } : {}),
-      status: nextStatus,
-      convertedJobCardNumber: existing.convertedJobCardNumber ?? '',
-      convertedAt: existing.convertedAt ?? '',
-      updatedAt: serverTimestamp(),
-    };
-
-    await updateDoc(doc(db, 'estimates', existing.id), updatePayload);
-
-    await writeAuditLog(
-      actor,
-      `ESTIMATE_${nextStatus}`,
-      'estimate',
-      existing.id,
-      `Marked estimate ${existing.estimateNumber} (${existing.vehicleNumber}) as ${nextStatus}`
-    );
-  } catch (err) {
-    if (err instanceof BusinessRuleError) throw err;
-    handleFirestoreError(err, OperationType.UPDATE, `estimates/${existing.id}`);
-  }
+  await d1Rpc('updateEstimateStatus', {
+    estimateId: existing.id,
+    nextStatus,
+  });
 }
 
 export async function duplicateEstimate(
   actor: UserProfile,
   source: Estimate,
-  existingEstimateNumbers: string[]
+  _existingEstimateNumbers: string[]
 ): Promise<{ id: string; estimateNumber: string }> {
   if (!isStoreOperatorRole(actor.role)) {
     throw new BusinessRuleError('INVALID_INPUT', 'You do not have permission to duplicate estimates.');
@@ -603,126 +412,12 @@ export async function duplicateEstimate(
   if (source.organizationId !== orgId && source.workspaceId !== orgId) {
     throw new BusinessRuleError('INVALID_INPUT', 'Estimate does not belong to your store.');
   }
+  void getIstDateIso;
 
-  const today = getIstDateIso();
-  const estimateId = makeIdempotencyKey('est');
-  const nextRevision = Math.min(1000, Math.max(1, (source.revisionNumber || 1) + 1));
-
-  // Snapshot copy into a fresh COMPONENT-mode Draft so the original estimate stays completely untouched
-  const isSourceComponent = source.gstMode === 'COMPONENT';
-  const legacyRate = !isSourceComponent && source.gstEnabled ? sanitizeGstRate(source.gstRate) : 0;
-  const legacyActive = !isSourceComponent && Boolean(source.gstEnabled) && legacyRate > 0;
-
-  const clonedPayload = normalizePayload({
-    estimateDate: today,
-    vehicleNumber: source.vehicleNumber,
-    customerName: source.customerName,
-    customerMobile: source.customerMobile,
-    items: source.items.map((item, idx) => ({
-      ...item,
-      id: `item_${idx + 1}_${Date.now().toString(36)}`,
-      gstEnabled: isSourceComponent ? Boolean(item.gstEnabled) : legacyActive,
-      gstRate: isSourceComponent
-        ? Boolean(item.gstEnabled)
-          ? sanitizeGstRate(item.gstRate ?? 0)
-          : 0
-        : legacyRate,
-    })),
-    computerCharges: source.computerCharges,
-    computerGstEnabled: isSourceComponent
-      ? Boolean(source.computerGstEnabled)
-      : legacyActive && source.computerCharges > 0,
-    computerGstRate: isSourceComponent
-      ? Boolean(source.computerGstEnabled)
-        ? sanitizeGstRate(source.computerGstRate ?? 0)
-        : 0
-      : source.computerCharges > 0
-        ? legacyRate
-        : 0,
-    labourCharges: source.labourCharges,
-    labourGstEnabled: isSourceComponent
-      ? Boolean(source.labourGstEnabled)
-      : legacyActive && source.labourCharges > 0,
-    labourGstRate: isSourceComponent
-      ? Boolean(source.labourGstEnabled)
-        ? sanitizeGstRate(source.labourGstRate ?? 0)
-        : 0
-      : source.labourCharges > 0
-        ? legacyRate
-        : 0,
-    otherCharges: source.otherCharges,
-    otherChargesLabel: source.otherChargesLabel,
-    otherGstEnabled: isSourceComponent
-      ? Boolean(source.otherGstEnabled)
-      : legacyActive && source.otherCharges > 0,
-    otherGstRate: isSourceComponent
-      ? Boolean(source.otherGstEnabled)
-        ? sanitizeGstRate(source.otherGstRate ?? 0)
-        : 0
-      : source.otherCharges > 0
-        ? legacyRate
-        : 0,
-    manualCharges:
-      Array.isArray(source.manualCharges) && source.manualCharges.length > 0
-        ? source.manualCharges.map((mc, idx) => ({
-            ...mc,
-            id: `mc_${idx + 1}_${Date.now().toString(36)}`,
-            gstEnabled: isSourceComponent
-              ? Boolean(mc.gstEnabled)
-              : legacyActive && mc.amount > 0,
-            gstRate: isSourceComponent
-              ? Boolean(mc.gstEnabled)
-                ? sanitizeGstRate(mc.gstRate ?? 0)
-                : 0
-              : legacyRate,
-          }))
-        : undefined,
-    discountAmount: source.discountAmount,
-    gstMode: 'COMPONENT',
-    gstType: source.gstType,
-    gstin: source.gstin,
-    notes: source.notes,
-    termsAndConditions: source.termsAndConditions,
-    status: 'DRAFT',
+  const res = await d1Rpc<{ id: string; estimateNumber: string }>('duplicateEstimate', {
+    estimateId: source.id,
   });
-
-  try {
-    const estimateNumber = await createEstimateAtomicallyWithCounter({
-      orgId,
-      actorUid: actor.uid,
-      dateIso: today,
-      existingEstimateNumbers,
-      estimateId,
-      buildDocData: (allocatedNumber) => ({
-        workspaceId: orgId,
-        organizationId: orgId,
-        estimateNumber: allocatedNumber,
-        revisionNumber: nextRevision,
-        sourceEstimateNumber: source.estimateNumber,
-        ...clonedPayload,
-        status: 'DRAFT',
-        convertedJobCardNumber: '',
-        convertedAt: '',
-        createdByUid: actor.uid,
-        createdBy: actor.displayName.trim().slice(0, 120) || 'User',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }),
-    });
-
-    await writeAuditLog(
-      actor,
-      'ESTIMATE_DUPLICATED',
-      'estimate',
-      estimateId,
-      `Duplicated ${source.estimateNumber} into new Draft ${estimateNumber} (Rev ${nextRevision})`
-    );
-
-    return { id: estimateId, estimateNumber };
-  } catch (err) {
-    if (err instanceof BusinessRuleError) throw err;
-    handleFirestoreError(err, OperationType.CREATE, `estimates/${estimateId}`);
-  }
+  return { id: res.id, estimateNumber: res.estimateNumber };
 }
 
 /**
@@ -742,32 +437,17 @@ export async function markEstimateConverted(
     throw new BusinessRuleError('INVALID_INPUT', 'Estimate does not belong to your store.');
   }
   if (existing.status === 'CONVERTED') {
-    return; // Idempotent guard against duplicate conversion calls
+    return;
   }
   const cleanJc = jobCardNumber.trim().toUpperCase().slice(0, 50);
   if (!cleanJc) {
     throw new BusinessRuleError('INVALID_INPUT', 'Job Card Number is required to mark estimate converted.');
   }
 
-  try {
-    await updateDoc(doc(db, 'estimates', existing.id), {
-      status: 'CONVERTED',
-      convertedJobCardNumber: cleanJc,
-      convertedAt: new Date().toISOString(),
-      updatedAt: serverTimestamp(),
-    });
-
-    await writeAuditLog(
-      actor,
-      'ESTIMATE_CONVERTED_TO_JOB_CARD',
-      'estimate',
-      existing.id,
-      `Converted estimate ${existing.estimateNumber} to Job Card ${cleanJc} (${existing.vehicleNumber})`
-    );
-  } catch (err) {
-    if (err instanceof BusinessRuleError) throw err;
-    handleFirestoreError(err, OperationType.UPDATE, `estimates/${existing.id}`);
-  }
+  await d1Rpc('markEstimateConverted', {
+    estimateId: existing.id,
+    jobCardNumber: cleanJc,
+  });
 }
 
 export async function deleteEstimateRecord(
@@ -793,17 +473,7 @@ export async function deleteEstimateRecord(
     throw new BusinessRuleError('INVALID_INPUT', 'Estimate does not belong to your store.');
   }
 
-  try {
-    await deleteDoc(doc(db, 'estimates', existing.id));
-    await writeAuditLog(
-      actor,
-      'ESTIMATE_DELETED',
-      'estimate',
-      existing.id,
-      `Deleted estimate ${existing.estimateNumber} (${existing.status}, ${existing.vehicleNumber})`
-    );
-  } catch (err) {
-    if (err instanceof BusinessRuleError) throw err;
-    handleFirestoreError(err, OperationType.DELETE, `estimates/${existing.id}`);
-  }
+  await d1Rpc('deleteEstimate', {
+    estimateId: existing.id,
+  });
 }

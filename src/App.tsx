@@ -7,7 +7,6 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import type { User as FirebaseUser } from 'firebase/auth';
-import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
   AlertTriangle,
   Boxes,
@@ -90,14 +89,11 @@ import {
   updateDraftEstimate,
   updateEstimateStatus,
 } from './lib/estimateService.ts';
+import { d1Sync, isD1NotBoundError } from './lib/d1Client.ts';
 import {
-  OperationType,
   auth,
-  db,
   formatFirebaseAuthError,
   googleProvider,
-  handleFirestoreError,
-  isFirestoreQuotaExceededError,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
 } from './lib/firebase.ts';
@@ -176,8 +172,6 @@ import {
 import { filterActiveStockBalances } from './lib/stockLedger.ts';
 import {
   OWNER_ORGANIZATION_ID,
-  deriveAccountStatus,
-  isPlatformOwnerEmail,
   isVerifiedBootstrapOwnerIdentity,
   normalizeUserRole,
 } from './types/rackstock.ts';
@@ -209,12 +203,346 @@ import type {
   StoreRegistrationRequest,
   StoreStatus,
   ThemeMode,
-  UserApprovalStatus,
   UserProfile,
   UserRole,
   WorkspaceSettings,
   VehicleRegisterEntry,
 } from './types/rackstock.ts';
+
+function mergeById<T extends { id: string }>(
+  existing: T[],
+  incoming: T[],
+  deletedIds: string[],
+  sortFn?: (a: T, b: T) => number
+): T[] {
+  const deletedSet = new Set(deletedIds);
+  const map = new Map<string, T>();
+  for (const item of existing) {
+    if (!deletedSet.has(item.id)) {
+      map.set(item.id, item);
+    }
+  }
+  for (const item of incoming) {
+    if (!deletedSet.has(item.id)) {
+      map.set(item.id, item);
+    }
+  }
+  const result = Array.from(map.values());
+  if (sortFn) result.sort(sortFn);
+  return result;
+}
+
+const sortParts = (a: Part, b: Part) => a.partNumber.localeCompare(b.partNumber);
+const sortRacks = (a: Rack, b: Rack) => a.code.localeCompare(b.code);
+const sortBalances = (a: StockBalance, b: StockBalance) => {
+  const p = a.partNumber.localeCompare(b.partNumber);
+  return p !== 0 ? p : a.rackCode.localeCompare(b.rackCode);
+};
+const sortMovements = (a: Movement, b: Movement) =>
+  (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+const sortVehicles = (a: VehicleRegisterEntry, b: VehicleRegisterEntry) =>
+  (b.date ?? '').localeCompare(a.date ?? '');
+const sortEstimates = (a: Estimate, b: Estimate) => {
+  const dateCmp = (b.estimateDate ?? '').localeCompare(a.estimateDate ?? '');
+  if (dateCmp !== 0) return dateCmp;
+  return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+};
+const sortDrums = (a: LubricantDrum, b: LubricantDrum) => {
+  if (a.status !== b.status) return a.status === 'ACTIVE' ? -1 : 1;
+  return (b.updatedAtIso ?? b.createdAtIso ?? '').localeCompare(
+    a.updatedAtIso ?? a.createdAtIso ?? ''
+  );
+};
+const sortAudits = (a: AuditLog, b: AuditLog) =>
+  (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+const sortUsers = (a: UserProfile, b: UserProfile) =>
+  a.displayName.localeCompare(b.displayName);
+
+function mapPartRow(data: Record<string, unknown>, orgId: string): Part {
+  return {
+    id: String(data.id ?? ''),
+    workspaceId: orgId,
+    organizationId: orgId,
+    partNumber: String(data.partNumber ?? ''),
+    description: String(data.description ?? ''),
+    barcode: String(data.barcode ?? ''),
+    category: String(data.category ?? ''),
+    unit: String(data.unit ?? 'PCS'),
+    partMinStock: Number(data.partMinStock) || 0,
+    supersededBy: data.supersededBy ? String(data.supersededBy) : undefined,
+    replacesPartNo: data.replacesPartNo ? String(data.replacesPartNo) : undefined,
+    alternatePartNos: Array.isArray(data.alternatePartNos)
+      ? data.alternatePartNos.map((v: unknown) => String(v))
+      : undefined,
+    compatibleModels: data.compatibleModels ? String(data.compatibleModels) : undefined,
+    unitPrice: data.unitPrice !== undefined ? Number(data.unitPrice) || 0 : undefined,
+    lastIssuedDate: data.lastIssuedDate ? String(data.lastIssuedDate) : undefined,
+    createdBy: String(data.createdBy ?? ''),
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
+function mapRackRow(data: Record<string, unknown>, orgId: string): Rack {
+  return {
+    id: String(data.id ?? ''),
+    workspaceId: orgId,
+    organizationId: orgId,
+    code: String(data.code ?? ''),
+    name: String(data.name ?? ''),
+    zone: String(data.zone ?? ''),
+    notes: String(data.notes ?? ''),
+    active: Boolean(data.active),
+    createdBy: String(data.createdBy ?? ''),
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
+function mapBalanceRow(data: Record<string, unknown>, orgId: string): StockBalance {
+  return {
+    id: String(data.id ?? ''),
+    workspaceId: orgId,
+    organizationId: orgId,
+    partId: String(data.partId ?? ''),
+    partNumber: String(data.partNumber ?? ''),
+    partDescription: String(data.partDescription ?? ''),
+    barcode: String(data.barcode ?? ''),
+    rackId: String(data.rackId ?? ''),
+    rackCode: String(data.rackCode ?? ''),
+    totalIn: Number(data.totalIn) || 0,
+    totalOut: Number(data.totalOut) || 0,
+    currentBalance: Number(data.currentBalance) || 0,
+    rackMinStock: Number(data.rackMinStock ?? data.locationMinStock) || 0,
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
+function mapMovementRow(data: Record<string, unknown>, orgId: string): Movement {
+  const id = String(data.id ?? '');
+  return {
+    id,
+    workspaceId: orgId,
+    organizationId: orgId,
+    idempotencyKey: String(data.idempotencyKey ?? id),
+    type: data.type as MovementType,
+    transferGroupId: String(data.transferGroupId ?? ''),
+    partId: String(data.partId ?? ''),
+    partNumber: String(data.partNumber ?? ''),
+    partDescription: String(data.partDescription ?? ''),
+    rackId: String(data.rackId ?? ''),
+    rackCode: String(data.rackCode ?? ''),
+    counterpartRackCode: String(data.counterpartRackCode ?? ''),
+    quantity: Number(data.quantity) || 0,
+    previousBalance: Number(data.previousBalance) || 0,
+    newBalance: Number(data.newBalance) || 0,
+    referenceNo: String(data.referenceNo ?? ''),
+    remarks: String(data.remarks ?? ''),
+    performedByUid: String(data.performedByUid ?? ''),
+    performedByName: String(data.performedByName ?? ''),
+    createdAt: timestampToIso(data.createdAt),
+  };
+}
+
+function mapSettingsRow(data: Record<string, unknown>, orgId: string): WorkspaceSettings {
+  return {
+    id: String(data.id ?? getSettingsDocId(orgId)),
+    workspaceId: orgId,
+    organizationId: orgId,
+    organizationName: String(data.organizationName ?? 'RackStock Store'),
+    warehouseCode: String(data.warehouseCode ?? 'WH-01'),
+    defaultMinStock: Number(data.defaultMinStock) || 0,
+    lowStockAlertPercent: Number(data.lowStockAlertPercent) || 20,
+    companyName: data.companyName ? String(data.companyName) : undefined,
+    companyLogoDataUrl: data.companyLogoDataUrl ? String(data.companyLogoDataUrl) : undefined,
+    companyAddress: data.companyAddress ? String(data.companyAddress) : undefined,
+    companyPhone: data.companyPhone ? String(data.companyPhone) : undefined,
+    companyGstin: data.companyGstin ? String(data.companyGstin) : undefined,
+    companyTermsAndConditions: data.companyTermsAndConditions
+      ? String(data.companyTermsAndConditions)
+      : undefined,
+    companyProfileUpdatedAt: data.companyProfileUpdatedAt
+      ? String(data.companyProfileUpdatedAt)
+      : undefined,
+    updatedBy: String(data.updatedBy ?? ''),
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
+function mapVehicleRow(data: Record<string, unknown>, orgId: string): VehicleRegisterEntry {
+  return {
+    id: String(data.id ?? ''),
+    workspaceId: orgId,
+    organizationId: orgId,
+    date: String(data.date ?? ''),
+    vehicleNumber: String(data.vehicleNumber ?? ''),
+    partId: String(data.partId ?? ''),
+    partNumber: String(data.partNumber ?? ''),
+    description: String(data.description ?? ''),
+    quantity: Number(data.quantity) || 0,
+    jobCardNumber: String(data.jobCardNumber ?? ''),
+    issueType: (
+      data.issueType === 'OTC'
+        ? 'OTC'
+        : data.issueType === 'FLOOR'
+          ? 'FLOOR'
+          : undefined
+    ) as VehicleRegisterEntry['issueType'],
+    paidPrice: Number(data.paidPrice) || 0,
+    warrantyPrice: Number(data.warrantyPrice) || 0,
+    amcPrice: Number(data.amcPrice) || 0,
+    fmsPrice: Number(data.fmsPrice) || 0,
+    rackId: data.rackId ? String(data.rackId) : undefined,
+    rackCode: data.rackCode ? String(data.rackCode) : undefined,
+    movementId: data.movementId ? String(data.movementId) : undefined,
+    createdByUid: String(data.createdByUid ?? ''),
+    createdBy: String(data.createdBy ?? ''),
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
+const VALID_ESTIMATE_STATUSES: EstimateStatus[] = [
+  'DRAFT',
+  'FINALIZED',
+  'ACCEPTED',
+  'REJECTED',
+  'CONVERTED',
+];
+
+function mapEstimateRow(data: Record<string, unknown>, orgId: string): Estimate {
+  const rawStatus = String(data.status ?? 'DRAFT') as EstimateStatus;
+  const status: EstimateStatus = VALID_ESTIMATE_STATUSES.includes(rawStatus) ? rawStatus : 'DRAFT';
+  const rawGstType = String(data.gstType ?? 'INTRA_STATE');
+  const gstType: EstimateGstType =
+    rawGstType === 'INTER_STATE' ? 'INTER_STATE' : 'INTRA_STATE';
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const items: EstimateItem[] = rawItems.map((rawItem: unknown, idx: number) => {
+    const item = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Record<string, unknown>;
+    const parsed: EstimateItem = {
+      id: String(item.id ?? `item_${idx + 1}`),
+      partId: String(item.partId ?? ''),
+      partNumber: String(item.partNumber ?? ''),
+      description: String(item.description ?? ''),
+      quantity: Number(item.quantity) || 0,
+      rate: Number(item.rate) || 0,
+      amount: Number(item.amount) || 0,
+      isManualPart: Boolean(item.isManualPart),
+      referenceStockAtCreation: Number(item.referenceStockAtCreation) || 0,
+    };
+    if (typeof item.gstEnabled === 'boolean') parsed.gstEnabled = item.gstEnabled;
+    if (typeof item.gstRate === 'number') parsed.gstRate = item.gstRate;
+    if (typeof item.taxableAmount === 'number') parsed.taxableAmount = item.taxableAmount;
+    if (typeof item.cgstAmount === 'number') parsed.cgstAmount = item.cgstAmount;
+    if (typeof item.sgstAmount === 'number') parsed.sgstAmount = item.sgstAmount;
+    if (typeof item.igstAmount === 'number') parsed.igstAmount = item.igstAmount;
+    if (typeof item.gstAmount === 'number') parsed.gstAmount = item.gstAmount;
+    if (typeof item.lineTotal === 'number') parsed.lineTotal = item.lineTotal;
+    return parsed;
+  });
+
+  const gstMode: Estimate['gstMode'] =
+    data.gstMode === 'COMPONENT' ? 'COMPONENT' : 'LEGACY_GLOBAL';
+
+  return {
+    id: String(data.id ?? ''),
+    workspaceId: orgId,
+    organizationId: orgId,
+    estimateNumber: String(data.estimateNumber ?? ''),
+    revisionNumber: Number(data.revisionNumber) || 1,
+    sourceEstimateNumber: String(data.sourceEstimateNumber ?? ''),
+    estimateDate: String(data.estimateDate ?? ''),
+    vehicleNumber: String(data.vehicleNumber ?? ''),
+    customerName: String(data.customerName ?? ''),
+    customerMobile: String(data.customerMobile ?? ''),
+    status,
+    items,
+    computerCharges: Number(data.computerCharges) || 0,
+    computerGstEnabled:
+      typeof data.computerGstEnabled === 'boolean' ? data.computerGstEnabled : undefined,
+    computerGstRate: typeof data.computerGstRate === 'number' ? data.computerGstRate : undefined,
+    computerTaxableAmount:
+      typeof data.computerTaxableAmount === 'number' ? data.computerTaxableAmount : undefined,
+    computerGstAmount:
+      typeof data.computerGstAmount === 'number' ? data.computerGstAmount : undefined,
+    labourCharges: Number(data.labourCharges) || 0,
+    labourGstEnabled:
+      typeof data.labourGstEnabled === 'boolean' ? data.labourGstEnabled : undefined,
+    labourGstRate: typeof data.labourGstRate === 'number' ? data.labourGstRate : undefined,
+    labourTaxableAmount:
+      typeof data.labourTaxableAmount === 'number' ? data.labourTaxableAmount : undefined,
+    labourGstAmount: typeof data.labourGstAmount === 'number' ? data.labourGstAmount : undefined,
+    otherCharges: Number(data.otherCharges) || 0,
+    otherChargesLabel: String(data.otherChargesLabel ?? ''),
+    otherGstEnabled: typeof data.otherGstEnabled === 'boolean' ? data.otherGstEnabled : undefined,
+    otherGstRate: typeof data.otherGstRate === 'number' ? data.otherGstRate : undefined,
+    otherTaxableAmount:
+      typeof data.otherTaxableAmount === 'number' ? data.otherTaxableAmount : undefined,
+    otherGstAmount: typeof data.otherGstAmount === 'number' ? data.otherGstAmount : undefined,
+    manualCharges: Array.isArray(data.manualCharges)
+      ? data.manualCharges.map((rawItem: unknown, idx: number) => {
+          const rawMc = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Record<string, unknown>;
+          return {
+            id: String(rawMc.id ?? `mc_${idx + 1}`),
+            label: String(rawMc.label ?? ''),
+            amount: Number(rawMc.amount) || 0,
+            gstEnabled: Boolean(rawMc.gstEnabled),
+            gstRate: Number(rawMc.gstRate) || 0,
+            taxableAmount:
+              typeof rawMc.taxableAmount === 'number' ? rawMc.taxableAmount : undefined,
+            cgstAmount: typeof rawMc.cgstAmount === 'number' ? rawMc.cgstAmount : undefined,
+            sgstAmount: typeof rawMc.sgstAmount === 'number' ? rawMc.sgstAmount : undefined,
+            igstAmount: typeof rawMc.igstAmount === 'number' ? rawMc.igstAmount : undefined,
+            gstAmount: typeof rawMc.gstAmount === 'number' ? rawMc.gstAmount : undefined,
+            lineTotal: typeof rawMc.lineTotal === 'number' ? rawMc.lineTotal : undefined,
+          };
+        })
+      : undefined,
+    discountAmount: Number(data.discountAmount) || 0,
+    gstMode,
+    gstEnabled: Boolean(data.gstEnabled),
+    gstType,
+    gstRate: Number(data.gstRate) || 0,
+    gstin: String(data.gstin ?? ''),
+    partsSubtotal: Number(data.partsSubtotal) || 0,
+    additionalChargesTotal: Number(data.additionalChargesTotal) || 0,
+    nonTaxableAmount:
+      typeof data.nonTaxableAmount === 'number' ? data.nonTaxableAmount : undefined,
+    taxableAmount: Number(data.taxableAmount) || 0,
+    cgstAmount: Number(data.cgstAmount) || 0,
+    sgstAmount: Number(data.sgstAmount) || 0,
+    igstAmount: Number(data.igstAmount) || 0,
+    gstAmount: Number(data.gstAmount) || 0,
+    grandTotal: Number(data.grandTotal) || 0,
+    notes: String(data.notes ?? ''),
+    termsAndConditions: String(data.termsAndConditions ?? ''),
+    convertedJobCardNumber: String(data.convertedJobCardNumber ?? ''),
+    convertedAt: String(data.convertedAt ?? ''),
+    createdByUid: String(data.createdByUid ?? ''),
+    createdBy: String(data.createdBy ?? ''),
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
+function mapAuditRow(data: Record<string, unknown>, orgId: string): AuditLog {
+  return {
+    id: String(data.id ?? ''),
+    workspaceId: orgId,
+    organizationId: orgId,
+    action: String(data.action ?? ''),
+    entityType: String(data.entityType ?? ''),
+    entityId: String(data.entityId ?? ''),
+    summary: String(data.summary ?? ''),
+    actorUid: String(data.actorUid ?? ''),
+    actorName: String(data.actorName ?? ''),
+    actorRole: normalizeUserRole(data.actorRole),
+    createdAt: timestampToIso(data.createdAt),
+  };
+}
 
 type DeleteTarget =
   | { type: 'part'; item: Part; idempotencyKey: string }
@@ -314,22 +642,19 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
-  const [quotaExceeded, setQuotaExceeded] = useState(false);
-  const [quotaBannerDismissed, setQuotaBannerDismissed] = useState(false);
-  const [listenerRetryNonce, setListenerRetryNonce] = useState(0);
+  const [d1NotBoundMessage, setD1NotBoundMessage] = useState<string | null>(null);
+  const [hasRecoverableLocalCache, setHasRecoverableLocalCache] = useState(false);
   const hydratedPrefsForUidRef = useRef<string | null>(null);
   const activeAuthUidRef = useRef<string | null>(null);
-  const tokenRefreshStateRef = useRef<{
-    promise: Promise<boolean> | null;
-    cycles: number;
-    windowStartMs: number;
-    lastSuccessMs: number;
-  }>({
-    promise: null,
-    cycles: 0,
-    windowStartMs: 0,
-    lastSuccessMs: 0,
+  const d1RevRef = useRef<{ orgId: string; orgRev: number; platformRev: number }>({
+    orgId: '',
+    orgRev: 0,
+    platformRev: 0,
   });
+  const knownScopesRef = useRef<Set<string>>(new Set());
+  const syncInFlightRef = useRef(false);
+  const pendingResyncRef = useRef(false);
+  const syncFromD1Ref = useRef<(opts?: { forceFull?: boolean }) => Promise<void>>(async () => {});
 
   // Navigation & UI state
   const [activeSection, setActiveSection] = useState<NavSection>(readInitialSection);
@@ -442,7 +767,7 @@ export default function App() {
     };
   }, [sessionUnlocked, scannerOpen]);
 
-  // Shared Firestore data (strictly scoped to caller's organizationId)
+  // Shared D1 cloud data (strictly scoped to caller's organizationId)
   const [parts, setParts] = useState<Part[]>([]);
   const [racks, setRacks] = useState<Rack[]>([]);
   const [balances, setBalances] = useState<StockBalance[]>([]);
@@ -453,6 +778,18 @@ export default function App() {
   const [estimates, setEstimates] = useState<Estimate[]>([]);
   const [lubricantDrums, setLubricantDrums] = useState<LubricantDrum[]>([]);
   const [lubricantDrumsLoaded, setLubricantDrumsLoaded] = useState(false);
+  const partsRef = useRef<Part[]>([]);
+  partsRef.current = parts;
+  const racksRef = useRef<Rack[]>([]);
+  racksRef.current = racks;
+  const balancesRef = useRef<StockBalance[]>([]);
+  balancesRef.current = balances;
+  const movementsRef = useRef<Movement[]>([]);
+  movementsRef.current = movements;
+  const vehicleEntriesRef = useRef<VehicleRegisterEntry[]>([]);
+  vehicleEntriesRef.current = vehicleEntries;
+  const estimatesRef = useRef<Estimate[]>([]);
+  estimatesRef.current = estimates;
   const lubricantDrumsRef = useRef<LubricantDrum[]>([]);
   lubricantDrumsRef.current = lubricantDrums;
   const lubricantMigrationInFlightRef = useRef(false);
@@ -573,92 +910,6 @@ export default function App() {
     return undefined;
   }, [theme]);
 
-  // Helper that recovers from transient token-refresh races and forwards persistent Firestore errors to ErrorBoundary
-  const reportListenerError = useCallback(
-    (error: unknown, operationType: OperationType, path: string) => {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? String((error as { code?: unknown }).code ?? '')
-          : '';
-      const message = error instanceof Error ? error.message : String(error ?? '');
-      const isTransientTransportError =
-        code === 'unavailable' ||
-        code === 'deadline-exceeded' ||
-        code === 'cancelled' ||
-        code === 'already-exists' ||
-        message.includes('Target ID already exists');
-      if (isTransientTransportError) {
-        return;
-      }
-
-      if (isFirestoreQuotaExceededError(error)) {
-        setQuotaExceeded(true);
-        return;
-      }
-
-      const isPermissionDenied =
-        code === 'permission-denied' || message.includes('Missing or insufficient permissions');
-      if (isPermissionDenied) {
-        const currentUser = auth.currentUser;
-        if (!currentUser) {
-          // Signed out or auth session not active; let onAuthStateChanged handle cleanly
-          return;
-        }
-
-        const now = Date.now();
-        const refreshState = tokenRefreshStateRef.current;
-
-        // If another listener just refreshed the token within the last 2s, skip duplicate failure
-        if (now - refreshState.lastSuccessMs < 2000) {
-          return;
-        }
-
-        if (now - refreshState.windowStartMs > 60_000) {
-          refreshState.cycles = 0;
-          refreshState.windowStartMs = now;
-        }
-
-        const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine;
-        if (isOnlineNow && (refreshState.promise !== null || refreshState.cycles < 3)) {
-          if (!refreshState.promise) {
-            refreshState.cycles += 1;
-            refreshState.promise = currentUser
-              .getIdToken(true)
-              .then(async () => {
-                // Allow Firestore SDK's auth credentials listener to propagate the new JWT token
-                await new Promise((resolve) => setTimeout(resolve, 350));
-                refreshState.lastSuccessMs = Date.now();
-                return true;
-              })
-              .catch(() => false)
-              .finally(() => {
-                refreshState.promise = null;
-              });
-          }
-          void refreshState.promise.then((refreshed) => {
-            if (refreshed && auth.currentUser?.uid === currentUser.uid) {
-              setFatalError(null);
-              setListenerRetryNonce((n) => n + 1);
-              return;
-            }
-            try {
-              handleFirestoreError(error, operationType, path);
-            } catch (wrapped) {
-              setFatalError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-            }
-          });
-          return;
-        }
-      }
-
-      try {
-        handleFirestoreError(error, operationType, path);
-      } catch (wrapped) {
-        setFatalError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
-    },
-    []
-  );
 
   // Sync login / sign-out across browser tabs and proactively keep auth tokens fresh on tab resume
   useEffect(() => {
@@ -693,30 +944,17 @@ export default function App() {
     };
   }, []);
 
-  // Firebase Auth listener + live UserProfile subscription
+  // Firebase Auth listener + D1 profile bootstrap
   useEffect(() => {
     let effectDisposed = false;
     let authRunSeq = 0;
-    let profileUnsub: (() => void) | null = null;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let tokenTimerId: ReturnType<typeof setTimeout> | null = null;
-    let resubTimerId: ReturnType<typeof setTimeout> | null = null;
     let authBootTimeoutId: ReturnType<typeof setTimeout> | null = setTimeout(() => {
       if (!effectDisposed) {
         setAuthReady(true);
       }
     }, 5000);
-
-    const detachProfileListener = () => {
-      if (resubTimerId) {
-        clearTimeout(resubTimerId);
-        resubTimerId = null;
-      }
-      if (profileUnsub) {
-        profileUnsub();
-        profileUnsub = null;
-      }
-    };
 
     const authUnsub = onAuthStateChanged(auth, (fbUser) => {
       const runSeq = ++authRunSeq;
@@ -724,7 +962,6 @@ export default function App() {
         clearTimeout(authBootTimeoutId);
         authBootTimeoutId = null;
       }
-      detachProfileListener();
       if (timeoutId) {
         clearTimeout(timeoutId);
         timeoutId = null;
@@ -742,6 +979,10 @@ export default function App() {
         activeAuthUidRef.current = null;
         hydratedPrefsForUidRef.current = null;
         ranOwnerMigrationForUidRef.current = null;
+        d1RevRef.current = { orgId: '', orgRev: 0, platformRev: 0 };
+        knownScopesRef.current = new Set();
+        setD1NotBoundMessage(null);
+        setHasRecoverableLocalCache(false);
         // NOTE: Do NOT wipe ACTIVE_SESSION_UID_KEY in localStorage here — a transient null or partitioned
         // tab must never log out other open tabs. Only explicit Sign Out clears ACTIVE_SESSION_UID_KEY.
         setAuthTokenReady(false);
@@ -802,85 +1043,9 @@ export default function App() {
           }
         });
 
-      const attachProfileListener = (retryCount = 0) => {
-        if (effectDisposed || runSeq !== authRunSeq) return;
-        detachProfileListener();
-
-        profileUnsub = onSnapshot(
-          doc(db, 'users', fbUser.uid),
-          (snap) => {
-            if (effectDisposed || runSeq !== authRunSeq) return;
-            if (!snap.exists()) return;
-            const d = snap.data();
-            const email = String(d.email ?? fbUser.email ?? '');
-            const isOwner = isVerifiedBootstrapOwnerIdentity(
-              fbUser.uid,
-              email,
-              fbUser.emailVerified
-            );
-            const rawStatus = String(d.approvalStatus ?? '');
-            const approvalStatus: UserApprovalStatus =
-              rawStatus === 'pending' || rawStatus === 'approved' || rawStatus === 'rejected'
-                ? rawStatus
-                : 'approved';
-            const active = isOwner ? true : Boolean(d.active);
-            const role = normalizeUserRole(d.role, isOwner ? email : undefined);
-            const rawOrgId = String(d.organizationId ?? '').trim();
-            const isLegacyActiveOwnerStaff =
-              !rawOrgId && active && approvalStatus === 'approved';
-            const organizationId = rawOrgId
-              ? rawOrgId
-              : isOwner || isLegacyActiveOwnerStaff
-                ? OWNER_ORGANIZATION_ID
-                : '';
-            const accountStatus = isOwner
-              ? 'ACTIVE'
-              : deriveAccountStatus(d.accountStatus, active, approvalStatus);
-
-            setUserProfile({
-              uid: fbUser.uid,
-              email,
-              displayName: String(d.displayName ?? fbUser.displayName ?? email.split('@')[0] ?? 'User'),
-              mobile: d.mobile ? String(d.mobile) : undefined,
-              role,
-              organizationId,
-              active,
-              accountStatus,
-              approvalStatus: isOwner ? 'approved' : approvalStatus,
-              language: (d.language === 'hi' ? 'hi' : 'en') as Language,
-              theme: (['light', 'dark', 'system'].includes(String(d.theme))
-                ? d.theme
-                : 'system') as ThemeMode,
-              createdAt: timestampToIso(d.createdAt),
-              updatedAt: timestampToIso(d.updatedAt),
-            });
-          },
-          (err) => {
-            if (effectDisposed || runSeq !== authRunSeq) return;
-            const msg = err instanceof Error ? err.message : String(err ?? '');
-            const code =
-              typeof err === 'object' && err !== null && 'code' in err
-                ? String((err as { code?: unknown }).code ?? '')
-                : '';
-            if (
-              (code === 'already-exists' || msg.includes('Target ID already exists')) &&
-              retryCount < 2
-            ) {
-              detachProfileListener();
-              resubTimerId = setTimeout(() => {
-                attachProfileListener(retryCount + 1);
-              }, 350);
-              return;
-            }
-            reportListenerError(err, OperationType.GET, `users/${fbUser.uid}`);
-          }
-        );
-      };
-
       // If a customer store registration is actively in-flight, let handleRegisterStore
-      // atomically create /storeRegistrations/{uid} + /users/{uid} and attach the live profile listener directly.
+      // create the D1 store registration & profile directly.
       if (pendingStoreRegistrationRef.current) {
-        attachProfileListener();
         setAuthReady(true);
         return;
       }
@@ -928,6 +1093,7 @@ export default function App() {
             clearTimeout(timeoutId);
             timeoutId = null;
           }
+          setD1NotBoundMessage(null);
           setUserProfile(initialProfile);
           if (hydratedPrefsForUidRef.current !== initialProfile.uid) {
             hydratedPrefsForUidRef.current = initialProfile.uid;
@@ -940,13 +1106,19 @@ export default function App() {
             }
           }
           setAuthReady(true);
-          attachProfileListener();
         })
         .catch((err) => {
           if (effectDisposed || runSeq !== authRunSeq) return;
           if (timeoutId) {
             clearTimeout(timeoutId);
             timeoutId = null;
+          }
+          if (isD1NotBoundError(err)) {
+            setD1NotBoundMessage(
+              err instanceof Error
+                ? err.message
+                : 'Cloudflare D1 database binding (DB) is not configured yet.'
+            );
           }
           const email = fbUser.email ?? 'user@rackstock.local';
           const isOwner = isVerifiedBootstrapOwnerIdentity(
@@ -970,9 +1142,7 @@ export default function App() {
           };
           setUserProfile(defaultProf);
           setAuthReady(true);
-          if (isFirestoreQuotaExceededError(err)) {
-            setQuotaExceeded(true);
-          } else {
+          if (!isD1NotBoundError(err)) {
             setAuthError(err instanceof Error ? err.message : String(err));
           }
         });
@@ -983,10 +1153,9 @@ export default function App() {
       if (authBootTimeoutId) clearTimeout(authBootTimeoutId);
       if (timeoutId) clearTimeout(timeoutId);
       if (tokenTimerId) clearTimeout(tokenTimerId);
-      detachProfileListener();
       authUnsub();
     };
-  }, [reportListenerError]);
+  }, []);
 
   // Inactivity lock is handled cleanly via the 15-minute Read-Only Mode lock below.
 
@@ -994,31 +1163,54 @@ export default function App() {
   const userProfileUid = userProfile?.uid ?? '';
   const userProfileActive = Boolean(userProfile?.active);
 
-  // Live subscription to caller's own Store Registration Request when awaiting approval or rejected
+  // Poll caller's Store Registration & approval status via D1 when awaiting approval or rejected
   useEffect(() => {
     if (!authReady || !authUid || !userProfileUid || userProfileActive) {
       setMyRegistration(null);
       return;
     }
 
-    const unsub = onSnapshot(
-      doc(db, 'storeRegistrations', authUid),
-      (snap) => {
-        if (!snap.exists()) {
+    let cancelled = false;
+    const pollStatus = async () => {
+      if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+      try {
+        const res = await d1Sync({ sinceRev: 0, platformRev: 0, scopes: [], knownScopes: [] });
+        if (cancelled) return;
+        setD1NotBoundMessage(null);
+        if (res.myRegistration) {
+          setMyRegistration(
+            mapStoreRegistrationDoc(
+              res.myRegistration.id || authUid,
+              res.myRegistration as unknown as Record<string, unknown>
+            )
+          );
+        } else {
           setMyRegistration(null);
-          return;
         }
-        setMyRegistration(
-          mapStoreRegistrationDoc(snap.id, snap.data() as Record<string, unknown>)
-        );
-      },
-      () => {
-        // Non-fatal if user signed in via Google without submitting a store registration doc
-        setMyRegistration(null);
+        if (res.profile) {
+          setUserProfile(res.profile);
+        }
+      } catch (err) {
+        if (!cancelled && isD1NotBoundError(err)) {
+          setD1NotBoundMessage(err instanceof Error ? err.message : 'Cloudflare D1 database is not bound.');
+        }
       }
-    );
+    };
 
-    return () => unsub();
+    void pollStatus();
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pollStatus();
+      }
+    }, 15_000);
+    const onFocus = () => void pollStatus();
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [authReady, authUid, userProfileUid, userProfileActive]);
 
   const activeOrgId = (userProfile?.organizationId ?? '').trim();
@@ -1026,31 +1218,10 @@ export default function App() {
   const canOperate = isStoreOperatorRole(userProfile?.role);
   const isAdmin = isAdminRole(userProfile?.role);
 
-  // Live subscription to caller's own Organization doc (enforces immediate SUSPENDED gate)
   useEffect(() => {
     if (!authReady || !authUid || !userProfileUid || !userProfileActive || activeOrgId.length < 3) {
       setCurrentOrganization(null);
-      return;
     }
-
-    const unsub = onSnapshot(
-      doc(db, 'organizations', activeOrgId),
-      (snap) => {
-        if (!snap.exists()) {
-          setCurrentOrganization(null);
-          return;
-        }
-        setCurrentOrganization(
-          mapOrganizationDoc(snap.id, snap.data() as Record<string, unknown>)
-        );
-      },
-      () => {
-        // Owner's org doc may not exist until auto-migration finishes on first launch
-        setCurrentOrganization(null);
-      }
-    );
-
-    return () => unsub();
   }, [authReady, authUid, userProfileUid, userProfileActive, activeOrgId]);
 
   const isStoreSuspended = Boolean(
@@ -1247,7 +1418,7 @@ export default function App() {
     [savedCompanyProfile, settings, currentOrganization]
   );
 
-  // Firestore real-time subscriptions (strictly gated on active unlocked session, valid ID token, & active org)
+  // D1 cloud sync gate (strictly gated on active unlocked session, valid ID token, & active org)
   const canSubscribe = Boolean(
     authReady &&
       authTokenReady &&
@@ -1256,8 +1427,7 @@ export default function App() {
       userProfile.active &&
       sessionUnlocked &&
       activeOrgId.length >= 3 &&
-      !isStoreSuspended &&
-      !quotaExceeded
+      !isStoreSuspended
   );
 
   // Lazy-latch secondary collection listeners once a relevant tab is opened in the current session,
@@ -1345,496 +1515,383 @@ export default function App() {
         } catch {
           // ignore storage write failure
         }
+        void syncFromD1Ref.current({ forceFull: true });
       })
       .catch(() => {
         // Non-fatal; Owner can also re-run manually in Platform Owner Dashboard
       });
   }, [canSubscribe, isPlatformOwner, userProfile, settings?.organizationName]);
 
-  useEffect(() => {
-    if (!canSubscribe || !authUid || activeOrgId.length < 3) return;
+  // Incremental D1 Sync Engine (/api/sync): replaces all Firestore onSnapshot listeners
+  const syncFromD1 = useCallback(
+    async (options?: { forceFull?: boolean }) => {
+      if (!canSubscribe || !authUid || activeOrgId.length < 3) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
-    const orgId = activeOrgId;
-    const unsubs: Array<() => void> = [];
-    setPartsLoaded(false);
-    setRacksLoaded(false);
-    setLubricantDrumsLoaded(false);
+      if (syncInFlightRef.current) {
+        pendingResyncRef.current = true;
+        return;
+      }
+      syncInFlightRef.current = true;
+      const orgId = activeOrgId;
 
-    // 1. Parts (Strictly scoped to activeOrgId)
-    const partsQuery = query(collection(db, 'parts'), where('workspaceId', '==', orgId));
-    unsubs.push(
-      onSnapshot(
-        partsQuery,
-        (snap) => {
-          const list: Part[] = snap.docs
-            .map((d) => {
-              const data = d.data();
-              return {
-                id: d.id,
-                workspaceId: orgId,
-                organizationId: orgId,
-                partNumber: String(data.partNumber ?? ''),
-                description: String(data.description ?? ''),
-                barcode: String(data.barcode ?? ''),
-                category: String(data.category ?? ''),
-                unit: String(data.unit ?? 'PCS'),
-                partMinStock: Number(data.partMinStock) || 0,
-                supersededBy: data.supersededBy ? String(data.supersededBy) : undefined,
-                replacesPartNo: data.replacesPartNo ? String(data.replacesPartNo) : undefined,
-                alternatePartNos: Array.isArray(data.alternatePartNos)
-                  ? data.alternatePartNos.map((v: unknown) => String(v))
-                  : undefined,
-                compatibleModels: data.compatibleModels ? String(data.compatibleModels) : undefined,
-                unitPrice:
-                  data.unitPrice !== undefined ? Number(data.unitPrice) || 0 : undefined,
-                lastIssuedDate: data.lastIssuedDate ? String(data.lastIssuedDate) : undefined,
-                createdBy: String(data.createdBy ?? ''),
-                createdAt: timestampToIso(data.createdAt),
-                updatedAt: timestampToIso(data.updatedAt),
-              };
-            })
-            .sort((a, b) => a.partNumber.localeCompare(b.partNumber));
-          setParts(list);
-          setPartsLoaded(true);
-          void saveOrgCollectionToIdb(orgId, 'parts', list);
-        },
-        (err) => reportListenerError(err, OperationType.LIST, 'parts')
-      )
-    );
+      try {
+        if (options?.forceFull || d1RevRef.current.orgId !== orgId) {
+          d1RevRef.current = { orgId, orgRev: 0, platformRev: 0 };
+          knownScopesRef.current = new Set();
+        }
 
-    // 2. Racks (Strictly scoped to activeOrgId)
-    const racksQuery = query(collection(db, 'racks'), where('workspaceId', '==', orgId));
-    unsubs.push(
-      onSnapshot(
-        racksQuery,
-        (snap) => {
-          const list: Rack[] = snap.docs
-            .map((d) => {
-              const data = d.data();
-              return {
-                id: d.id,
-                workspaceId: orgId,
-                organizationId: orgId,
-                code: String(data.code ?? ''),
-                name: String(data.name ?? ''),
-                zone: String(data.zone ?? ''),
-                notes: String(data.notes ?? ''),
-                active: Boolean(data.active),
-                createdBy: String(data.createdBy ?? ''),
-                createdAt: timestampToIso(data.createdAt),
-                updatedAt: timestampToIso(data.updatedAt),
-              };
-            })
-            .sort((a, b) => a.code.localeCompare(b.code));
-          setRacks(list);
-          setRacksLoaded(true);
-          void saveOrgCollectionToIdb(orgId, 'racks', list);
-        },
-        (err) => reportListenerError(err, OperationType.LIST, 'racks')
-      )
-    );
+        const scopes: string[] = ['core'];
+        if (vehicleSyncEnabled) scopes.push('vehicle');
+        if (estimatesSyncEnabled) scopes.push('estimates');
+        if (canOperate && auditLogsSyncEnabled) scopes.push('audit');
+        if (isAdmin && (isPlatformOwner || activeSection === 'users' || activeSection === 'platform')) {
+          scopes.push('users');
+        }
+        if (isPlatformOwner) {
+          scopes.push('platform');
+        }
 
-    // 3. Stock Balances (Strictly scoped to activeOrgId)
-    const balancesQuery = query(collection(db, 'stockBalances'), where('workspaceId', '==', orgId));
-    unsubs.push(
-      onSnapshot(
-        balancesQuery,
-        (snap) => {
-          const list: StockBalance[] = snap.docs
-            .map((d) => {
-              const data = d.data();
-              return {
-                id: d.id,
-                workspaceId: orgId,
-                organizationId: orgId,
-                partId: String(data.partId ?? ''),
-                partNumber: String(data.partNumber ?? ''),
-                partDescription: String(data.partDescription ?? ''),
-                barcode: String(data.barcode ?? ''),
-                rackId: String(data.rackId ?? ''),
-                rackCode: String(data.rackCode ?? ''),
-                totalIn: Number(data.totalIn) || 0,
-                totalOut: Number(data.totalOut) || 0,
-                currentBalance: Number(data.currentBalance) || 0,
-                rackMinStock: Number(data.rackMinStock ?? data.locationMinStock) || 0,
-                updatedBy: String(data.updatedBy ?? ''),
-                createdAt: timestampToIso(data.createdAt),
-                updatedAt: timestampToIso(data.updatedAt),
-              };
-            })
-            .sort((a, b) => {
-              const p = a.partNumber.localeCompare(b.partNumber);
-              if (p !== 0) return p;
-              return a.rackCode.localeCompare(b.rackCode);
-            });
-          setBalances(list);
-          void saveOrgCollectionToIdb(orgId, 'stockBalances', list);
-        },
-        (err) => reportListenerError(err, OperationType.LIST, 'stockBalances')
-      )
-    );
+        const res = await d1Sync({
+          sinceRev: d1RevRef.current.orgRev,
+          platformRev: d1RevRef.current.platformRev,
+          scopes,
+          knownScopes: Array.from(knownScopesRef.current),
+        });
 
-    // 4. Movements (Strictly scoped to activeOrgId)
-    const movementsQuery = query(collection(db, 'movements'), where('workspaceId', '==', orgId));
-    unsubs.push(
-      onSnapshot(
-        movementsQuery,
-        (snap) => {
-          const list: Movement[] = snap.docs
-            .map((d) => {
-              const data = d.data();
-              return {
-                id: d.id,
-                workspaceId: orgId,
-                organizationId: orgId,
-                idempotencyKey: String(data.idempotencyKey ?? d.id),
-                type: data.type as MovementType,
-                transferGroupId: String(data.transferGroupId ?? ''),
-                partId: String(data.partId ?? ''),
-                partNumber: String(data.partNumber ?? ''),
-                partDescription: String(data.partDescription ?? ''),
-                rackId: String(data.rackId ?? ''),
-                rackCode: String(data.rackCode ?? ''),
-                counterpartRackCode: String(data.counterpartRackCode ?? ''),
-                quantity: Number(data.quantity) || 0,
-                previousBalance: Number(data.previousBalance) || 0,
-                newBalance: Number(data.newBalance) || 0,
-                referenceNo: String(data.referenceNo ?? ''),
-                remarks: String(data.remarks ?? ''),
-                performedByUid: String(data.performedByUid ?? ''),
-                performedByName: String(data.performedByName ?? ''),
-                createdAt: timestampToIso(data.createdAt),
-              };
-            })
-            .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-          setMovements(list);
-          void saveOrgCollectionToIdb(orgId, 'movements', list);
-        },
-        (err) => reportListenerError(err, OperationType.LIST, 'movements')
-      )
-    );
+        setD1NotBoundMessage(null);
+        d1RevRef.current = { orgId, orgRev: res.orgRev, platformRev: res.platformRev };
 
-    // 5. Settings (Strictly scoped to activeOrgId)
-    const expectedSettingId = getSettingsDocId(orgId);
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'settings'), where('workspaceId', '==', orgId)),
-        (snap) => {
-          const docSnap = snap.docs.find((d) => d.id === expectedSettingId) ?? snap.docs[0];
-          if (!docSnap) {
-            setSettings(null);
-            return;
-          }
-          const data = docSnap.data();
-          setSettings({
-            id: docSnap.id,
-            workspaceId: orgId,
-            organizationId: orgId,
-            organizationName: String(data.organizationName ?? 'RackStock Store'),
-            warehouseCode: String(data.warehouseCode ?? 'WH-01'),
-            defaultMinStock: Number(data.defaultMinStock) || 0,
-            lowStockAlertPercent: Number(data.lowStockAlertPercent) || 20,
-            companyName: data.companyName ? String(data.companyName) : undefined,
-            companyLogoDataUrl: data.companyLogoDataUrl ? String(data.companyLogoDataUrl) : undefined,
-            companyAddress: data.companyAddress ? String(data.companyAddress) : undefined,
-            companyPhone: data.companyPhone ? String(data.companyPhone) : undefined,
-            companyGstin: data.companyGstin ? String(data.companyGstin) : undefined,
-            companyTermsAndConditions: data.companyTermsAndConditions
-              ? String(data.companyTermsAndConditions)
-              : undefined,
-            companyProfileUpdatedAt: data.companyProfileUpdatedAt
-              ? String(data.companyProfileUpdatedAt)
-              : undefined,
-            updatedBy: String(data.updatedBy ?? ''),
-            createdAt: timestampToIso(data.createdAt),
-            updatedAt: timestampToIso(data.updatedAt),
-          });
-        },
-        (err) => reportListenerError(err, OperationType.LIST, 'settings')
-      )
-    );
+        if (res.organization) {
+          setCurrentOrganization(
+            mapOrganizationDoc(
+              res.organization.id || orgId,
+              res.organization as unknown as Record<string, unknown>
+            )
+          );
+        } else if (res.suspended) {
+          setCurrentOrganization(null);
+        }
 
-    // 6. Lubricant Drums (Strictly scoped to activeOrgId; synced across all devices)
-    const lubricantsQuery = query(
-      collection(db, 'lubricantDrums'),
-      where('workspaceId', '==', orgId)
-    );
-    unsubs.push(
-      onSnapshot(
-        lubricantsQuery,
-        (snap) => {
-          const list = snap.docs
-            .map((d) => mapLubricantDrumDoc(d.id, orgId, d.data() as Record<string, unknown>))
-            .sort((a, b) => {
-              if (a.status !== b.status) return a.status === 'ACTIVE' ? -1 : 1;
-              return (b.updatedAtIso ?? b.createdAtIso ?? '').localeCompare(
-                a.updatedAtIso ?? a.createdAtIso ?? ''
-              );
-            });
-          let migratedFlag = false;
-          try {
-            migratedFlag =
-              typeof window !== 'undefined' &&
-              window.localStorage.getItem(`rackstock_lub_cloud_migrated_v1_${orgId}`) === '1';
-          } catch {
-            migratedFlag = false;
-          }
-          setLubricantDrums((prev) => {
-            // Preserve pre-migration local mobile drums in UI until one-time cloud upload completes
-            if (!migratedFlag && canOperate && list.length === 0 && prev.length > 0) {
+        if (res.profile) {
+          setUserProfile((prev) => {
+            if (
+              prev &&
+              prev.uid === res.profile.uid &&
+              prev.active === res.profile.active &&
+              prev.role === res.profile.role &&
+              prev.organizationId === res.profile.organizationId &&
+              prev.updatedAt === res.profile.updatedAt &&
+              prev.approvalStatus === res.profile.approvalStatus
+            ) {
               return prev;
             }
-            return list;
+            return res.profile;
           });
-          setLubricantDrumsLoaded(true);
-          if (migratedFlag || !canOperate || list.length > 0) {
-            void saveLubricantDrumsToIdb(orgId, list);
+        }
+
+        if (res.suspended) {
+          return;
+        }
+
+        const fullScopes = new Set(res.fullScopes ?? []);
+        const deltaScopes = new Set(res.deltaScopes ?? []);
+        for (const s of fullScopes) knownScopesRef.current.add(s);
+        for (const s of deltaScopes) knownScopesRef.current.add(s);
+
+        const cols = res.collections ?? {};
+        const dels = res.deletedIds ?? {};
+
+        // Safe non-destructive recovery check: if D1 is brand new (orgRev === 0 & core collections empty),
+        // preserve existing IndexedDB cache so the admin can upload it to D1 instead of losing local history.
+        let preserveLocalCoreCache = false;
+        if (fullScopes.has('core')) {
+          const serverCoreEmpty =
+            res.orgRev === 0 &&
+            (cols.parts ?? []).length === 0 &&
+            (cols.racks ?? []).length === 0 &&
+            (cols.stockBalances ?? []).length === 0 &&
+            (cols.movements ?? []).length === 0 &&
+            (cols.lubricantDrums ?? []).length === 0;
+
+          if (serverCoreEmpty) {
+            const [idbBulk, idbDrums] = await Promise.all([
+              loadOrgBulkDataFromIdb(orgId),
+              readLubricantDrumsFromIdb(orgId),
+            ]);
+            const hasLocalCore =
+              Boolean(
+                idbBulk &&
+                  (idbBulk.parts.length > 0 ||
+                    idbBulk.racks.length > 0 ||
+                    idbBulk.balances.length > 0 ||
+                    idbBulk.movements.length > 0)
+              ) ||
+              idbDrums.length > 0 ||
+              partsRef.current.length > 0 ||
+              racksRef.current.length > 0 ||
+              balancesRef.current.length > 0 ||
+              movementsRef.current.length > 0 ||
+              lubricantDrumsRef.current.length > 0;
+
+            if (hasLocalCore) {
+              preserveLocalCoreCache = true;
+              if (idbBulk) {
+                if (partsRef.current.length === 0 && idbBulk.parts.length > 0) {
+                  setParts(idbBulk.parts);
+                }
+                if (racksRef.current.length === 0 && idbBulk.racks.length > 0) {
+                  setRacks(idbBulk.racks);
+                }
+                if (balancesRef.current.length === 0 && idbBulk.balances.length > 0) {
+                  setBalances(idbBulk.balances);
+                }
+                if (movementsRef.current.length === 0 && idbBulk.movements.length > 0) {
+                  setMovements(idbBulk.movements);
+                }
+              }
+              if (lubricantDrumsRef.current.length === 0 && idbDrums.length > 0) {
+                setLubricantDrums(idbDrums);
+              }
+              setHasRecoverableLocalCache(true);
+              setPartsLoaded(true);
+              setRacksLoaded(true);
+              setLubricantDrumsLoaded(true);
+            }
+          } else {
+            setHasRecoverableLocalCache(false);
           }
-        },
-        (err) => reportListenerError(err, OperationType.LIST, 'lubricantDrums')
-      )
-    );
+        }
 
-    return () => {
-      for (const unsub of unsubs) unsub();
-    };
-  }, [canSubscribe, canOperate, authUid, activeOrgId, listenerRetryNonce, reportListenerError]);
+        if (!preserveLocalCoreCache && (fullScopes.has('core') || deltaScopes.has('core'))) {
+          const isFull = fullScopes.has('core');
 
-  // Deferred Vehicle Register subscription (latches once Vehicle Register, Estimate, Reorder, FSN, Reports, or Backup opens)
-  useEffect(() => {
-    if (!canSubscribe || !authUid || activeOrgId.length < 3 || !vehicleSyncEnabled) {
-      return;
-    }
+          if (isFull || (cols.parts ?? []).length > 0 || (dels.parts ?? []).length > 0) {
+            const incomingParts = (cols.parts ?? []).map((r) => mapPartRow(r, orgId));
+            const nextParts = isFull
+              ? incomingParts.sort(sortParts)
+              : mergeById(partsRef.current, incomingParts, dels.parts ?? [], sortParts);
+            setParts(nextParts);
+            void saveOrgCollectionToIdb(orgId, 'parts', nextParts);
+          }
+          setPartsLoaded(true);
 
-    const uid = authUid;
-    const orgId = activeOrgId;
-    const vehicleQuery = canOperate
-      ? query(collection(db, 'vehicleRegisters'), where('workspaceId', '==', orgId))
-      : query(
-          collection(db, 'vehicleRegisters'),
-          where('workspaceId', '==', orgId),
-          where('createdByUid', '==', uid)
-        );
+          if (isFull || (cols.racks ?? []).length > 0 || (dels.racks ?? []).length > 0) {
+            const incomingRacks = (cols.racks ?? []).map((r) => mapRackRow(r, orgId));
+            const nextRacks = isFull
+              ? incomingRacks.sort(sortRacks)
+              : mergeById(racksRef.current, incomingRacks, dels.racks ?? [], sortRacks);
+            setRacks(nextRacks);
+            void saveOrgCollectionToIdb(orgId, 'racks', nextRacks);
+          }
+          setRacksLoaded(true);
 
-    const unsub = onSnapshot(
-      vehicleQuery,
-      (snap) => {
-        const list: VehicleRegisterEntry[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              workspaceId: orgId,
-              organizationId: orgId,
-              date: String(data.date ?? ''),
-              vehicleNumber: String(data.vehicleNumber ?? ''),
-              partId: String(data.partId ?? ''),
-              partNumber: String(data.partNumber ?? ''),
-              description: String(data.description ?? ''),
-              quantity: Number(data.quantity) || 0,
-              jobCardNumber: String(data.jobCardNumber ?? ''),
-              issueType: (
-                data.issueType === 'OTC'
-                  ? 'OTC'
-                  : data.issueType === 'FLOOR'
-                    ? 'FLOOR'
-                    : undefined
-              ) as VehicleRegisterEntry['issueType'],
-              paidPrice: Number(data.paidPrice) || 0,
-              warrantyPrice: Number(data.warrantyPrice) || 0,
-              amcPrice: Number(data.amcPrice) || 0,
-              fmsPrice: Number(data.fmsPrice) || 0,
-              rackId: data.rackId ? String(data.rackId) : undefined,
-              rackCode: data.rackCode ? String(data.rackCode) : undefined,
-              movementId: data.movementId ? String(data.movementId) : undefined,
-              createdByUid: String(data.createdByUid ?? ''),
-              createdBy: String(data.createdBy ?? ''),
-              createdAt: timestampToIso(data.createdAt),
-              updatedAt: timestampToIso(data.updatedAt),
-            };
-          })
-          .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
-        setVehicleEntries(list);
-        void saveOrgCollectionToIdb(orgId, 'vehicleEntries', list);
-      },
-      (err) => reportListenerError(err, OperationType.LIST, 'vehicleRegisters')
-    );
+          if (isFull || (cols.stockBalances ?? []).length > 0 || (dels.stockBalances ?? []).length > 0) {
+            const incomingBalances = (cols.stockBalances ?? []).map((r) => mapBalanceRow(r, orgId));
+            const nextBalances = isFull
+              ? incomingBalances.sort(sortBalances)
+              : mergeById(balancesRef.current, incomingBalances, dels.stockBalances ?? [], sortBalances);
+            setBalances(nextBalances);
+            void saveOrgCollectionToIdb(orgId, 'stockBalances', nextBalances);
+          }
 
-    return () => unsub();
-  }, [
-    canSubscribe,
-    canOperate,
-    authUid,
-    activeOrgId,
-    vehicleSyncEnabled,
-    listenerRetryNonce,
-    reportListenerError,
-  ]);
+          if (isFull || (cols.movements ?? []).length > 0 || (dels.movements ?? []).length > 0) {
+            const incomingMovements = (cols.movements ?? []).map((r) => mapMovementRow(r, orgId));
+            const nextMovements = isFull
+              ? incomingMovements.sort(sortMovements)
+              : mergeById(movementsRef.current, incomingMovements, dels.movements ?? [], sortMovements);
+            setMovements(nextMovements);
+            void saveOrgCollectionToIdb(orgId, 'movements', nextMovements);
+          }
 
-  // Deferred Estimates / Quotations subscription (latches once Estimate, Vehicle Register, or Backup opens)
-  useEffect(() => {
-    if (!canSubscribe || activeOrgId.length < 3 || !estimatesSyncEnabled) {
-      return;
-    }
+          if (isFull || (cols.settings ?? []).length > 0 || (dels.settings ?? []).length > 0) {
+            const expectedSettingId = getSettingsDocId(orgId);
+            const rawSettingsList = cols.settings ?? [];
+            const matchedSetting =
+              rawSettingsList.find((r) => String(r.id ?? '') === expectedSettingId) ?? rawSettingsList[0];
+            if (matchedSetting) {
+              setSettings(mapSettingsRow(matchedSetting, orgId));
+            } else if (isFull || (dels.settings ?? []).length > 0) {
+              setSettings(null);
+            }
+          }
 
-    const orgId = activeOrgId;
-    const estimatesQuery = query(collection(db, 'estimates'), where('workspaceId', '==', orgId));
-    const unsub = onSnapshot(
-      estimatesQuery,
-      (snap) => {
-        const validStatuses: EstimateStatus[] = [
-          'DRAFT',
-          'FINALIZED',
-          'ACCEPTED',
-          'REJECTED',
-          'CONVERTED',
-        ];
-        const list: Estimate[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            const rawStatus = String(data.status ?? 'DRAFT') as EstimateStatus;
-            const status: EstimateStatus = validStatuses.includes(rawStatus)
-              ? rawStatus
-              : 'DRAFT';
-            const rawGstType = String(data.gstType ?? 'INTRA_STATE');
-            const gstType: EstimateGstType =
-              rawGstType === 'INTER_STATE' ? 'INTER_STATE' : 'INTRA_STATE';
-            const rawItems = Array.isArray(data.items) ? data.items : [];
-            const items: EstimateItem[] = rawItems.map((item: Record<string, unknown>, idx) => {
-              const parsed: EstimateItem = {
-                id: String(item?.id ?? `item_${idx + 1}`),
-                partId: String(item?.partId ?? ''),
-                partNumber: String(item?.partNumber ?? ''),
-                description: String(item?.description ?? ''),
-                quantity: Number(item?.quantity) || 0,
-                rate: Number(item?.rate) || 0,
-                amount: Number(item?.amount) || 0,
-                isManualPart: Boolean(item?.isManualPart),
-                referenceStockAtCreation: Number(item?.referenceStockAtCreation) || 0,
-              };
-              if (typeof item?.gstEnabled === 'boolean') parsed.gstEnabled = item.gstEnabled;
-              if (typeof item?.gstRate === 'number') parsed.gstRate = item.gstRate;
-              if (typeof item?.taxableAmount === 'number') parsed.taxableAmount = item.taxableAmount;
-              if (typeof item?.cgstAmount === 'number') parsed.cgstAmount = item.cgstAmount;
-              if (typeof item?.sgstAmount === 'number') parsed.sgstAmount = item.sgstAmount;
-              if (typeof item?.igstAmount === 'number') parsed.igstAmount = item.igstAmount;
-              if (typeof item?.gstAmount === 'number') parsed.gstAmount = item.gstAmount;
-              if (typeof item?.lineTotal === 'number') parsed.lineTotal = item.lineTotal;
-              return parsed;
+          if (isFull || (cols.lubricantDrums ?? []).length > 0 || (dels.lubricantDrums ?? []).length > 0) {
+            const incomingDrums = (cols.lubricantDrums ?? [])
+              .map((r) => mapLubricantDrumDoc(String(r.id ?? ''), orgId, r))
+              .sort(sortDrums);
+            let migratedFlag = false;
+            try {
+              migratedFlag =
+                typeof window !== 'undefined' &&
+                window.localStorage.getItem(`rackstock_lub_cloud_migrated_v1_${orgId}`) === '1';
+            } catch {
+              migratedFlag = false;
+            }
+            const nextDrums = isFull
+              ? incomingDrums
+              : mergeById(lubricantDrumsRef.current, incomingDrums, dels.lubricantDrums ?? [], sortDrums);
+
+            setLubricantDrums((prev) => {
+              if (isFull && !migratedFlag && canOperate && nextDrums.length === 0 && prev.length > 0) {
+                return prev;
+              }
+              return nextDrums;
             });
+            setLubricantDrumsLoaded(true);
+            if (!isFull || migratedFlag || !canOperate || nextDrums.length > 0) {
+              void saveLubricantDrumsToIdb(orgId, nextDrums);
+            }
+          } else {
+            setLubricantDrumsLoaded(true);
+          }
+        }
 
-            const gstMode: Estimate['gstMode'] =
-              data.gstMode === 'COMPONENT' ? 'COMPONENT' : 'LEGACY_GLOBAL';
+        if (!preserveLocalCoreCache && (fullScopes.has('vehicle') || deltaScopes.has('vehicle'))) {
+          const isFull = fullScopes.has('vehicle');
+          if (isFull || (cols.vehicleRegisters ?? []).length > 0 || (dels.vehicleRegisters ?? []).length > 0) {
+            const incomingVehicles = (cols.vehicleRegisters ?? []).map((r) => mapVehicleRow(r, orgId));
+            const nextVehicles = isFull
+              ? incomingVehicles.sort(sortVehicles)
+              : mergeById(
+                  vehicleEntriesRef.current,
+                  incomingVehicles,
+                  dels.vehicleRegisters ?? [],
+                  sortVehicles
+                );
+            setVehicleEntries(nextVehicles);
+            void saveOrgCollectionToIdb(orgId, 'vehicleEntries', nextVehicles);
+          }
+        }
 
-            return {
-              id: d.id,
-              workspaceId: orgId,
-              organizationId: orgId,
-              estimateNumber: String(data.estimateNumber ?? ''),
-              revisionNumber: Number(data.revisionNumber) || 1,
-              sourceEstimateNumber: String(data.sourceEstimateNumber ?? ''),
-              estimateDate: String(data.estimateDate ?? ''),
-              vehicleNumber: String(data.vehicleNumber ?? ''),
-              customerName: String(data.customerName ?? ''),
-              customerMobile: String(data.customerMobile ?? ''),
-              status,
-              items,
-              computerCharges: Number(data.computerCharges) || 0,
-              computerGstEnabled:
-                typeof data.computerGstEnabled === 'boolean' ? data.computerGstEnabled : undefined,
-              computerGstRate:
-                typeof data.computerGstRate === 'number' ? data.computerGstRate : undefined,
-              computerTaxableAmount:
-                typeof data.computerTaxableAmount === 'number'
-                  ? data.computerTaxableAmount
-                  : undefined,
-              computerGstAmount:
-                typeof data.computerGstAmount === 'number' ? data.computerGstAmount : undefined,
-              labourCharges: Number(data.labourCharges) || 0,
-              labourGstEnabled:
-                typeof data.labourGstEnabled === 'boolean' ? data.labourGstEnabled : undefined,
-              labourGstRate:
-                typeof data.labourGstRate === 'number' ? data.labourGstRate : undefined,
-              labourTaxableAmount:
-                typeof data.labourTaxableAmount === 'number'
-                  ? data.labourTaxableAmount
-                  : undefined,
-              labourGstAmount:
-                typeof data.labourGstAmount === 'number' ? data.labourGstAmount : undefined,
-              otherCharges: Number(data.otherCharges) || 0,
-              otherChargesLabel: String(data.otherChargesLabel ?? ''),
-              otherGstEnabled:
-                typeof data.otherGstEnabled === 'boolean' ? data.otherGstEnabled : undefined,
-              otherGstRate:
-                typeof data.otherGstRate === 'number' ? data.otherGstRate : undefined,
-              otherTaxableAmount:
-                typeof data.otherTaxableAmount === 'number' ? data.otherTaxableAmount : undefined,
-              otherGstAmount:
-                typeof data.otherGstAmount === 'number' ? data.otherGstAmount : undefined,
-              manualCharges: Array.isArray(data.manualCharges)
-                ? data.manualCharges.map((rawMc: Record<string, unknown>, idx: number) => ({
-                    id: String(rawMc?.id ?? `mc_${idx + 1}`),
-                    label: String(rawMc?.label ?? ''),
-                    amount: Number(rawMc?.amount) || 0,
-                    gstEnabled: Boolean(rawMc?.gstEnabled),
-                    gstRate: Number(rawMc?.gstRate) || 0,
-                    taxableAmount:
-                      typeof rawMc?.taxableAmount === 'number'
-                        ? rawMc.taxableAmount
-                        : undefined,
-                    cgstAmount:
-                      typeof rawMc?.cgstAmount === 'number' ? rawMc.cgstAmount : undefined,
-                    sgstAmount:
-                      typeof rawMc?.sgstAmount === 'number' ? rawMc.sgstAmount : undefined,
-                    igstAmount:
-                      typeof rawMc?.igstAmount === 'number' ? rawMc.igstAmount : undefined,
-                    gstAmount:
-                      typeof rawMc?.gstAmount === 'number' ? rawMc.gstAmount : undefined,
-                    lineTotal:
-                      typeof rawMc?.lineTotal === 'number' ? rawMc.lineTotal : undefined,
-                  }))
-                : undefined,
-              discountAmount: Number(data.discountAmount) || 0,
-              gstMode,
-              gstEnabled: Boolean(data.gstEnabled),
-              gstType,
-              gstRate: Number(data.gstRate) || 0,
-              gstin: String(data.gstin ?? ''),
-              partsSubtotal: Number(data.partsSubtotal) || 0,
-              additionalChargesTotal: Number(data.additionalChargesTotal) || 0,
-              nonTaxableAmount:
-                typeof data.nonTaxableAmount === 'number' ? data.nonTaxableAmount : undefined,
-              taxableAmount: Number(data.taxableAmount) || 0,
-              cgstAmount: Number(data.cgstAmount) || 0,
-              sgstAmount: Number(data.sgstAmount) || 0,
-              igstAmount: Number(data.igstAmount) || 0,
-              gstAmount: Number(data.gstAmount) || 0,
-              grandTotal: Number(data.grandTotal) || 0,
-              notes: String(data.notes ?? ''),
-              termsAndConditions: String(data.termsAndConditions ?? ''),
-              convertedJobCardNumber: String(data.convertedJobCardNumber ?? ''),
-              convertedAt: String(data.convertedAt ?? ''),
-              createdByUid: String(data.createdByUid ?? ''),
-              createdBy: String(data.createdBy ?? ''),
-              createdAt: timestampToIso(data.createdAt),
-              updatedAt: timestampToIso(data.updatedAt),
-            };
-          })
-          .sort((a, b) => {
-            const dateCmp = (b.estimateDate ?? '').localeCompare(a.estimateDate ?? '');
-            if (dateCmp !== 0) return dateCmp;
-            return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
-          });
-        setEstimates(list);
-        void saveOrgCollectionToIdb(orgId, 'estimates', list);
-      },
-      (err) => reportListenerError(err, OperationType.LIST, 'estimates')
-    );
+        if (!preserveLocalCoreCache && (fullScopes.has('estimates') || deltaScopes.has('estimates'))) {
+          const isFull = fullScopes.has('estimates');
+          if (isFull || (cols.estimates ?? []).length > 0 || (dels.estimates ?? []).length > 0) {
+            const incomingEsts = (cols.estimates ?? []).map((r) => mapEstimateRow(r, orgId));
+            const nextEsts = isFull
+              ? incomingEsts.sort(sortEstimates)
+              : mergeById(estimatesRef.current, incomingEsts, dels.estimates ?? [], sortEstimates);
+            setEstimates(nextEsts);
+            void saveOrgCollectionToIdb(orgId, 'estimates', nextEsts);
+          }
+        }
 
-    return () => unsub();
-  }, [canSubscribe, activeOrgId, estimatesSyncEnabled, listenerRetryNonce, reportListenerError]);
+        if (canOperate && (fullScopes.has('audit') || deltaScopes.has('audit'))) {
+          const isFull = fullScopes.has('audit');
+          if (isFull || (cols.auditLogs ?? []).length > 0 || (dels.auditLogs ?? []).length > 0) {
+            const incomingAudits = (cols.auditLogs ?? []).map((r) => mapAuditRow(r, orgId));
+            setAuditLogs((prev) =>
+              isFull
+                ? incomingAudits.sort(sortAudits)
+                : mergeById(prev, incomingAudits, dels.auditLogs ?? [], sortAudits).slice(0, 500)
+            );
+          }
+        }
 
-  // One-time safe upload of any locally saved mobile oil drums to Cloud Firestore
+        if (isAdmin && fullScopes.has('users') && Array.isArray(cols.users)) {
+          const nextUsers = (cols.users as unknown as UserProfile[]).slice().sort(sortUsers);
+          setUsers(nextUsers);
+        }
+
+        if (isPlatformOwner && fullScopes.has('platform')) {
+          if (Array.isArray(cols.organizations)) {
+            setOrganizations(
+              cols.organizations
+                .map((r) => mapOrganizationDoc(String(r.id ?? ''), r))
+                .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
+            );
+          }
+          if (Array.isArray(cols.storeRegistrations)) {
+            setStoreRegistrations(
+              cols.storeRegistrations
+                .map((r) => mapStoreRegistrationDoc(String(r.id ?? r.uid ?? ''), r))
+                .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
+            );
+          }
+          if (Array.isArray(cols.platformAuditLogs)) {
+            setPlatformAuditLogs(
+              cols.platformAuditLogs
+                .map((r) => mapPlatformAuditLogDoc(String(r.id ?? ''), r))
+                .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
+            );
+          }
+        }
+      } catch (err) {
+        if (isD1NotBoundError(err)) {
+          setD1NotBoundMessage(
+            err instanceof Error
+              ? err.message
+              : 'Cloudflare D1 database binding (DB) is missing.'
+          );
+        }
+        // Preserve offline IndexedDB cache on transient network / server errors
+      } finally {
+        syncInFlightRef.current = false;
+        if (pendingResyncRef.current) {
+          pendingResyncRef.current = false;
+          void syncFromD1Ref.current();
+        }
+      }
+    },
+    [
+      canSubscribe,
+      authUid,
+      activeOrgId,
+      vehicleSyncEnabled,
+      estimatesSyncEnabled,
+      canOperate,
+      auditLogsSyncEnabled,
+      isAdmin,
+      isPlatformOwner,
+      activeSection,
+    ]
+  );
+  syncFromD1Ref.current = syncFromD1;
+
+  // Trigger initial & scope-activated D1 sync
+  useEffect(() => {
+    if (!canSubscribe || !authUid || activeOrgId.length < 3) return;
+    void syncFromD1();
+  }, [canSubscribe, authUid, activeOrgId, syncFromD1]);
+
+  // Lightweight 15s foreground poll + focus / visibility / online triggers (1-row rev check when idle)
+  useEffect(() => {
+    if (!canSubscribe || !authUid || activeOrgId.length < 3) return;
+    const triggerVisibleSync = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        void syncFromD1Ref.current();
+      }
+    };
+    const intervalId = window.setInterval(triggerVisibleSync, 15_000);
+    window.addEventListener('focus', triggerVisibleSync);
+    window.addEventListener('online', triggerVisibleSync);
+    document.addEventListener('visibilitychange', triggerVisibleSync);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', triggerVisibleSync);
+      window.removeEventListener('online', triggerVisibleSync);
+      document.removeEventListener('visibilitychange', triggerVisibleSync);
+    };
+  }, [canSubscribe, authUid, activeOrgId]);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setUsers([]);
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (!isPlatformOwner) {
+      setOrganizations([]);
+      setStoreRegistrations([]);
+      setPlatformAuditLogs([]);
+    }
+  }, [isPlatformOwner]);
+
+  // One-time safe upload of any locally saved mobile oil drums to D1 cloud
   useEffect(() => {
     if (
       !canSubscribe ||
@@ -1882,6 +1939,7 @@ export default function App() {
         if (res.migratedCount === 0) {
           await saveLubricantDrumsToIdb(activeOrgId, cloudDrums);
         } else {
+          void syncFromD1Ref.current();
           showToast(
             language === 'hi'
               ? `${res.migratedCount} ऑयल ड्रम क्लाउड पर सिंक हो गए (अब फोन और PC दोनों पर दिखेंगे)`
@@ -1906,183 +1964,6 @@ export default function App() {
     language,
     showToast,
   ]);
-
-  // Role-gated subscriptions: Audit Logs (deferred until Movements/Audit Logs view is opened, then latched)
-  useEffect(() => {
-    if (!canSubscribe || !canOperate || activeOrgId.length < 3 || !auditLogsSyncEnabled) {
-      return;
-    }
-
-    const orgId = activeOrgId;
-    const unsub = onSnapshot(
-      query(collection(db, 'auditLogs'), where('workspaceId', '==', orgId), limit(500)),
-      (snap) => {
-        const list: AuditLog[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              workspaceId: orgId,
-              organizationId: orgId,
-              action: String(data.action ?? ''),
-              entityType: String(data.entityType ?? ''),
-              entityId: String(data.entityId ?? ''),
-              summary: String(data.summary ?? ''),
-              actorUid: String(data.actorUid ?? ''),
-              actorName: String(data.actorName ?? ''),
-              actorRole: normalizeUserRole(data.actorRole),
-              createdAt: timestampToIso(data.createdAt),
-            };
-          })
-          .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-        setAuditLogs(list);
-      },
-      (err) => reportListenerError(err, OperationType.LIST, 'auditLogs')
-    );
-
-    return () => unsub();
-  }, [
-    canSubscribe,
-    canOperate,
-    activeOrgId,
-    auditLogsSyncEnabled,
-    listenerRetryNonce,
-    reportListenerError,
-  ]);
-
-  // Role-gated subscriptions: Users list (deferred to Users / Platform views; Owner gets lightweight pending query elsewhere)
-  useEffect(() => {
-    if (!canSubscribe || !isAdmin || activeOrgId.length < 3) {
-      setUsers([]);
-      return;
-    }
-
-    const needFullUsersList = activeSection === 'users' || activeSection === 'platform';
-    if (!needFullUsersList && !isPlatformOwner) {
-      return;
-    }
-
-    const usersQuery = isPlatformOwner
-      ? needFullUsersList
-        ? collection(db, 'users')
-        : query(collection(db, 'users'), where('active', '==', false), limit(100))
-      : query(collection(db, 'users'), where('organizationId', '==', activeOrgId));
-
-    const unsub = onSnapshot(
-      usersQuery,
-      (snap) => {
-        const list: UserProfile[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            const email = String(data.email ?? '');
-            const isOwner = isPlatformOwnerEmail(email);
-            const rawStatus = String(data.approvalStatus ?? '');
-            const approvalStatus: UserApprovalStatus =
-              rawStatus === 'pending' || rawStatus === 'approved' || rawStatus === 'rejected'
-                ? rawStatus
-                : 'approved';
-            const active = isOwner ? true : Boolean(data.active);
-            const role = normalizeUserRole(data.role, email);
-            const rawOrgId = String(data.organizationId ?? '').trim();
-            const isLegacyActiveOwnerStaff =
-              !rawOrgId && active && approvalStatus === 'approved';
-            const organizationId = rawOrgId
-              ? rawOrgId
-              : isOwner || isLegacyActiveOwnerStaff
-                ? OWNER_ORGANIZATION_ID
-                : '';
-
-            return {
-              uid: String(data.uid ?? d.id),
-              email,
-              displayName: String(data.displayName ?? ''),
-              mobile: data.mobile ? String(data.mobile) : undefined,
-              role,
-              organizationId,
-              active,
-              accountStatus: isOwner
-                ? 'ACTIVE'
-                : deriveAccountStatus(data.accountStatus, active, approvalStatus),
-              approvalStatus: isOwner ? 'approved' : approvalStatus,
-              language: (data.language === 'hi' ? 'hi' : 'en') as Language,
-              theme: (['light', 'dark', 'system'].includes(String(data.theme))
-                ? data.theme
-                : 'system') as ThemeMode,
-              createdAt: timestampToIso(data.createdAt),
-              updatedAt: timestampToIso(data.updatedAt),
-            };
-          })
-          .sort((a, b) => a.displayName.localeCompare(b.displayName));
-        setUsers(list);
-      },
-      (err) => reportListenerError(err, OperationType.LIST, 'users')
-    );
-
-    return () => unsub();
-  }, [canSubscribe, isAdmin, isPlatformOwner, activeOrgId, activeSection, listenerRetryNonce, reportListenerError]);
-
-  // Platform Owner exclusive subscriptions: organizations & platformAuditLogs deferred to Platform tab;
-  // only PENDING storeRegistrations are subscribed outside Platform tab for the notification badge.
-  useEffect(() => {
-    if (!canSubscribe || !isPlatformOwner) {
-      setOrganizations([]);
-      setStoreRegistrations([]);
-      setPlatformAuditLogs([]);
-      return;
-    }
-
-    const unsubs: Array<() => void> = [];
-    const onPlatformTab = activeSection === 'platform';
-
-    if (onPlatformTab) {
-      unsubs.push(
-        onSnapshot(
-          collection(db, 'organizations'),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => mapOrganizationDoc(d.id, d.data() as Record<string, unknown>))
-              .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-            setOrganizations(list);
-          },
-          (err) => reportListenerError(err, OperationType.LIST, 'organizations')
-        )
-      );
-
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'platformAuditLogs'), limit(300)),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => mapPlatformAuditLogDoc(d.id, d.data() as Record<string, unknown>))
-              .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-            setPlatformAuditLogs(list);
-          },
-          (err) => reportListenerError(err, OperationType.LIST, 'platformAuditLogs')
-        )
-      );
-    }
-
-    const regQuery = onPlatformTab
-      ? collection(db, 'storeRegistrations')
-      : query(collection(db, 'storeRegistrations'), where('status', '==', 'PENDING'), limit(100));
-
-    unsubs.push(
-      onSnapshot(
-        regQuery,
-        (snap) => {
-          const list = snap.docs
-            .map((d) => mapStoreRegistrationDoc(d.id, d.data() as Record<string, unknown>))
-            .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-          setStoreRegistrations(list);
-        },
-        (err) => reportListenerError(err, OperationType.LIST, 'storeRegistrations')
-      )
-    );
-
-    return () => {
-      for (const unsub of unsubs) unsub();
-    };
-  }, [canSubscribe, isPlatformOwner, activeSection, listenerRetryNonce, reportListenerError]);
 
   const pendingStoresCount = useMemo(
     () =>
@@ -2115,6 +1996,7 @@ export default function App() {
       const result = await syncOfflineQueue(userProfile);
       setPendingOps(result.remaining);
       if (result.synced > 0) {
+        void syncFromD1Ref.current();
         showToast(`${t('operationSuccessToast')} (${result.synced})`, 'success');
       } else if (result.failed > 0) {
         showToast(t('errorGeneric'), 'error');
@@ -2395,6 +2277,7 @@ export default function App() {
         existingBalances: activeBalances,
       });
       noteInventoryMutated();
+      void syncFromD1Ref.current();
       showToast(t('savedSuccessfully'), 'success');
     } catch (err) {
       if (err instanceof BusinessRuleError) {
@@ -2420,6 +2303,7 @@ export default function App() {
     try {
       await updateRackMinStock(userProfile, balance, minStock);
       noteInventoryMutated();
+      void syncFromD1Ref.current();
       showToast(t('savedSuccessfully'), 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('errorGeneric'), 'error');
@@ -2450,6 +2334,7 @@ export default function App() {
         existingBalances: activeBalances,
       });
       noteInventoryMutated();
+      void syncFromD1Ref.current();
       showToast(t('savedSuccessfully'), 'success');
     } catch (err) {
       if (err instanceof BusinessRuleError) {
@@ -2486,6 +2371,7 @@ export default function App() {
           showToast(t('errDuplicateTx'), 'info');
         } else {
           noteInventoryMutated();
+          void syncFromD1Ref.current();
           showToast(t('deletedSuccessfully'), 'success');
         }
       } else if (deleteTarget.type === 'part') {
@@ -2498,14 +2384,17 @@ export default function App() {
           showToast(t('errDuplicateTx'), 'info');
         } else {
           noteInventoryMutated();
+          void syncFromD1Ref.current();
           showToast(t('deletedSuccessfully'), 'success');
         }
       } else if (deleteTarget.type === 'rack') {
         await deleteRackRecord(userProfile, deleteTarget.item);
         noteInventoryMutated();
+        void syncFromD1Ref.current();
         showToast(t('deletedSuccessfully'), 'success');
       } else if (deleteTarget.type === 'user') {
         const res = await deleteUserAccount(userProfile, deleteTarget.item);
+        void syncFromD1Ref.current();
         showToast(
           res.authRemovalRequired
             ? language === 'hi'
@@ -2526,6 +2415,7 @@ export default function App() {
         }
         await deleteVehicleRegisterEntry(userProfile, deleteTarget.item, activeBalances);
         noteInventoryMutated();
+        void syncFromD1Ref.current();
         showToast(t('deletedSuccessfully'), 'success');
       }
       setDeleteTarget(null);
@@ -2571,6 +2461,7 @@ export default function App() {
         showToast(t('errDuplicateTx'), 'info');
       } else {
         noteInventoryMutated();
+        void syncFromD1Ref.current();
         showToast(t('operationSuccessToast'), 'success');
       }
     } catch (err) {
@@ -2643,7 +2534,10 @@ export default function App() {
         racks,
         activeBalances
       );
-      if (appliedCount > 0) noteInventoryMutated();
+      if (appliedCount > 0) {
+        noteInventoryMutated();
+        void syncFromD1Ref.current();
+      }
       showToast(`${t('importCompleteToast')} (${appliedCount})`, 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('errorGeneric'), 'error');
@@ -2663,6 +2557,7 @@ export default function App() {
     try {
       await clearAllInventoryData(userProfile);
       noteInventoryMutated();
+      void syncFromD1Ref.current({ forceFull: true });
       showToast(t('clearInventorySuccess'), 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('errorGeneric'), 'error');
@@ -2684,6 +2579,7 @@ export default function App() {
     setSaving(true);
     try {
       await updateUserRoleOrStatus(userProfile, target, updates);
+      void syncFromD1Ref.current();
       showToast(t('roleUpdatedToast'), 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
@@ -2704,6 +2600,7 @@ export default function App() {
     setSaving(true);
     try {
       await approveUserAccount(userProfile, target, role);
+      void syncFromD1Ref.current();
       showToast(t('userApprovedToast'), 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
@@ -2723,6 +2620,7 @@ export default function App() {
     setSaving(true);
     try {
       await rejectUserAccount(userProfile, target);
+      void syncFromD1Ref.current();
       showToast(t('userRejectedToast'), 'info');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
@@ -2748,6 +2646,7 @@ export default function App() {
     setSaving(true);
     try {
       await createUserAccount(userProfile, input);
+      void syncFromD1Ref.current();
       showToast(t('toastStaffCreated'), 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
@@ -2769,6 +2668,7 @@ export default function App() {
     setSaving(true);
     try {
       await approveStoreRegistration(userProfile, req);
+      void syncFromD1Ref.current();
       showToast(t('storeApprovedToast'), 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('errorGeneric'), 'error');
@@ -2787,6 +2687,7 @@ export default function App() {
     setSaving(true);
     try {
       await rejectStoreRegistration(userProfile, req, reason);
+      void syncFromD1Ref.current();
       showToast(t('storeRejectedToast'), 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('errorGeneric'), 'error');
@@ -2805,6 +2706,7 @@ export default function App() {
     setSaving(true);
     try {
       await setOrganizationStatus(userProfile, org, status);
+      void syncFromD1Ref.current();
       showToast(
         status === 'SUSPENDED' ? t('storeSuspendedToast') : t('storeReactivatedToast'),
         status === 'SUSPENDED' ? 'info' : 'success'
@@ -2826,6 +2728,7 @@ export default function App() {
     setSaving(true);
     try {
       await setStoreSupportAccess(userProfile, currentOrganization, grant, 60);
+      void syncFromD1Ref.current();
       showToast(grant ? t('supportAccessGrantedToast') : t('supportAccessRevokedToast'), 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('errorGeneric'), 'error');
@@ -2848,6 +2751,7 @@ export default function App() {
         settings?.organizationName
       );
       setMigrationReport(report);
+      void syncFromD1Ref.current({ forceFull: true });
       showToast(t('ownerMigrationCompleteToast'), 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('errorGeneric'), 'error');
@@ -2866,6 +2770,7 @@ export default function App() {
     setSaving(true);
     try {
       const res = await resetUserAccount(userProfile, target);
+      void syncFromD1Ref.current();
       if (res.resetEmailSent) {
         showToast(`${t('toastResetEmailSent')} ${target.email}.`, 'success');
       } else if (res.resetEmailError) {
@@ -2903,6 +2808,7 @@ export default function App() {
         activeOrgId || OWNER_ORGANIZATION_ID,
         `Exported SHA-256 signed JSON backup (${parts.length} parts, ${balances.length} balances)`
       );
+      void syncFromD1Ref.current();
     } catch {
       // Download still proceeds
     }
@@ -2935,10 +2841,125 @@ export default function App() {
         vehicleEntries: new Set(vehicleEntries.map((v) => v.id)),
         estimates: new Set(estimates.map((e) => e.id)),
       });
+      setHasRecoverableLocalCache(false);
       noteInventoryMutated();
+      await syncFromD1({ forceFull: true });
       showToast(t('restoreSuccessToast'), 'success');
     } catch {
       showToast(t('errorGeneric'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSyncCachedDataToCloud = async () => {
+    if (!userProfile || activeOrgId.length < 3) return;
+    if (!isAdminRole(userProfile.role)) {
+      showToast(
+        language === 'hi'
+          ? 'क्लाउड डेटा अपलोड करने के लिए Store Admin अनुमति आवश्यक है।'
+          : 'Store Admin permission is required to sync cached data to cloud.',
+        'error'
+      );
+      return;
+    }
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockRestoreBackup'), 'info');
+      return;
+    }
+    if (!isOnline) {
+      showToast(
+        language === 'hi'
+          ? 'कैश डेटा क्लाउड पर भेजने के लिए इंटरनेट कनेक्शन आवश्यक है।'
+          : 'An active internet connection is required to sync cached data to cloud.',
+        'error'
+      );
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const [idbBulk, idbDrums] = await Promise.all([
+        loadOrgBulkDataFromIdb(activeOrgId),
+        readLubricantDrumsFromIdb(activeOrgId),
+      ]);
+      const cachedParts = mergeById(parts, idbBulk?.parts ?? [], [], sortParts);
+      const cachedRacks = mergeById(racks, idbBulk?.racks ?? [], [], sortRacks);
+      const cachedBalances = mergeById(balances, idbBulk?.balances ?? [], [], sortBalances);
+      const cachedMovements = mergeById(movements, idbBulk?.movements ?? [], [], sortMovements);
+      const cachedVehicles = mergeById(vehicleEntries, idbBulk?.vehicleEntries ?? [], [], sortVehicles);
+      const cachedEstimates = mergeById(estimates, idbBulk?.estimates ?? [], [], sortEstimates);
+      const cachedDrums = mergeById(lubricantDrums, idbDrums, [], sortDrums);
+
+      if (
+        cachedParts.length === 0 &&
+        cachedRacks.length === 0 &&
+        cachedBalances.length === 0 &&
+        cachedMovements.length === 0 &&
+        cachedDrums.length === 0 &&
+        cachedVehicles.length === 0 &&
+        cachedEstimates.length === 0
+      ) {
+        setHasRecoverableLocalCache(false);
+        showToast(
+          language === 'hi'
+            ? 'सिंक करने के लिए कोई स्थानीय कैश डेटा नहीं मिला।'
+            : 'No local cached data found to upload.',
+          'info'
+        );
+        return;
+      }
+
+      const snapshot: BackupSnapshot = {
+        app: 'RackStock',
+        version: '2.0',
+        exportedAt: new Date().toISOString(),
+        exportedBy: userProfile.email || userProfile.displayName,
+        organizationId: activeOrgId,
+        counts: {
+          parts: cachedParts.length,
+          racks: cachedRacks.length,
+          stockBalances: cachedBalances.length,
+          movements: cachedMovements.length,
+          lubricantDrums: cachedDrums.length,
+          estimates: cachedEstimates.length,
+          vehicleEntries: cachedVehicles.length,
+        },
+        settings: settings
+          ? {
+              workspaceId: settings.workspaceId,
+              organizationId: activeOrgId,
+              organizationName: settings.organizationName,
+              warehouseCode: settings.warehouseCode,
+              defaultMinStock: settings.defaultMinStock,
+              lowStockAlertPercent: settings.lowStockAlertPercent,
+            }
+          : null,
+        companyProfile: effectiveCompanyProfile,
+        parts: cachedParts.map(({ createdAt: _c, updatedAt: _u, createdBy: _cb, ...rest }) => rest),
+        racks: cachedRacks.map(({ createdAt: _c, updatedAt: _u, createdBy: _cb, ...rest }) => rest),
+        stockBalances: cachedBalances.map(
+          ({ createdAt: _c, updatedAt: _u, updatedBy: _ub, ...rest }) => rest
+        ),
+        movements: cachedMovements.map(({ createdAt: _c, ...rest }) => rest),
+        lubricantDrums: cachedDrums,
+        vehicleEntries: cachedVehicles,
+        estimates: cachedEstimates,
+      };
+
+      await restoreFromBackupSnapshot(userProfile, snapshot);
+      setHasRecoverableLocalCache(false);
+      noteInventoryMutated();
+      await syncFromD1({ forceFull: true });
+      showToast(
+        language === 'hi'
+          ? `स्थानीय कैश डेटा (${cachedParts.length} पार्ट्स, ${cachedRacks.length} रैक) क्लाउड पर सिंक हो गया!`
+          : `Synced cached data (${cachedParts.length} parts, ${cachedRacks.length} racks) to D1 cloud!`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('errorGeneric'), 'error');
     } finally {
       setSaving(false);
     }
@@ -2959,6 +2980,7 @@ export default function App() {
     setSaving(true);
     try {
       await saveWorkspaceSettings(userProfile, settings, input);
+      void syncFromD1Ref.current();
       showToast(t('settingsSavedToast'), 'success');
     } catch {
       showToast(t('errorGeneric'), 'error');
@@ -2978,6 +3000,7 @@ export default function App() {
     try {
       const updated = await saveCompanyProfile(userProfile, currentOrganization, settings, input);
       setSavedCompanyProfile(updated);
+      void syncFromD1Ref.current();
       showToast(t('toastCompanyProfileSaved'), 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
@@ -3031,6 +3054,7 @@ export default function App() {
         showToast(t('errDuplicateTx'), 'info');
       } else {
         noteInventoryMutated();
+        void syncFromD1Ref.current();
         if (res.estimateConverted && options?.linkedEstimateNumber && items[0]?.jobCardNumber) {
           showToast(
             `${options.linkedEstimateNumber} — ${t('toastEstConverted')} ${items[0].jobCardNumber}`,
@@ -3085,6 +3109,7 @@ export default function App() {
     try {
       await updateVehicleRegisterEntry(userProfile, entry, updates, idempotencyKey, activeBalances);
       noteInventoryMutated();
+      void syncFromD1Ref.current();
       showToast(t('savedSuccessfully'), 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
@@ -3124,6 +3149,7 @@ export default function App() {
         input,
         estimates.map((e) => e.estimateNumber)
       );
+      void syncFromD1Ref.current();
       showToast(`${t('toastEstSaved')} (${res.estimateNumber})`, 'success');
       return res;
     } catch (err) {
@@ -3145,6 +3171,7 @@ export default function App() {
     setSaving(true);
     try {
       await updateDraftEstimate(userProfile, existing, input);
+      void syncFromD1Ref.current();
       showToast(
         input.status === 'FINALIZED'
           ? `${t('toastEstFinalized')} (${existing.estimateNumber})`
@@ -3175,6 +3202,7 @@ export default function App() {
     setSaving(true);
     try {
       await updateEstimateStatus(userProfile, existing, nextStatus);
+      void syncFromD1Ref.current();
       const statusLabel =
         nextStatus === 'FINALIZED'
           ? t('estStatusFinalized')
@@ -3205,6 +3233,7 @@ export default function App() {
         source,
         estimates.map((e) => e.estimateNumber)
       );
+      void syncFromD1Ref.current();
       showToast(
         `${t('toastEstDuplicated')} ${res.estimateNumber} (${t('estFromPrefix')} ${source.estimateNumber})`,
         'success'
@@ -3229,6 +3258,7 @@ export default function App() {
     setSaving(true);
     try {
       await deleteEstimateRecord(userProfile, estimate);
+      void syncFromD1Ref.current();
       showToast(`${t('toastEstDeleted')} (${estimate.estimateNumber})`, 'info');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
@@ -3252,7 +3282,7 @@ export default function App() {
     showToast(`${draft.estimateNumber}: ${t('toastEstPreFilled')}`, 'info');
   };
 
-  // --- Lubricants & Drums Cloud Handlers (Cross-device Firestore sync + IDB cache) ---
+  // --- Lubricants & Drums Cloud Handlers (Cross-device D1 sync + IDB cache) ---
   const handleSaveLubricantDrum = async (
     drum: LubricantDrum,
     actionLabel?: string
@@ -3266,16 +3296,12 @@ export default function App() {
     try {
       const saved = await saveLubricantDrumRecord(userProfile, drum, { actionLabel });
       setLubricantDrums((prev) => {
-        const next = [saved, ...prev.filter((d) => d.id !== saved.id)].sort((a, b) => {
-          if (a.status !== b.status) return a.status === 'ACTIVE' ? -1 : 1;
-          return (b.updatedAtIso ?? b.createdAtIso ?? '').localeCompare(
-            a.updatedAtIso ?? a.createdAtIso ?? ''
-          );
-        });
+        const next = [saved, ...prev.filter((d) => d.id !== saved.id)].sort(sortDrums);
         void saveLubricantDrumsToIdb(activeOrgId, next);
         return next;
       });
       noteInventoryMutated();
+      void syncFromD1Ref.current();
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
       showToast(msg, 'error');
@@ -3300,6 +3326,7 @@ export default function App() {
         return next;
       });
       noteInventoryMutated();
+      void syncFromD1Ref.current();
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorGeneric');
       showToast(msg, 'error');
@@ -3514,9 +3541,92 @@ export default function App() {
         pwaUpdateAvailable={pwaUpdateAvailable}
         onApplyPwaUpdate={handleApplyPwaUpdate}
         onDismissPwaUpdate={handleDismissPwaUpdate}
-        quotaExceeded={quotaExceeded && !quotaBannerDismissed}
-        onDismissQuotaNotice={() => setQuotaBannerDismissed(true)}
+        quotaExceeded={false}
+        onDismissQuotaNotice={() => {}}
       >
+        {d1NotBoundMessage && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 text-sm text-rose-900 dark:text-rose-100">
+              <AlertTriangle className="w-5 h-5 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
+              <div>
+                <p className="font-semibold">
+                  {language === 'hi'
+                    ? 'Cloudflare D1 डेटाबेस बाइंडिंग सेटअप बाकी है'
+                    : 'Cloudflare D1 Database Binding Required'}
+                </p>
+                <p className="text-xs text-rose-700 dark:text-rose-300 mt-0.5">
+                  {d1NotBoundMessage}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void syncFromD1({ forceFull: true })}
+                className="min-h-[36px] px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors"
+              >
+                {language === 'hi' ? 'पुनः प्रयास करें' : 'Retry Sync'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setD1NotBoundMessage(null)}
+                aria-label={t('close')}
+                className="p-1.5 rounded-lg text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {hasRecoverableLocalCache && isAdmin && (
+          <div
+            role="status"
+            className="mb-4 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 text-sm text-amber-900 dark:text-amber-100">
+              <AlertTriangle className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              <div>
+                <p className="font-semibold">
+                  {language === 'hi'
+                    ? 'नया D1 क्लाउड डेटाबेस खाली है — आपका पुराना कैश डेटा सुरक्षित है'
+                    : 'Fresh D1 Cloud Database Ready — Local Cached Data Detected'}
+                </p>
+                <p className="text-xs text-amber-800 dark:text-amber-200 mt-0.5">
+                  {language === 'hi'
+                    ? 'आप इस डिवाइस का पुराना स्टॉक, रैक और पार्ट्स डेटा एक क्लिक में क्लाउड पर अपलोड कर सकते हैं।'
+                    : 'Upload this device’s locally cached parts, racks, balances, and logs to your D1 cloud store with one click.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={saving || !isOnline}
+                onClick={() => void handleSyncCachedDataToCloud()}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+              >
+                {saving
+                  ? t('saving')
+                  : language === 'hi'
+                    ? 'कैश डेटा क्लाउड पर सिंक करें'
+                    : 'Sync Cached Data to Cloud'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setHasRecoverableLocalCache(false)}
+                aria-label={t('close')}
+                className="p-1.5 rounded-lg text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         <Suspense
           fallback={
             <div className="w-full py-16 flex items-center justify-center">
@@ -3982,8 +4092,10 @@ export default function App() {
             settings={settings}
             backupStatus={backupStatus}
             saving={saving}
+            hasRecoverableLocalCache={hasRecoverableLocalCache}
             onExportBackupLogged={handleExportBackupLogged}
             onRestoreBackup={handleRestoreBackup}
+            onSyncCachedDataToCloud={handleSyncCachedDataToCloud}
           />
         )}
 
