@@ -14,6 +14,7 @@ import {
   isAdminRole,
   isPlatformOwnerEmail,
   isPlatformOwnerRole,
+  isStoreOperatorRole,
   isVerifiedBootstrapOwnerIdentity,
   jsonResponse,
   listRecordsByWorkspace,
@@ -84,7 +85,9 @@ function buildNormalizedUserProfile(uid, raw, fallbackToken = null) {
     : deriveAccountStatus(raw?.accountStatus, active, approvalStatus);
 
   const displayNameFallback =
-    fallbackToken?.name || (email.includes('@') ? email.split('@')[0] : 'User');
+    fallbackToken?.displayName ||
+    fallbackToken?.name ||
+    (email.includes('@') ? email.split('@')[0] : 'User');
 
   return {
     uid,
@@ -212,7 +215,10 @@ async function ensureUserProfileRecord(db, token, body = {}) {
   const nowIso = new Date().toISOString();
   const email = String(token.email ?? '').trim().slice(0, 200);
   const isOwner = isVerifiedBootstrapOwnerIdentity(token.uid, email, token.emailVerified);
-  const requestedName = sanitizeText(body.displayName ?? token.name ?? '', { maxLength: 120 });
+  const requestedName = sanitizeText(
+    body.displayName ?? token.displayName ?? token.name ?? '',
+    { maxLength: 120 }
+  );
   const displayName = requestedName || (email.includes('@') ? email.split('@')[0] : 'User');
   const savedLang = body.language === 'hi' ? 'hi' : 'en';
   const savedTheme =
@@ -1602,7 +1608,7 @@ export async function handleD1ApiRequest(request, db, options = {}) {
     }
     let verifiedToken;
     try {
-      verifiedToken = await verifyFirebaseIdToken(tokenString, { projectId });
+      verifiedToken = await verifyFirebaseIdToken(tokenString, projectId);
     } catch (authErr) {
       const msg = authErr instanceof Error ? authErr.message : 'Invalid or expired authentication token.';
       throw new ApiRuleError(401, 'UNAUTHENTICATED', msg);

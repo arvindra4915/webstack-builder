@@ -63,6 +63,10 @@ async function fetchGoogleSecureTokenKeys(forceRefresh = false) {
  * Verifies a Firebase Auth ID Token (RS256) using Web Crypto API (works in Cloudflare Workers & Node 22).
  */
 export async function verifyFirebaseIdToken(token, projectId) {
+  const expectedProjectId = typeof projectId === 'string' ? projectId.trim() : '';
+  if (!expectedProjectId) {
+    throw new Error('Firebase project ID configuration is invalid.');
+  }
   const raw = String(token ?? '').trim();
   const parts = raw.split('.');
   if (parts.length !== 3) {
@@ -115,9 +119,9 @@ export async function verifyFirebaseIdToken(token, projectId) {
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  const expectedIssuer = `https://securetoken.google.com/${projectId}`;
+  const expectedIssuer = `https://securetoken.google.com/${expectedProjectId}`;
 
-  if (payload?.aud !== projectId) {
+  if (payload?.aud !== expectedProjectId) {
     throw new Error('Firebase ID token audience mismatch.');
   }
   if (payload?.iss !== expectedIssuer) {
