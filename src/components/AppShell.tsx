@@ -238,65 +238,51 @@ export function AppShell({
                       const Icon = item.icon;
                       const active = activeSection === item.id;
                       return (
-                        <div key={item.id} className="flex items-center gap-1 w-full">
-                          <a
-                            href={getSectionHref(item.id)}
-                            onClick={(e) => handleNavLinkClick(e, item.id)}
-                            className={`flex-1 min-h-[40px] px-3 py-2 rounded-lg flex items-center gap-3 text-sm font-medium transition-all duration-150 ease-out active:scale-[0.985] whitespace-nowrap border ${
-                              active
-                                ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300'
-                                : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800/70'
+                        <a
+                          key={item.id}
+                          href={getSectionHref(item.id)}
+                          onClick={(e) => handleNavLinkClick(e, item.id)}
+                          className={`w-full min-h-[40px] px-3 py-2 rounded-lg flex items-center gap-3 text-sm font-medium transition-all duration-150 ease-out active:scale-[0.985] whitespace-nowrap border ${
+                            active
+                              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300'
+                              : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800/70'
+                          }`}
+                        >
+                          <Icon
+                            className={`w-4 h-4 shrink-0 ${
+                              active ? 'text-blue-700 dark:text-blue-400' : ''
                             }`}
-                          >
-                            <Icon
-                              className={`w-4 h-4 shrink-0 ${
-                                active ? 'text-blue-700 dark:text-blue-400' : ''
-                              }`}
-                              aria-hidden="true"
-                            />
-                            <span className="truncate flex-1 text-left">
-                              {t(item.labelKey)}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate flex-1 text-left">
+                            {t(item.labelKey)}
+                          </span>
+                          {item.id === 'platform' && pendingStoresCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                              {pendingStoresCount}
                             </span>
-                            {item.id === 'platform' && pendingStoresCount > 0 && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
-                                {pendingStoresCount}
-                              </span>
-                            )}
-                            {item.id === 'users' && pendingApprovalsCount > 0 && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
-                                {pendingApprovalsCount}
-                              </span>
-                            )}
-                            {item.id === 'reorderPo' && lowStockCount > 0 && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
-                                {lowStockCount}
-                              </span>
-                            )}
-                            {item.id === 'inventory' && lowLubricantCount > 0 && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
-                                {lowLubricantCount}
-                              </span>
-                            )}
-                            {item.id === 'fsnAgeing' && deadStockCount > 0 && (
-                              <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
-                                {deadStockCount}
-                              </span>
-                            )}
-                          </a>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const targetUrl = `${window.location.origin}${window.location.pathname}#${item.id}`;
-                              window.open(targetUrl, '_blank');
-                            }}
-                            title="Open in new tab"
-                            aria-label="Open in new tab"
-                            className="p-2 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors shrink-0"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                          )}
+                          {item.id === 'users' && pendingApprovalsCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                              {pendingApprovalsCount}
+                            </span>
+                          )}
+                          {item.id === 'reorderPo' && lowStockCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                              {lowStockCount}
+                            </span>
+                          )}
+                          {item.id === 'inventory' && lowLubricantCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                              {lowLubricantCount}
+                            </span>
+                          )}
+                          {item.id === 'fsnAgeing' && deadStockCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-mono tabular-nums font-semibold shrink-0">
+                              {deadStockCount}
+                            </span>
+                          )}
+                        </a>
                       );
                     })}
                   </nav>
