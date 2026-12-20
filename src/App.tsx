@@ -616,10 +616,9 @@ function writeActiveSessionUid(uid: string): void {
 function shouldAutoUnlockSession(uid: string): boolean {
   if (!uid || typeof window === 'undefined') return false;
   try {
-    if (readActiveSessionUid() === uid) return true;
-    return window.localStorage.getItem('rackstock_remember_login') !== 'false';
+    return readActiveSessionUid() === uid;
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -713,39 +712,6 @@ export default function App() {
   const [backupStatus, setBackupStatus] = useState<BackupTrackerState>(() => ({
     ...EMPTY_BACKUP_TRACKER,
   }));
-
-  // Non-destructive PWA update prompt state (RS-11)
-  const [pwaUpdateAvailable, setPwaUpdateAvailable] = useState(false);
-  const pwaUpdateFnRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
-
-  const handleApplyPwaUpdate = useCallback(() => {
-    setPwaUpdateAvailable(false);
-    if (pwaUpdateFnRef.current) {
-      void pwaUpdateFnRef.current(true);
-    } else {
-      window.location.reload();
-    }
-  }, []);
-
-  const handleDismissPwaUpdate = useCallback(() => {
-    setPwaUpdateAvailable(false);
-  }, []);
-
-  useEffect(() => {
-    const onPwaUpdate = (event: Event) => {
-      const customEvent = event as CustomEvent<{
-        updateSW?: (reloadPage?: boolean) => Promise<void>;
-      }>;
-      if (typeof customEvent.detail?.updateSW === 'function') {
-        pwaUpdateFnRef.current = customEvent.detail.updateSW;
-      }
-      setPwaUpdateAvailable(true);
-    };
-    window.addEventListener('rackstock:pwa-update-available', onPwaUpdate);
-    return () => {
-      window.removeEventListener('rackstock:pwa-update-available', onPwaUpdate);
-    };
-  }, []);
 
   // Handle mobile hardware back button (popstate) only when scanner modal opens
   useEffect(() => {
@@ -1094,6 +1060,7 @@ export default function App() {
             timeoutId = null;
           }
           setD1NotBoundMessage(null);
+          setAuthError(null);
           setUserProfile(initialProfile);
           if (hydratedPrefsForUidRef.current !== initialProfile.uid) {
             hydratedPrefsForUidRef.current = initialProfile.uid;
@@ -2042,8 +2009,12 @@ export default function App() {
   // Auth actions
   const handleEmailPasswordSignIn = async (email: string, pass: string, remember: boolean) => {
     try {
-      window.localStorage.setItem('rackstock_last_userid', email.trim());
       window.localStorage.setItem('rackstock_remember_login', remember ? 'true' : 'false');
+      if (remember) {
+        window.localStorage.setItem('rackstock_last_userid', email.trim());
+      } else {
+        window.localStorage.removeItem('rackstock_last_userid');
+      }
     } catch {
       // ignore
     }
@@ -2130,9 +2101,15 @@ export default function App() {
     setFatalError(null);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
-      if (cred.user.email) {
+      if (remember && cred.user.email) {
         try {
           window.localStorage.setItem('rackstock_last_userid', cred.user.email);
+        } catch {
+          // ignore
+        }
+      } else if (!remember) {
+        try {
+          window.localStorage.removeItem('rackstock_last_userid');
         } catch {
           // ignore
         }
@@ -2151,40 +2128,7 @@ export default function App() {
     await sendPasswordResetEmail(auth, email.trim());
   };
 
-  const handleContinueRemembered = () => {
-    if (authUser && userProfile) {
-      if (userProfile.email) {
-        try {
-          window.localStorage.setItem('rackstock_last_userid', userProfile.email);
-        } catch {
-          // ignore
-        }
-      }
-      writeActiveSessionUid(authUser.uid);
-      setFatalError(null);
-      setSessionUnlocked(true);
-    }
-  };
-
-  const handleForgetRemembered = async () => {
-    try {
-      window.localStorage.setItem('rackstock_remember_login', 'false');
-    } catch {
-      // ignore
-    }
-    writeActiveSessionUid('');
-    setFatalError(null);
-    setAuthTokenReady(false);
-    setSessionUnlocked(false);
-    await signOut(auth);
-  };
-
   const handleSignOut = async () => {
-    try {
-      window.localStorage.setItem('rackstock_remember_login', 'false');
-    } catch {
-      // ignore
-    }
     writeActiveSessionUid('');
     setFatalError(null);
     setAuthTokenReady(false);
@@ -3426,19 +3370,12 @@ export default function App() {
         onRegisterStore={handleRegisterStore}
         onGoogleSignIn={handleGoogleSignIn}
         onSignOut={handleSignOut}
-        pwaUpdateAvailable={pwaUpdateAvailable}
-        onApplyPwaUpdate={handleApplyPwaUpdate}
-        onDismissPwaUpdate={handleDismissPwaUpdate}
       />
     );
   }
 
-  // Always show Login screen on open/refresh; if Remember Login is active, offer one-button unlock
+  // Always show Login screen when not signed in; Remember checkbox only auto-fills email ID
   if (!authUser || !userProfile || !sessionUnlocked) {
-    const rememberedSession =
-      authUser && userProfile && userProfile.active
-        ? { email: userProfile.email, displayName: userProfile.displayName }
-        : null;
     return (
       <AuthScreen
         t={t}
@@ -3448,16 +3385,10 @@ export default function App() {
         onChangeTheme={handleChangeTheme}
         signingIn={signingIn}
         error={authError}
-        rememberedSession={rememberedSession}
-        onContinueRemembered={handleContinueRemembered}
-        onForgetRemembered={() => void handleForgetRemembered()}
         onSignIn={handleEmailPasswordSignIn}
         onRegisterStore={handleRegisterStore}
         onGoogleSignIn={handleGoogleSignIn}
         onForgotPassword={handleForgotPassword}
-        pwaUpdateAvailable={pwaUpdateAvailable}
-        onApplyPwaUpdate={handleApplyPwaUpdate}
-        onDismissPwaUpdate={handleDismissPwaUpdate}
       />
     );
   }
@@ -3479,9 +3410,6 @@ export default function App() {
         onRegisterStore={handleRegisterStore}
         onGoogleSignIn={handleGoogleSignIn}
         onSignOut={handleSignOut}
-        pwaUpdateAvailable={pwaUpdateAvailable}
-        onApplyPwaUpdate={handleApplyPwaUpdate}
-        onDismissPwaUpdate={handleDismissPwaUpdate}
       />
     );
   }
@@ -3502,9 +3430,6 @@ export default function App() {
         onRegisterStore={handleRegisterStore}
         onGoogleSignIn={handleGoogleSignIn}
         onSignOut={handleSignOut}
-        pwaUpdateAvailable={pwaUpdateAvailable}
-        onApplyPwaUpdate={handleApplyPwaUpdate}
-        onDismissPwaUpdate={handleDismissPwaUpdate}
       />
     );
   }
@@ -3538,9 +3463,6 @@ export default function App() {
         isPinLocked={isPinLocked}
         onLockSession={() => handleLockSession('manual')}
         onOpenUnlockModal={() => setPinModalOpen(true)}
-        pwaUpdateAvailable={pwaUpdateAvailable}
-        onApplyPwaUpdate={handleApplyPwaUpdate}
-        onDismissPwaUpdate={handleDismissPwaUpdate}
         quotaExceeded={false}
         onDismissQuotaNotice={() => {}}
       >

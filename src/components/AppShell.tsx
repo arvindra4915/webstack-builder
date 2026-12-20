@@ -66,9 +66,6 @@ interface AppShellProps {
   isPinLocked?: boolean;
   onLockSession?: () => void;
   onOpenUnlockModal?: () => void;
-  pwaUpdateAvailable?: boolean;
-  onApplyPwaUpdate?: () => void;
-  onDismissPwaUpdate?: () => void;
   quotaExceeded?: boolean;
   onDismissQuotaNotice?: () => void;
   children: ReactNode;
@@ -140,9 +137,6 @@ export function AppShell({
   isPinLocked = false,
   onLockSession,
   onOpenUnlockModal,
-  pwaUpdateAvailable = false,
-  onApplyPwaUpdate,
-  onDismissPwaUpdate,
   quotaExceeded = false,
   onDismissQuotaNotice,
   children,
@@ -569,36 +563,6 @@ export function AppShell({
             />
           </div>
         </header>
-
-        {/* Non-destructive PWA Update Prompt Banner (RS-11) */}
-        {pwaUpdateAvailable && (
-          <div className="bg-blue-50/95 dark:bg-blue-950/60 border-b border-blue-200/80 dark:border-blue-900 px-3 sm:px-5 py-2.5 text-xs text-blue-950 dark:text-blue-100 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
-            <span className="inline-flex items-center gap-2 font-medium">
-              <RefreshCw className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-              <span>A newer version of RackStock is ready. Save any open form before reloading.</span>
-            </span>
-            <div className="flex items-center gap-2 shrink-0">
-              {onApplyPwaUpdate && (
-                <button
-                  type="button"
-                  onClick={onApplyPwaUpdate}
-                  className="px-3 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors"
-                >
-                  Reload Now
-                </button>
-              )}
-              {onDismissPwaUpdate && (
-                <button
-                  type="button"
-                  onClick={onDismissPwaUpdate}
-                  className="px-2.5 py-1 rounded-lg border border-blue-300/80 dark:border-blue-800 hover:bg-blue-100/70 dark:hover:bg-blue-900/40 text-xs font-medium transition-colors"
-                >
-                  Later
-                </button>
-              )}
-            </div>
-          </div>
-        )}
 
         {/* Live Offline Banner */}
         {!isOnline && (

@@ -100,6 +100,47 @@ export function formatFirebaseAuthError(
       ? 'साइन-इन पूरा होने से पहले पॉपअप बंद कर दिया गया।'
       : 'Sign-in popup was closed before completing.';
   }
+  if (code === 'auth/popup-blocked') {
+    return isHi
+      ? 'ब्राउज़र ने साइन-इन पॉपअप ब्लॉक कर दिया। कृपया इस साइट के लिए पॉपअप अनुमति (Allow pop-ups) चालू करें और पुनः प्रयास करें।'
+      : 'Your browser blocked the sign-in popup. Please allow pop-ups for this site and try again.';
+  }
+  if (code === 'auth/cancelled-popup-request') {
+    return isHi
+      ? 'पिछला साइन-इन पॉपअप रद्द हो गया। कृपया Google साइन-इन बटन दोबारा दबाएं।'
+      : 'Previous sign-in popup was cancelled. Please click Google Sign-In once again.';
+  }
+  if (code === 'auth/unauthorized-domain' || message.includes('auth/unauthorized-domain')) {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    return isHi
+      ? `यह डोमेन (${host || 'current domain'}) Google साइन-इन के लिए अधिकृत नहीं है। कृपया Firebase Console → Authentication → Settings → Authorized domains में इसे जोड़ें।`
+      : `This domain (${host || 'current domain'}) is not authorized for Google Sign-In. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return isHi
+      ? 'यह ईमेल पहले से किसी अन्य साइन-इन तरीके (जैसे ईमेल/पासवर्ड) से जुड़ा है। कृपया पहले उसी तरीके से लॉगिन करें।'
+      : 'An account already exists with this email using a different sign-in method (such as Email/Password). Sign in with that method first.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return isHi
+      ? 'इंटरनेट कनेक्शन समस्या के कारण साइन-इन पूरा नहीं हो सका। कृपया कनेक्शन जांचें और पुनः प्रयास करें।'
+      : 'Network error while signing in. Please check your internet connection and try again.';
+  }
+  if (code === 'auth/user-disabled') {
+    return isHi
+      ? 'यह खाता बंद (Disabled) कर दिया गया है।'
+      : 'This user account has been disabled.';
+  }
+  if (code === 'auth/web-storage-unsupported') {
+    return isHi
+      ? 'इस ब्राउज़र में कुकीज़/स्टोरेज बंद है। कृपया प्राइवेट मोड से बाहर निकलें या कुकीज़ चालू करें।'
+      : 'Browser storage/cookies are blocked. Please disable strict tracking block or exit incognito mode and try again.';
+  }
+  if (code === 'auth/internal-error') {
+    return isHi
+      ? 'Google साइन-इन के दौरान अस्थायी त्रुटि आई। कृपया पेज रीलोड करके पुनः प्रयास करें।'
+      : 'Temporary error during Google Sign-In. Please reload the page and try again.';
+  }
   return message;
 }
 

@@ -5,7 +5,6 @@
 
 import { useState } from 'react';
 import {
-  ArrowRight,
   Ban,
   Building2,
   Clock,
@@ -15,10 +14,8 @@ import {
   LogOut,
   Monitor,
   Moon,
-  RefreshCw,
   ShieldAlert,
   Sun,
-  UserCheck,
   XCircle,
 } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
@@ -52,17 +49,11 @@ interface AuthScreenProps {
   approvalStatus?: 'pending' | 'rejected' | null;
   pendingUserInfo?: { email: string; displayName: string } | null;
   registrationRequest?: StoreRegistrationRequest | null;
-  rememberedSession?: { email: string; displayName: string } | null;
-  onContinueRemembered?: () => void;
-  onForgetRemembered?: () => void;
   onSignIn: (email: string, pass: string, remember: boolean) => void;
   onRegisterStore: (payload: RegisterStorePayload) => void;
   onGoogleSignIn: (remember: boolean) => void;
   onForgotPassword?: (email: string) => Promise<void>;
   onSignOut?: () => void;
-  pwaUpdateAvailable?: boolean;
-  onApplyPwaUpdate?: () => void;
-  onDismissPwaUpdate?: () => void;
 }
 
 export function AuthScreen({
@@ -79,17 +70,11 @@ export function AuthScreen({
   approvalStatus = null,
   pendingUserInfo = null,
   registrationRequest = null,
-  rememberedSession = null,
-  onContinueRemembered,
-  onForgetRemembered,
   onSignIn,
   onRegisterStore,
   onGoogleSignIn,
   onForgotPassword,
   onSignOut,
-  pwaUpdateAvailable = false,
-  onApplyPwaUpdate,
-  onDismissPwaUpdate,
 }: AuthScreenProps) {
   const [mode, setMode] = useState<'login' | 'registerStore'>('login');
   const [storeNameInput, setStoreNameInput] = useState('');
@@ -98,6 +83,9 @@ export function AuthScreen({
   const [addressInput, setAddressInput] = useState('');
   const [emailInput, setEmailInput] = useState(() => {
     try {
+      if (window.localStorage.getItem('rackstock_remember_login') === 'false') {
+        return '';
+      }
       return window.localStorage.getItem('rackstock_last_userid') || '';
     } catch {
       return '';
@@ -161,8 +149,12 @@ export function AuthScreen({
     if (!email || !pass) return;
 
     try {
-      window.localStorage.setItem('rackstock_last_userid', email);
       window.localStorage.setItem('rackstock_remember_login', rememberLogin ? 'true' : 'false');
+      if (rememberLogin) {
+        window.localStorage.setItem('rackstock_last_userid', email);
+      } else {
+        window.localStorage.removeItem('rackstock_last_userid');
+      }
     } catch {
       // ignore
     }
@@ -265,41 +257,6 @@ export function AuthScreen({
           </div>
         </div>
       </header>
-
-      {pwaUpdateAvailable && (
-        <div className="w-full max-w-5xl mx-auto px-5">
-          <div className="bg-blue-50/95 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-900 rounded-xl px-4 py-2.5 text-xs text-blue-950 dark:text-blue-100 flex flex-wrap items-center justify-between gap-2.5">
-            <span className="inline-flex items-center gap-2 font-medium">
-              <RefreshCw className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-              <span>
-                {language === 'hi'
-                  ? 'RackStock का नया अपडेट तैयार है। कृपया रीलोड करें।'
-                  : 'A newer version of RackStock is ready to load.'}
-              </span>
-            </span>
-            <div className="flex items-center gap-2 shrink-0">
-              {onApplyPwaUpdate && (
-                <button
-                  type="button"
-                  onClick={onApplyPwaUpdate}
-                  className="px-3 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors"
-                >
-                  {language === 'hi' ? 'रीलोड करें' : 'Reload Now'}
-                </button>
-              )}
-              {onDismissPwaUpdate && (
-                <button
-                  type="button"
-                  onClick={onDismissPwaUpdate}
-                  className="px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-xs font-medium transition-colors"
-                >
-                  {language === 'hi' ? 'बाद में' : 'Later'}
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Main Centered Panel */}
       <main className="flex-1 flex items-center justify-center px-5 py-8">
@@ -486,42 +443,6 @@ export function AuthScreen({
                 </div>
               )}
 
-              {mode === 'login' && rememberedSession && onContinueRemembered && (
-                <div className="p-4 rounded-xl border border-blue-200/80 dark:border-blue-900/70 bg-blue-50/60 dark:bg-blue-950/30 space-y-3">
-                  <div className="flex items-start gap-2.5">
-                    <UserCheck className="w-5 h-5 text-blue-700 dark:text-blue-400 shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-blue-900 dark:text-blue-200">
-                        {t('rememberedSessionReady')}
-                      </p>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
-                        {rememberedSession.displayName} ({rememberedSession.email})
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={signingIn}
-                    onClick={onContinueRemembered}
-                    className="rs-btn-primary w-full min-h-[42px] px-4 py-2 rounded-xl text-white text-sm font-medium inline-flex items-center justify-center gap-2 disabled:opacity-60"
-                  >
-                    <span>
-                      {t('continueAsUser')} {rememberedSession.displayName}
-                    </span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                  {onForgetRemembered && (
-                    <button
-                      type="button"
-                      onClick={onForgetRemembered}
-                      className="w-full text-center text-[11px] font-medium text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors"
-                    >
-                      {t('switchAccountSignOut')}
-                    </button>
-                  )}
-                </div>
-              )}
-
               <div className="space-y-4">
                 {mode === 'registerStore' && (
                   <div className="space-y-4">
@@ -598,6 +519,7 @@ export function AuthScreen({
                   <input
                     type="email"
                     required
+                    autoComplete="username"
                     value={emailInput}
                     onChange={(e) => setEmailInput(e.target.value)}
                     placeholder={t('emailUserIdPlaceholder')}
@@ -614,6 +536,7 @@ export function AuthScreen({
                       type={showPassword ? 'text' : 'password'}
                       required
                       minLength={6}
+                      autoComplete={mode === 'registerStore' ? 'new-password' : 'current-password'}
                       value={passwordInput}
                       onChange={(e) => setPasswordInput(e.target.value)}
                       placeholder="••••••••"
