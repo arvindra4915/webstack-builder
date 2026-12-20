@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   AlertTriangle,
@@ -30,6 +30,8 @@ import {
 } from '../lib/dailyReportPrint.ts';
 import { getIstDateIso, getIstDateOffsetIso } from '../lib/dateUtils.ts';
 import { exportVehicleRegisterToExcel } from '../lib/excelUtils.ts';
+import { looksLikeStructuredBarcode } from '../lib/barcodeParser.ts';
+import { parseScannedInputValue } from '../lib/hidBarcode.ts';
 import { makeIdempotencyKey } from '../lib/inventoryService.ts';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import {
@@ -270,6 +272,49 @@ export function VehicleRegisterView({
   // Filters & Reports state (Exactly 5 tabs)
   const [activeTab, setActiveTab] = useState<ReportTab>('ledger');
   const [searchQuery, setSearchQuery] = useState('');
+  const rowScanTimerRef = useRef<Record<number, number>>({});
+
+  useEffect(() => {
+    const timers = rowScanTimerRef.current;
+    return () => {
+      Object.values(timers).forEach((timerId) => window.clearTimeout(timerId));
+    };
+  }, []);
+
+  const applyScannedBarcodeToRow = (targetIdx: number, rawInput: string): boolean => {
+    const parsed = parseScannedInputValue(rawInput, language);
+    if (!parsed) return false;
+    const pendingTimer = rowScanTimerRef.current[targetIdx];
+    if (pendingTimer !== undefined) {
+      window.clearTimeout(pendingTimer);
+      delete rowScanTimerRef.current[targetIdx];
+    }
+    setItemRows((prev) =>
+      prev.map((row, i) => {
+        if (i !== targetIdx) return row;
+        const typed = parsed.partNumber.trim().toLowerCase();
+        const found = parts.find(
+          (p) =>
+            p.partNumber.toLowerCase() === typed ||
+            p.barcode.toLowerCase() === typed
+        );
+        const matchedDrum = !found
+          ? findMatchingActiveDrums(parsed.partNumber, lubricantDrums)[0]?.drum
+          : undefined;
+        return {
+          ...row,
+          partNumberInput: parsed.partNumber,
+          partId: found ? found.id : matchedDrum ? matchedDrum.partId || matchedDrum.id : '',
+          description:
+            parsed.description ||
+            found?.description ||
+            matchedDrum?.oilGrade ||
+            row.description,
+        };
+      })
+    );
+    return true;
+  };
   const [filterVehicle, setFilterVehicle] = useState('');
   const [filterJobCard, setFilterJobCard] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('all');
@@ -1431,7 +1476,44 @@ export function VehicleRegisterView({
                                   <input
                                     type="text"
                                     value={row.partNumberInput}
-                                    onChange={(e) => updateItemRow(idx, { partNumberInput: e.target.value })}
+                                    onChange={(e) => {
+                                      const next = e.target.value;
+                                      updateItemRow(idx, { partNumberInput: next });
+                                      const prevTimer = rowScanTimerRef.current[idx];
+                                      if (prevTimer !== undefined) {
+                                        window.clearTimeout(prevTimer);
+                                        delete rowScanTimerRef.current[idx];
+                                      }
+                                      if (looksLikeStructuredBarcode(next)) {
+                                        rowScanTimerRef.current[idx] = window.setTimeout(() => {
+                                          delete rowScanTimerRef.current[idx];
+                                          applyScannedBarcodeToRow(idx, next);
+                                        }, 200);
+                                      }
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key !== 'Enter' && e.key !== 'Tab') return;
+                                      const current = e.currentTarget.value;
+                                      if (
+                                        looksLikeStructuredBarcode(current) ||
+                                        current.includes('#') ||
+                                        /[\r\n]/.test(current)
+                                      ) {
+                                        if (applyScannedBarcodeToRow(idx, current)) {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                        }
+                                      }
+                                    }}
+                                    onPaste={(e) => {
+                                      const pasted = e.clipboardData?.getData('text') ?? '';
+                                      if (
+                                        looksLikeStructuredBarcode(pasted) &&
+                                        applyScannedBarcodeToRow(idx, pasted)
+                                      ) {
+                                        e.preventDefault();
+                                      }
+                                    }}
                                     placeholder={t('partNoOrScanPlaceholder')}
                                     className="w-full min-h-[36px] pl-8 pr-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
                                   />

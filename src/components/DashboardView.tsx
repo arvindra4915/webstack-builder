@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { ArrowRight, Camera, ClipboardList, Clock, Search, TrendingUp } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
 import { getIstDateOffsetIso } from '../lib/dateUtils.ts';
 import { buildFsnSummaryMetrics, computePartFsnAgeing } from '../lib/fsnAgeingUtils.ts';
+import { useBarcodeInputHandlers, useGlobalHidBarcodeScanner } from '../lib/hidBarcode.ts';
 import { computeStockStatus } from '../lib/inventoryService.ts';
 import {
   partMatchesSearchQuery,
@@ -55,7 +56,22 @@ export function DashboardView({
   canOperate,
 }: DashboardViewProps) {
   const [quickQuery, setQuickQuery] = useState('');
+  const deferredQuickQuery = useDeferredValue(quickQuery);
   const [scannerOpen, setScannerOpen] = useState(false);
+
+  const quickSearchInputHandlers = useBarcodeInputHandlers({
+    value: quickQuery,
+    onValueChange: setQuickQuery,
+    onParsed: (parsed) => setQuickQuery(parsed.partNumber),
+    mode: 'search',
+    language,
+  });
+
+  useGlobalHidBarcodeScanner({
+    enabled: !scannerOpen,
+    language,
+    onScan: (parsed) => setQuickQuery(parsed.partNumber),
+  });
 
   const metrics = useMemo(() => {
     const partMap = new Map(parts.map((p) => [p.id, p]));
@@ -181,8 +197,8 @@ export function DashboardView({
   );
 
   const quickMatches = useMemo(() => {
-    const q = quickQuery.trim();
-    if (!q) return [];
+    const q = deferredQuickQuery.trim();
+    if (!q || q.includes('#')) return [];
     const balByPart = new Map<string, StockBalance[]>();
     for (const b of balances) {
       const arr = balByPart.get(b.partId);
@@ -198,13 +214,14 @@ export function DashboardView({
       const supersession = resolveSupersessionInfo({ part }, parts, balances);
       return { part, rackBals, total, supersession };
     });
-  }, [quickQuery, parts, balances]);
+  }, [deferredQuickQuery, parts, balances]);
 
   const quickQuerySupersession = useMemo(() => {
-    if (!quickQuery.trim()) return null;
-    const info = resolveSupersessionInfo({ query: quickQuery }, parts, balances);
+    const q = deferredQuickQuery.trim();
+    if (!q || q.includes('#')) return null;
+    const info = resolveSupersessionInfo({ query: q }, parts, balances);
     return info.isSuperseded && !info.sourcePart ? info : null;
-  }, [quickQuery, parts, balances]);
+  }, [deferredQuickQuery, parts, balances]);
 
   const movementTypeLabel = (type: Movement['type']): string => {
     switch (type) {
@@ -333,7 +350,9 @@ export function DashboardView({
             <input
               type="search"
               value={quickQuery}
-              onChange={(e) => setQuickQuery(e.target.value)}
+              onChange={quickSearchInputHandlers.onChange}
+              onKeyDown={quickSearchInputHandlers.onKeyDown}
+              onPaste={quickSearchInputHandlers.onPaste}
               placeholder={t('quickLocatorSearchPlaceholderCross')}
               className="rs-input w-full min-h-[44px] pl-10 pr-4 py-2 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
             />

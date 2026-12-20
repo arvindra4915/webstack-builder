@@ -8,17 +8,20 @@ import {
   Minus,
   Pencil,
   Plus,
+  ScanLine,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { TranslationKey } from '../i18n/translations.ts';
+import { useBarcodeInputHandlers, useGlobalHidBarcodeScanner } from '../lib/hidBarcode.ts';
 import { computeStockStatus, makeIdempotencyKey } from '../lib/inventoryService.ts';
 import { formatAlternatePartNos, partMatchesSearchQuery } from '../lib/partLinkingUtils.ts';
 import { findBestStockedRackForPart } from '../lib/rackSelectionUtils.ts';
 import type { Language, Part, Rack, StockBalance, StockStatus } from '../types/rackstock.ts';
 import { BarcodeScannerModal, type ScannedBarcodePayload } from './BarcodeScannerModal.tsx';
+import { BulkRackScanModal } from './BulkRackScanModal.tsx';
 import { RS_EASE, StaggerGroup, StaggerItem } from './MotionPrimitives.tsx';
 
 interface RacksViewProps {
@@ -130,6 +133,7 @@ export function RacksView({
   const [submitKey, setSubmitKey] = useState(() => makeIdempotencyKey('rackpart'));
   const [partFormError, setPartFormError] = useState<string | null>(null);
   const [partScannerOpen, setPartScannerOpen] = useState(false);
+  const [bulkScanOpen, setBulkScanOpen] = useState(false);
   const lastAutoDetectedPartIdRef = useRef<string | null>(null);
   const userEditedPartMinRef = useRef(false);
   const userEditedRackMinRef = useRef(false);
@@ -530,6 +534,61 @@ export function RacksView({
     }
     setPartFormError(null);
   };
+
+  const rackPartsSearchHandlers = useBarcodeInputHandlers({
+    value: rackPartsSearch,
+    onValueChange: setRackPartsSearch,
+    onParsed: (parsed) => setRackPartsSearch(parsed.partNumber),
+    mode: 'search',
+    language,
+  });
+
+  const catalogPickScanHandlers = useBarcodeInputHandlers({
+    value: catalogPickQuery,
+    onValueChange: setCatalogPickQuery,
+    onParsed: (parsed) => {
+      setCatalogPickQuery('');
+      handleRackPartScanSuccess(parsed);
+    },
+    mode: 'search',
+    language,
+  });
+
+  const rackPartNumberScanHandlers = useBarcodeInputHandlers({
+    value: partNumber,
+    onValueChange: setPartNumber,
+    onParsed: handleRackPartScanSuccess,
+    mode: 'part-number',
+    language,
+  });
+
+  const rackBarcodeScanHandlers = useBarcodeInputHandlers({
+    value: barcode,
+    onValueChange: setBarcode,
+    onParsed: handleRackPartScanSuccess,
+    mode: 'barcode',
+    language,
+  });
+
+  const rackDescriptionScanHandlers = useBarcodeInputHandlers({
+    value: description,
+    onValueChange: setDescription,
+    onParsed: handleRackPartScanSuccess,
+    mode: 'description',
+    language,
+  });
+
+  useGlobalHidBarcodeScanner({
+    enabled: !partScannerOpen && !rackModalOpen && !bulkScanOpen,
+    language,
+    onScan: (parsed) => {
+      if (partModalOpen) {
+        handleRackPartScanSuccess(parsed);
+      } else if (selectedRackId) {
+        setRackPartsSearch(parsed.partNumber);
+      }
+    },
+  });
 
   const handleSubmitRackPart = async (e: FormEvent) => {
     e.preventDefault();
@@ -943,16 +1002,26 @@ export function RacksView({
             </div>
 
             {canOperate && (
-              <button
-                type="button"
-                onClick={() => openAddPartInRack(selectedRack)}
-                className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap self-start lg:self-auto"
-              >
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                <span>
-                  {t('rackFilteredAddBtnPrefix')} {selectedRack.code}
-                </span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+                <button
+                  type="button"
+                  onClick={() => setBulkScanOpen(true)}
+                  className="rs-btn-secondary min-h-[42px] px-3.5 py-2 rounded-xl text-sm font-semibold text-blue-700 dark:text-blue-400 inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                >
+                  <ScanLine className="w-4 h-4" aria-hidden="true" />
+                  <span>{language === 'hi' ? 'एक साथ स्कैन करें' : 'Bulk Scan'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAddPartInRack(selectedRack)}
+                  className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>
+                    {t('rackFilteredAddBtnPrefix')} {selectedRack.code}
+                  </span>
+                </button>
+              </div>
             )}
           </div>
 
@@ -1037,7 +1106,9 @@ export function RacksView({
               <input
                 type="search"
                 value={rackPartsSearch}
-                onChange={(e) => setRackPartsSearch(e.target.value)}
+                onChange={rackPartsSearchHandlers.onChange}
+                onKeyDown={rackPartsSearchHandlers.onKeyDown}
+                onPaste={rackPartsSearchHandlers.onPaste}
                 placeholder={t('rackSearchPartsPlaceholder')}
                 className="rs-input w-full min-h-[42px] pl-10 pr-9 py-2 rounded-xl text-sm"
               />
@@ -1449,7 +1520,9 @@ export function RacksView({
                     <input
                       type="search"
                       value={catalogPickQuery}
-                      onChange={(e) => setCatalogPickQuery(e.target.value)}
+                      onChange={catalogPickScanHandlers.onChange}
+                      onKeyDown={catalogPickScanHandlers.onKeyDown}
+                      onPaste={catalogPickScanHandlers.onPaste}
                       placeholder={t('rackQuickPickExistingPlaceholder')}
                       className="rs-input w-full min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl text-xs"
                     />
@@ -1541,9 +1614,11 @@ export function RacksView({
                   <input
                     type="text"
                     required
-                    maxLength={80}
+                    maxLength={512}
                     value={partNumber}
-                    onChange={(e) => setPartNumber(e.target.value)}
+                    onChange={rackPartNumberScanHandlers.onChange}
+                    onKeyDown={rackPartNumberScanHandlers.onKeyDown}
+                    onPaste={rackPartNumberScanHandlers.onPaste}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono"
                   />
                 </div>
@@ -1553,9 +1628,11 @@ export function RacksView({
                   </label>
                   <input
                     type="text"
-                    maxLength={120}
+                    maxLength={512}
                     value={barcode}
-                    onChange={(e) => setBarcode(e.target.value)}
+                    onChange={rackBarcodeScanHandlers.onChange}
+                    onKeyDown={rackBarcodeScanHandlers.onKeyDown}
+                    onPaste={rackBarcodeScanHandlers.onPaste}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono"
                   />
                 </div>
@@ -1568,9 +1645,11 @@ export function RacksView({
                 <input
                   type="text"
                   required
-                  maxLength={300}
+                  maxLength={512}
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  onChange={rackDescriptionScanHandlers.onChange}
+                  onKeyDown={rackDescriptionScanHandlers.onKeyDown}
+                  onPaste={rackDescriptionScanHandlers.onPaste}
                   className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm"
                 />
               </div>
@@ -1881,6 +1960,18 @@ export function RacksView({
         requireDescription={false}
         onClose={() => setPartScannerOpen(false)}
         onScanSuccess={handleRackPartScanSuccess}
+      />
+
+      {/* Bulk Multi-Scan Modal for Rapid Rack Stock Entry */}
+      <BulkRackScanModal
+        isOpen={bulkScanOpen && Boolean(selectedRack)}
+        rack={selectedRack}
+        parts={parts}
+        balances={balances}
+        language={language}
+        t={t}
+        onClose={() => setBulkScanOpen(false)}
+        onSavePart={onSavePart}
       />
     </div>
   );

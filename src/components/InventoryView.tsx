@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
+import { useBarcodeInputHandlers, useGlobalHidBarcodeScanner } from '../lib/hidBarcode.ts';
 import { computeStockStatus, makeIdempotencyKey } from '../lib/inventoryService.ts';
 import {
   formatAlternatePartNos,
@@ -322,6 +323,50 @@ export function InventoryView({
     }
     setFormError(null);
   };
+
+  const inventorySearchHandlers = useBarcodeInputHandlers({
+    value: searchQuery,
+    onValueChange: onSearchQueryChange,
+    onParsed: (parsed) => onSearchQueryChange(parsed.partNumber),
+    mode: 'search',
+    language,
+  });
+
+  const partNumberScanHandlers = useBarcodeInputHandlers({
+    value: partNumber,
+    onValueChange: setPartNumber,
+    onParsed: handlePartFormScanSuccess,
+    mode: 'part-number',
+    language,
+  });
+
+  const barcodeScanHandlers = useBarcodeInputHandlers({
+    value: barcode,
+    onValueChange: setBarcode,
+    onParsed: handlePartFormScanSuccess,
+    mode: 'barcode',
+    language,
+  });
+
+  const descriptionScanHandlers = useBarcodeInputHandlers({
+    value: description,
+    onValueChange: setDescription,
+    onParsed: handlePartFormScanSuccess,
+    mode: 'description',
+    language,
+  });
+
+  useGlobalHidBarcodeScanner({
+    enabled: !partFormScannerOpen && !searchScannerOpen,
+    language,
+    onScan: (parsed) => {
+      if (partModalOpen && modalMode !== 'add_to_rack') {
+        handlePartFormScanSuccess(parsed);
+      } else if (!partModalOpen) {
+        onSearchQueryChange(parsed.partNumber);
+      }
+    },
+  });
 
   const openAddPartModal = () => {
     lastAutoDetectedPartIdRef.current = null;
@@ -721,7 +766,9 @@ export function InventoryView({
             <input
               type="search"
               value={searchQuery}
-              onChange={(e) => onSearchQueryChange(e.target.value)}
+              onChange={inventorySearchHandlers.onChange}
+              onKeyDown={inventorySearchHandlers.onKeyDown}
+              onPaste={inventorySearchHandlers.onPaste}
               placeholder={t('quickLocatorSearchPlaceholderCross')}
               className="rs-input w-full min-h-[44px] pl-10 pr-10 py-2 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
             />
@@ -1420,11 +1467,11 @@ export function InventoryView({
                       <input
                         type="text"
                         required
-                        maxLength={80}
+                        maxLength={512}
                         value={partNumber}
-                        onChange={(e) => {
-                          setPartNumber(e.target.value);
-                        }}
+                        onChange={partNumberScanHandlers.onChange}
+                        onKeyDown={partNumberScanHandlers.onKeyDown}
+                        onPaste={partNumberScanHandlers.onPaste}
                         className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono"
                       />
                     </div>
@@ -1434,9 +1481,11 @@ export function InventoryView({
                       </label>
                       <input
                         type="text"
-                        maxLength={120}
+                        maxLength={512}
                         value={barcode}
-                        onChange={(e) => setBarcode(e.target.value)}
+                        onChange={barcodeScanHandlers.onChange}
+                        onKeyDown={barcodeScanHandlers.onKeyDown}
+                        onPaste={barcodeScanHandlers.onPaste}
                         className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono"
                       />
                     </div>
@@ -1449,9 +1498,11 @@ export function InventoryView({
                     <input
                       type="text"
                       required
-                      maxLength={300}
+                      maxLength={512}
                       value={description}
-                      onChange={(e) => setDescription(e.target.value)}
+                      onChange={descriptionScanHandlers.onChange}
+                      onKeyDown={descriptionScanHandlers.onKeyDown}
+                      onPaste={descriptionScanHandlers.onPaste}
                       className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm"
                     />
                   </div>

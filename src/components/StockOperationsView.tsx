@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AlertTriangle, ArrowRightLeft, Camera, Check, Lock, RefreshCw, Search, Trash2 } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
+import { useBarcodeInputHandlers, useGlobalHidBarcodeScanner } from '../lib/hidBarcode.ts';
 import {
   findBalanceForPartAndRack,
   makeIdempotencyKey,
@@ -108,6 +109,49 @@ export function StockOperationsView({
       setPartInput(selectedPart.partNumber);
     }
   }, [selectedPart]);
+
+  const applyScannedPartCode = (scannedPartNumber: string) => {
+    setPartInput(scannedPartNumber);
+    const lookup = resolvePartByCodeOrCrossRef(scannedPartNumber, parts);
+    if (
+      lookup.matchedPart &&
+      (lookup.matchedVia === 'partNumber' || lookup.matchedVia === 'barcode')
+    ) {
+      setPartId(lookup.matchedPart.id);
+    } else {
+      setPartId('');
+    }
+    setError(null);
+  };
+
+  const partInputScanHandlers = useBarcodeInputHandlers({
+    value: partInput,
+    onValueChange: (val) => {
+      setPartInput(val);
+      if (val.includes('#')) {
+        setPartId('');
+        return;
+      }
+      const lookup = resolvePartByCodeOrCrossRef(val, parts);
+      if (
+        lookup.matchedPart &&
+        (lookup.matchedVia === 'partNumber' || lookup.matchedVia === 'barcode')
+      ) {
+        setPartId(lookup.matchedPart.id);
+      } else {
+        setPartId('');
+      }
+    },
+    onParsed: (parsed) => applyScannedPartCode(parsed.partNumber),
+    mode: 'part-number',
+    language,
+  });
+
+  useGlobalHidBarcodeScanner({
+    enabled: !scannerOpen,
+    language,
+    onScan: (parsed) => applyScannedPartCode(parsed.partNumber),
+  });
 
   const balancesByPart = useMemo(() => {
     const map = new Map<string, StockBalance[]>();
@@ -417,19 +461,9 @@ export function StockOperationsView({
                 type="text"
                 required
                 value={partInput}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setPartInput(val);
-                  const lookup = resolvePartByCodeOrCrossRef(val, parts);
-                  if (
-                    lookup.matchedPart &&
-                    (lookup.matchedVia === 'partNumber' || lookup.matchedVia === 'barcode')
-                  ) {
-                    setPartId(lookup.matchedPart.id);
-                  } else {
-                    setPartId('');
-                  }
-                }}
+                onChange={partInputScanHandlers.onChange}
+                onKeyDown={partInputScanHandlers.onKeyDown}
+                onPaste={partInputScanHandlers.onPaste}
                 placeholder={t('typePartSearchPlaceholder')}
                 className="rs-input w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl text-sm font-mono uppercase"
               />

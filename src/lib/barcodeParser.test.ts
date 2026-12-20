@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   isUnmappedTataDeliveryCode,
+  looksLikeStructuredBarcode,
   parseTataBarcode,
   selectBestBarcodeCandidate,
 } from './barcodeParser.ts';
@@ -203,6 +204,44 @@ test('strips embedded control characters and keeps #7/#8 accurate on hyphenated 
     assert.equal(shortAlphaNumeric.description, 'H4 24V');
   }
 });
+
+test('extracts clean partNumber and description from laptop USB HID Tata barcode (single, dropped #, and double-scanned)', () => {
+  // Normal full Tata QR payload with lowercase description
+  const singleScan = parseTataBarcode(
+    '504333900140#assy. lift axle control valve bs3/4/6#8124462370#2087260####14 608.00#1#05/2026#'
+  );
+  assert.equal(singleScan.ok, true);
+  if (singleScan.ok) {
+    assert.equal(singleScan.partNumber, '504333900140');
+    assert.equal(singleScan.description, 'assy. lift axle control valve bs3/4/6');
+  }
+
+  // Exact payload from laptop screenshot: missing leading 504, dropped '#' before 8124462370, repeated scan after 05/2026#
+  const doubleScanFromLaptop = parseTataBarcode(
+    '333900140#assy. lift axle control valve bs3/4/68124462370#2087260####14 608.00#1#05/2026#504333900140#assy. lift axle control v'
+  );
+  assert.equal(doubleScanFromLaptop.ok, true);
+  if (doubleScanFromLaptop.ok) {
+    assert.equal(doubleScanFromLaptop.partNumber, '504333900140');
+    assert.equal(doubleScanFromLaptop.description, 'assy. lift axle control valve bs3/4/6');
+  }
+});
+
+test('looksLikeStructuredBarcode distinguishes USB barcode payloads from manual typing', () => {
+  assert.equal(
+    looksLikeStructuredBarcode(
+      '504333900140#assy. lift axle control valve bs3/4/6#8124462370#2087260####14 608.00#1#05/2026#'
+    ),
+    true
+  );
+  assert.equal(looksLikeStructuredBarcode('571009770112#FUEL FILTER ASSY BS6'), true);
+  assert.equal(looksLikeStructuredBarcode('8126397633'), true);
+  assert.equal(looksLikeStructuredBarcode('571009770112\nFUEL FILTER ASSY BS6'), true);
+  assert.equal(looksLikeStructuredBarcode('BOLT #12'), false);
+  assert.equal(looksLikeStructuredBarcode('504333900140'), false);
+  assert.equal(looksLikeStructuredBarcode('504333900140#'), false);
+});
+
 
 
 

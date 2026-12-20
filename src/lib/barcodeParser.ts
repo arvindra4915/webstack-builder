@@ -68,10 +68,62 @@ function looksLikeTataDescription(value: string): boolean {
   return true;
 }
 
+function stripGluedTataDeliveryCode(description: string, nextSegment: string): string {
+  const trimmed = normalizeWhitespace(description);
+  if (!trimmed) return '';
+  // When a USB HID scanner drops the '#' between Description and the 10-digit Tata SAP
+  // delivery code (e.g. "assy. lift axle control valve bs3/4/68124462370" followed by "2087260"),
+  // strip only the trailing 81xxxxxxxx / 82xxxxxxxx delivery code while keeping BS3/4/6 intact.
+  const nextIsNumeric = /^\d{4,12}$/.test(nextSegment);
+  if (nextIsNumeric) {
+    const afterBs = trimmed.match(/^(.*?\bbs\s*\d(?:\s*\/\s*\d)*)[\s\-_\/]*(8[12]\d{8})$/i);
+    if (afterBs && afterBs[1]) {
+      return normalizeWhitespace(afterBs[1]);
+    }
+    const afterNonDigit = trimmed.match(/^(.*?[A-Za-z.\-_/)\]])\s*(8[12]\d{8})$/);
+    if (afterNonDigit && afterNonDigit[1] && looksLikeTataDescription(afterNonDigit[1])) {
+      return normalizeWhitespace(afterNonDigit[1]);
+    }
+  }
+  return trimmed;
+}
+
+function commonPrefixLength(a: string, b: string): number {
+  const maxLen = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < maxLen && a[i].toLowerCase() === b[i].toLowerCase()) {
+    i += 1;
+  }
+  return i;
+}
+
+/**
+ * Returns true when a raw string clearly looks like a structured barcode payload
+ * (e.g. Tata '#'-delimited scan, multi-line QR, or explicit mapped delivery code)
+ * rather than ordinary manual typing such as "BOLT #12".
+ */
+export function looksLikeStructuredBarcode(rawInput: string): boolean {
+  const raw = typeof rawInput === 'string' ? stripControlChars(rawInput).trim() : '';
+  if (!raw) return false;
+  if (raw === '8126397633') return true;
+  if (/[\r\n]/.test(raw) && raw.split(/\r?\n/).filter((l) => l.trim()).length >= 2) {
+    return true;
+  }
+  if (!raw.includes('#')) return false;
+  const segments = raw.split('#').map((s) => cleanPartSegment(s));
+  // Multiple '#' delimiters (e.g. full Tata payload or leading '#')
+  if (segments.length >= 3) return true;
+  // Exactly one '#': require first segment to look like a Tata/alphanumeric part code with digits
+  const first = segments[0] ?? '';
+  const second = segments[1] ?? '';
+  return looksLikeTataPartCode(first) && second.length >= 2;
+}
+
 /**
  * Parses Tata spare-parts barcodes and delivery codes.
  * - Maps delivery code "8126397633" to Part Number "570909120180" and Description "WATER SENSOR ASSEMBLY BS6 - PH2".
  * - Extracts #7 (Part Number) and #8 (Description) from extended Tata '#' barcodes, as well as index 0/1 formats.
+ * - Handles repeated/double-scanned USB HID payloads and dropped '#' before a 10-digit Tata delivery code.
  * - Supports any standard 1D/2D barcode immediately.
  */
 export function parseTataBarcode(
@@ -131,7 +183,7 @@ export function parseTataBarcode(
     ) {
       // Leading '#' shifts 1-based #7 to index 7 and #8 to index 8
       partNumber = seg7;
-      description = seg8;
+      description = stripGluedTataDeliveryCode(seg8, rawSegments[9] ?? '');
     } else if (
       !raw.startsWith('#') &&
       rawSegments.length >= 8 &&
@@ -140,7 +192,7 @@ export function parseTataBarcode(
     ) {
       // 1-based #7 = segment[6], #8 = segment[7]
       partNumber = seg6;
-      description = seg7AsDesc;
+      description = stripGluedTataDeliveryCode(seg7AsDesc, rawSegments[8] ?? '');
     } else if (
       rawSegments.length >= 9 &&
       looksLikeTataPartCode(seg7) &&
@@ -148,13 +200,45 @@ export function parseTataBarcode(
     ) {
       // 0-based #7 = segment[7], #8 = segment[8]
       partNumber = seg7;
-      description = seg8;
+      description = stripGluedTataDeliveryCode(seg8, rawSegments[9] ?? '');
     } else if (raw.startsWith('#') && rawSegments.length >= 2 && isValidPartNumber(rawSegments[1] ?? '')) {
       partNumber = cleanPartSegment(rawSegments[1] ?? '');
-      description = normalizeWhitespace(rawSegments[2] ?? '');
+      description = stripGluedTataDeliveryCode(rawSegments[2] ?? '', rawSegments[3] ?? '');
     } else {
       partNumber = cleanPartSegment(rawSegments[0] ?? '');
-      description = normalizeWhitespace(rawSegments[1] ?? '');
+      description = stripGluedTataDeliveryCode(rawSegments[1] ?? '', rawSegments[2] ?? '');
+
+      // Handle concatenated / double-scanned USB HID payloads where the first part number
+      // lost leading digits (e.g. "333900140#assy. lift axle...#05/2026#504333900140#assy. lift axle...")
+      // or the full scan repeats after a date/numeric field.
+      const upperInitial = partNumber.toUpperCase();
+      for (let i = 3; i < rawSegments.length - 1; i += 1) {
+        const candidatePart = cleanPartSegment(rawSegments[i] ?? '').toUpperCase();
+        const candidateDescRaw = normalizeWhitespace(rawSegments[i + 1] ?? '');
+        if (!looksLikeTataPartCode(candidatePart) || !looksLikeTataDescription(candidateDescRaw)) {
+          continue;
+        }
+        const candidateDesc = stripGluedTataDeliveryCode(
+          candidateDescRaw,
+          rawSegments[i + 2] ?? ''
+        );
+        const sameOrFullSuffix =
+          candidatePart === upperInitial ||
+          (upperInitial.length >= 5 &&
+            candidatePart.length > upperInitial.length &&
+            candidatePart.length <= upperInitial.length + 6 &&
+            candidatePart.endsWith(upperInitial));
+        const descMatches =
+          description.length >= 4 && commonPrefixLength(description, candidateDesc) >= 4;
+        if (sameOrFullSuffix && descMatches) {
+          if (candidatePart.length > partNumber.length) {
+            partNumber = candidatePart;
+          }
+          if (candidateDesc.length > description.length) {
+            description = candidateDesc;
+          }
+        }
+      }
     }
 
     partNumber = partNumber.toUpperCase();
