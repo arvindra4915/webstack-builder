@@ -61,6 +61,15 @@ export function sanitizeGstRate(raw: unknown): number {
 }
 
 /**
+ * Parses and clamps per-part discount percentage to [0, 100].
+ */
+export function sanitizeDiscountPercent(raw: unknown): number {
+  const num = typeof raw === 'number' ? raw : Number(String(raw ?? '').trim());
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return roundCurrency(Math.min(num, 100));
+}
+
+/**
  * Computes line amount = Quantity × Rate with 2-decimal precision.
  */
 export function calculateEstimateLineAmount(quantity: number, rate: number): number {
@@ -75,6 +84,7 @@ export interface EstimateCalculationItemInput {
   description?: string;
   quantity: number;
   rate: number;
+  discountPercent?: number;
   gstEnabled?: boolean;
   gstRate?: number;
 }
@@ -176,7 +186,7 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
     input.labourGstEnabled !== undefined ||
     input.otherGstEnabled !== undefined ||
     input.manualCharges !== undefined ||
-    input.items.some((i) => i.gstEnabled !== undefined);
+    input.items.some((i) => i.gstEnabled !== undefined || (i.discountPercent ?? 0) > 0);
 
   const isLegacyGlobal =
     input.gstMode === 'LEGACY_GLOBAL' ||
@@ -185,7 +195,21 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
   const itemBases = input.items.map((item) =>
     calculateEstimateLineAmount(item.quantity, item.rate)
   );
+  const itemDiscountPercents = input.items.map((item) =>
+    isLegacyGlobal ? 0 : sanitizeDiscountPercent(item.discountPercent ?? 0)
+  );
+  const itemDiscountAmounts = itemBases.map((base, idx) =>
+    itemDiscountPercents[idx] > 0
+      ? roundCurrency((base * itemDiscountPercents[idx]) / 100)
+      : 0
+  );
+  const itemDiscountedBases = itemBases.map((base, idx) =>
+    roundCurrency(Math.max(0, base - itemDiscountAmounts[idx]))
+  );
   const partsSubtotal = roundCurrency(itemBases.reduce((sum, amt) => sum + amt, 0));
+  const partsDiscountTotal = roundCurrency(
+    itemDiscountAmounts.reduce((sum, amt) => sum + amt, 0)
+  );
 
   const computer = sanitizeNonNegativeNumber(input.computerCharges);
   const labour = sanitizeNonNegativeNumber(input.labourCharges);
@@ -199,9 +223,12 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
   const additionalChargesTotal = roundCurrency(computer + labour + other);
 
   const grossSubtotal = roundCurrency(partsSubtotal + additionalChargesTotal);
+  const postItemDiscountSubtotal = roundCurrency(
+    Math.max(0, grossSubtotal - partsDiscountTotal)
+  );
   const rawDiscount = sanitizeNonNegativeNumber(input.discountAmount ?? 0);
-  const appliedDiscount = roundCurrency(Math.min(grossSubtotal, rawDiscount));
-  const netSubtotal = roundCurrency(Math.max(0, grossSubtotal - appliedDiscount));
+  const appliedDiscount = roundCurrency(Math.min(postItemDiscountSubtotal, rawDiscount));
+  const netSubtotal = roundCurrency(Math.max(0, postItemDiscountSubtotal - appliedDiscount));
 
   // Legacy global mode (only used for old callers passing global gstEnabled without per-component flags)
   if (isLegacyGlobal) {
@@ -224,6 +251,7 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
 
     return {
       partsSubtotal,
+      partsDiscountTotal: 0,
       additionalChargesTotal,
       grossSubtotal,
       discountAmount: appliedDiscount,
@@ -245,6 +273,8 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
       otherGstAmount: 0,
       itemCalculations: itemBases.map((base) => ({
         baseAmount: base,
+        discountPercent: 0,
+        itemDiscountAmount: 0,
         discountShare: 0,
         netBaseAmount: base,
         gstEnabled: false,
@@ -268,6 +298,9 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
     partIdx?: number;
     label: string;
     baseAmount: number;
+    discountPercent: number;
+    itemDiscountAmount: number;
+    postItemDiscountBase: number;
     gstEnabled: boolean;
     gstRate: number;
   }
@@ -286,6 +319,9 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
       partIdx: idx,
       label: partLabel,
       baseAmount: itemBases[idx],
+      discountPercent: itemDiscountPercents[idx],
+      itemDiscountAmount: itemDiscountAmounts[idx],
+      postItemDiscountBase: itemDiscountedBases[idx],
       gstEnabled: enabled,
       gstRate: rate,
     });
@@ -296,6 +332,9 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
     category: 'COMPUTER',
     label: 'Computer Charges',
     baseAmount: computer,
+    discountPercent: 0,
+    itemDiscountAmount: 0,
+    postItemDiscountBase: computer,
     gstEnabled: Boolean(input.computerGstEnabled),
     gstRate: Boolean(input.computerGstEnabled) ? sanitizeGstRate(input.computerGstRate ?? 0) : 0,
   });
@@ -305,6 +344,9 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
     category: 'LABOUR',
     label: 'Labour Charges',
     baseAmount: labour,
+    discountPercent: 0,
+    itemDiscountAmount: 0,
+    postItemDiscountBase: labour,
     gstEnabled: Boolean(input.labourGstEnabled),
     gstRate: Boolean(input.labourGstEnabled) ? sanitizeGstRate(input.labourGstRate ?? 0) : 0,
   });
@@ -319,6 +361,9 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
         category: 'OTHER',
         label: mc.label?.trim() || `Manual Charge #${idx + 1}`,
         baseAmount,
+        discountPercent: 0,
+        itemDiscountAmount: 0,
+        postItemDiscountBase: baseAmount,
         gstEnabled: enabled,
         gstRate: rate,
       });
@@ -329,28 +374,33 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
       category: 'OTHER',
       label: input.otherChargesLabel?.trim() || 'Other Charges',
       baseAmount: other,
+      discountPercent: 0,
+      itemDiscountAmount: 0,
+      postItemDiscountBase: other,
       gstEnabled: Boolean(input.otherGstEnabled),
       gstRate: Boolean(input.otherGstEnabled) ? sanitizeGstRate(input.otherGstRate ?? 0) : 0,
     });
   }
 
-  // Allocate flat discount proportionally across positive components with exact residual reconciliation
+  // Allocate flat estimate-level discount proportionally across post-item-discount bases
   const discountShares = new Array<number>(rawComponents.length).fill(0);
-  if (appliedDiscount > 0 && grossSubtotal > 0) {
+  if (appliedDiscount > 0 && postItemDiscountSubtotal > 0) {
     let allocated = 0;
     let lastPositiveIdx = -1;
     for (let i = 0; i < rawComponents.length; i++) {
-      if (rawComponents[i].baseAmount > 0) {
+      if (rawComponents[i].postItemDiscountBase > 0) {
         lastPositiveIdx = i;
       }
     }
     for (let i = 0; i < rawComponents.length; i++) {
-      const base = rawComponents[i].baseAmount;
+      const base = rawComponents[i].postItemDiscountBase;
       if (base <= 0) continue;
       if (i === lastPositiveIdx) {
         discountShares[i] = roundCurrency(Math.max(0, Math.min(base, appliedDiscount - allocated)));
       } else {
-        const share = roundCurrency(Math.min(base, (base / grossSubtotal) * appliedDiscount));
+        const share = roundCurrency(
+          Math.min(base, (base / postItemDiscountSubtotal) * appliedDiscount)
+        );
         discountShares[i] = share;
         allocated = roundCurrency(allocated + share);
       }
@@ -379,7 +429,7 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
   for (let i = 0; i < rawComponents.length; i++) {
     const comp = rawComponents[i];
     const disc = discountShares[i];
-    const netBase = roundCurrency(Math.max(0, comp.baseAmount - disc));
+    const netBase = roundCurrency(Math.max(0, comp.postItemDiscountBase - disc));
     const tax = computeComponentTax(netBase, comp.gstEnabled, comp.gstRate, input.gstType);
 
     if (comp.gstEnabled && comp.gstRate > 0 && netBase > 0) {
@@ -413,6 +463,8 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
     if (comp.category === 'PART') {
       itemCalculations.push({
         baseAmount: comp.baseAmount,
+        discountPercent: comp.discountPercent,
+        itemDiscountAmount: comp.itemDiscountAmount,
         discountShare: disc,
         netBaseAmount: netBase,
         gstEnabled: comp.gstEnabled,
@@ -456,6 +508,8 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
         category: comp.category,
         label: comp.label,
         baseAmount: comp.baseAmount,
+        discountPercent: comp.discountPercent,
+        itemDiscountAmount: comp.itemDiscountAmount,
         discountShare: disc,
         netBaseAmount: netBase,
         gstEnabled: comp.gstEnabled,
@@ -477,6 +531,7 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
 
   return {
     partsSubtotal,
+    partsDiscountTotal,
     additionalChargesTotal,
     grossSubtotal,
     discountAmount: appliedDiscount,
@@ -506,6 +561,7 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
 export interface EstimateDisplaySummary {
   isComponentMode: boolean;
   grossSubtotal: number;
+  partsDiscountTotal: number;
   netSubtotal: number;
   nonTaxableAmount: number;
   taxableAmount: number;
@@ -531,9 +587,9 @@ export function getEstimateDisplaySummary(estimate: Estimate): EstimateDisplaySu
     (Number(estimate.partsSubtotal) || 0) + (Number(estimate.additionalChargesTotal) || 0)
   );
   const discount = sanitizeNonNegativeNumber(estimate.discountAmount);
-  const netSubtotal = roundCurrency(Math.max(0, grossSubtotal - discount));
 
   if (estimate.gstMode !== 'COMPONENT') {
+    const netSubtotal = roundCurrency(Math.max(0, grossSubtotal - discount));
     const legacyGstEnabled = Boolean(estimate.gstEnabled);
     const legacyRate = legacyGstEnabled ? sanitizeGstRate(estimate.gstRate) : 0;
     const rateBreakdown: EstimateGstRateSlab[] =
@@ -553,6 +609,7 @@ export function getEstimateDisplaySummary(estimate: Estimate): EstimateDisplaySu
     return {
       isComponentMode: false,
       grossSubtotal,
+      partsDiscountTotal: 0,
       netSubtotal,
       nonTaxableAmount: legacyGstEnabled ? 0 : netSubtotal,
       taxableAmount: estimate.taxableAmount,
@@ -575,6 +632,7 @@ export function getEstimateDisplaySummary(estimate: Estimate): EstimateDisplaySu
       description: item.description,
       quantity: item.quantity,
       rate: item.rate,
+      discountPercent: item.discountPercent ?? 0,
       gstEnabled: Boolean(item.gstEnabled),
       gstRate: item.gstRate ?? 0,
     })),
@@ -603,9 +661,16 @@ export function getEstimateDisplaySummary(estimate: Estimate): EstimateDisplaySu
     gstType: estimate.gstType,
   });
 
+  const partsDiscountTotal =
+    typeof estimate.partsDiscountTotal === 'number'
+      ? roundCurrency(Math.max(0, estimate.partsDiscountTotal))
+      : computed.partsDiscountTotal ?? 0;
+  const netSubtotal = roundCurrency(Math.max(0, grossSubtotal - partsDiscountTotal - discount));
+
   return {
     isComponentMode: true,
     grossSubtotal,
+    partsDiscountTotal,
     netSubtotal,
     nonTaxableAmount:
       typeof estimate.nonTaxableAmount === 'number'

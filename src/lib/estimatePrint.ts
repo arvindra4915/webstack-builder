@@ -16,6 +16,7 @@ import {
   formatPdfInr,
   getEstimateDisplaySummary,
   roundCurrency,
+  sanitizeDiscountPercent,
 } from './estimateCalculations.ts';
 
 export interface EstimateBranding {
@@ -126,6 +127,10 @@ export interface EstimatePdfItemRow {
   quantity: number;
   rate: number;
   amount: number;
+  discountPercent: number;
+  discountAmount: number;
+  discountRateLabel: string;
+  discountLabel: string;
   gstEnabled: boolean;
   gstRate: number;
   gstRateLabel: string;
@@ -136,10 +141,12 @@ export interface EstimatePdfItemRow {
 
 export interface EstimatePdfBreakdown {
   isComponentMode: boolean;
+  hasAnyPartDiscount: boolean;
   items: EstimatePdfItemRow[];
   summaryRows: EstimatePdfSummaryRow[];
   componentBreakdown: ReturnType<typeof getEstimateDisplaySummary>['componentBreakdown'];
   rateBreakdown: ReturnType<typeof getEstimateDisplaySummary>['rateBreakdown'];
+  partsDiscountTotal: number;
   nonTaxableAmount: number;
   taxableAmount: number;
   cgstAmount: number;
@@ -296,6 +303,10 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
         quantity: item.quantity,
         rate: item.rate,
         amount: item.amount,
+        discountPercent: 0,
+        discountAmount: 0,
+        discountRateLabel: '—',
+        discountLabel: '—',
         gstEnabled: false,
         gstRate: 0,
         gstRateLabel: '—',
@@ -308,6 +319,14 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
     const compEntry = summary.componentBreakdown.find(
       (c) => c.category === 'PART' && c.key === item.id
     );
+    const discountPercent = sanitizeDiscountPercent(item.discountPercent ?? 0);
+    const discountAmount =
+      typeof item.discountAmount === 'number'
+        ? roundCurrency(Math.max(0, item.discountAmount))
+        : discountPercent > 0
+          ? roundCurrency((item.amount * discountPercent) / 100)
+          : 0;
+    const hasDiscount = discountPercent > 0 || discountAmount > 0;
     const gstEnabled = Boolean(item.gstEnabled);
     const gstRate = gstEnabled ? Number(item.gstRate) || 0 : 0;
     const gstAmt =
@@ -315,7 +334,8 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
     const lineTotal =
       typeof item.lineTotal === 'number'
         ? item.lineTotal
-        : compEntry?.totalWithGst ?? roundCurrency(item.amount + gstAmt);
+        : compEntry?.totalWithGst ??
+          roundCurrency(Math.max(0, item.amount - discountAmount) + gstAmt);
 
     const hasTax = gstEnabled && gstRate > 0;
     return {
@@ -326,6 +346,12 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
       quantity: item.quantity,
       rate: item.rate,
       amount: item.amount,
+      discountPercent,
+      discountAmount,
+      discountRateLabel: hasDiscount ? formatRateLabel(discountPercent) : '0%',
+      discountLabel: hasDiscount
+        ? `${formatRateLabel(discountPercent)} (-${formatPdfCompactAmount(discountAmount)})`
+        : '0%',
       gstEnabled: hasTax,
       gstRate,
       gstRateLabel: hasTax ? formatRateLabel(gstRate) : '0%',
@@ -335,9 +361,20 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
     };
   });
 
+  const hasAnyPartDiscount = items.some((it) => it.discountPercent > 0 || it.discountAmount > 0);
+  const partsDiscountTotal = summary.partsDiscountTotal ?? 0;
+  const hasAnyDiscount = partsDiscountTotal > 0 || estimate.discountAmount > 0;
+
   const summaryRows: EstimatePdfSummaryRow[] = [
     { label: 'Parts Total', value: formatPdfInr(estimate.partsSubtotal), bold: true },
   ];
+
+  if (partsDiscountTotal > 0) {
+    summaryRows.push({
+      label: 'Parts Discount',
+      value: `- ${formatPdfInr(partsDiscountTotal)}`,
+    });
+  }
 
   const chargeTag = (enabled?: boolean, rate?: number): string => {
     if (!summary.isComponentMode) return '';
@@ -377,6 +414,8 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
       label: 'Discount',
       value: `- ${formatPdfInr(estimate.discountAmount)}`,
     });
+  }
+  if (hasAnyDiscount) {
     summaryRows.push({
       label: 'Net Subtotal',
       value: formatPdfInr(summary.netSubtotal),
@@ -393,14 +432,14 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
           label: 'Non-Taxable Amount',
           value: formatPdfInr(summary.nonTaxableAmount),
           muted: true,
-          dividerBefore: estimate.discountAmount === 0,
+          dividerBefore: !hasAnyDiscount,
         });
       }
       summaryRows.push({
         label: 'Taxable Amount',
         value: formatPdfInr(summary.taxableAmount),
         bold: true,
-        dividerBefore: summary.nonTaxableAmount === 0 && estimate.discountAmount === 0,
+        dividerBefore: summary.nonTaxableAmount === 0 && !hasAnyDiscount,
       });
 
       for (const slab of summary.rateBreakdown) {
@@ -434,7 +473,7 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
       label: 'Taxable Amount',
       value: formatPdfInr(summary.taxableAmount),
       bold: true,
-      dividerBefore: estimate.discountAmount === 0,
+      dividerBefore: !hasAnyDiscount,
     });
     if (estimate.gstType === 'INTER_STATE') {
       summaryRows.push({
@@ -468,10 +507,12 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
 
   return {
     isComponentMode: summary.isComponentMode,
+    hasAnyPartDiscount,
     items,
     summaryRows,
     componentBreakdown: summary.componentBreakdown,
     rateBreakdown: summary.rateBreakdown,
+    partsDiscountTotal,
     nonTaxableAmount: summary.nonTaxableAmount,
     taxableAmount: summary.taxableAmount,
     cgstAmount: summary.cgstAmount,
@@ -521,6 +562,7 @@ export function buildEstimatePrintableHtml(
     if (rawLabel.includes('(GST ')) {
       return rawLabel.replace('(GST ', '(जीएसटी ');
     }
+    if (rawLabel === 'Parts Discount') return 'पार्ट्स छूट';
     if (rawLabel === 'Discount') return 'छूट';
     if (rawLabel === 'Net Subtotal') return 'शुद्ध उप-योग';
     if (rawLabel === 'Non-Taxable Amount') return 'गैर-कर योग्य राशि';
@@ -530,8 +572,14 @@ export function buildEstimatePrintableHtml(
     return rawLabel;
   };
 
+  const showDiscCol = breakdown.hasAnyPartDiscount;
+
   const itemRowsHtml = breakdown.items
     .map((item) => {
+      const discCellHtml = item.discountAmount > 0
+        ? `<div class="mono bold">${escapeHtml(item.discountRateLabel)}</div><div class="sub-amt mono">-${formatInrCurrency(item.discountAmount)}</div>`
+        : `<span class="muted mono">0%</span>`;
+
       const gstCellHtml = breakdown.isComponentMode
         ? item.gstEnabled
           ? `<div class="mono bold">${escapeHtml(item.gstRateLabel)}</div><div class="sub-amt mono">${formatInrCurrency(item.gstAmount)}</div>`
@@ -545,6 +593,7 @@ export function buildEstimatePrintableHtml(
         <td>${escapeHtml(item.description)}</td>
         <td class="num mono">${item.quantity}</td>
         <td class="num mono">${formatInrCurrency(item.rate)}</td>
+        ${showDiscCol ? `<td class="num">${discCellHtml}</td>` : ''}
         <td class="num">${gstCellHtml}</td>
         <td class="num mono bold">${formatInrCurrency(item.lineTotal)}</td>
       </tr>`;
@@ -894,9 +943,10 @@ export function buildEstimatePrintableHtml(
           <th style="width:128px">${isHi ? 'पार्ट नंबर' : 'Part Number'}</th>
           <th>${isHi ? 'विवरण' : 'Description'}</th>
           <th class="num" style="width:48px">${isHi ? 'मात्रा' : 'Qty'}</th>
-          <th class="num" style="width:88px">${isHi ? 'दर' : 'Rate'}</th>
-          <th class="num" style="width:86px">${isHi ? 'जीएसटी' : 'GST'}</th>
-          <th class="num" style="width:98px">${isHi ? 'राशि' : 'Amount'}</th>
+          <th class="num" style="width:84px">${isHi ? 'दर' : 'Rate'}</th>
+          ${showDiscCol ? `<th class="num" style="width:74px">${isHi ? 'छूट' : 'Disc.'}</th>` : ''}
+          <th class="num" style="width:82px">${isHi ? 'जीएसटी' : 'GST'}</th>
+          <th class="num" style="width:94px">${isHi ? 'राशि' : 'Amount'}</th>
         </tr>
       </thead>
       <tbody>
@@ -1246,21 +1296,36 @@ export function createEstimatePdfDocument(
 
   y += infoHeight + 4.5;
 
-  // ==================== C. 7-COLUMN PARTS TABLE ====================
-  // Exact non-overlapping column boundaries across 186mm (x = 12 .. 198):
-  // S.No: 10 | PartNo: 32 | Desc: 58 | Qty: 12 | Rate: 24 | GST: 24 | Amount: 26 => Total = 186mm
-  const col = {
-    snoL: margin, // 12
-    partL: margin + 10, // 22
-    descL: margin + 42, // 54
-    qtyL: margin + 100, // 112
-    rateL: margin + 112, // 124
-    gstL: margin + 136, // 148
-    amtL: margin + 160, // 172
-    endR: rightEdge, // 198
-  };
+  // ==================== C. 7-COLUMN (OR 8-COLUMN WITH DISCOUNT) PARTS TABLE ====================
+  // Dynamically adds a clean DISC. column when any part has a discount > 0; preserves original 7 columns otherwise.
+  const showDiscCol = breakdown.hasAnyPartDiscount;
+  const col = showDiscCol
+    ? {
+        snoL: margin, // 10
+        partL: margin + 10, // 20
+        descL: margin + 40, // 50
+        qtyL: margin + 92, // 102
+        rateL: margin + 103, // 113
+        discL: margin + 124, // 134
+        gstL: margin + 144, // 154
+        amtL: margin + 165, // 175
+        endR: rightEdge, // 200
+      }
+    : {
+        snoL: margin,
+        partL: margin + 10,
+        descL: margin + 42,
+        qtyL: margin + 100,
+        rateL: margin + 112,
+        discL: margin + 136,
+        gstL: margin + 136,
+        amtL: margin + 160,
+        endR: rightEdge,
+      };
 
-  const vLines = [col.partL, col.descL, col.qtyL, col.rateL, col.gstL, col.amtL];
+  const vLines = showDiscCol
+    ? [col.partL, col.descL, col.qtyL, col.rateL, col.discL, col.gstL, col.amtL]
+    : [col.partL, col.descL, col.qtyL, col.rateL, col.gstL, col.amtL];
 
   const drawPartsHeader = () => {
     const h = 7.5;
@@ -1277,7 +1342,10 @@ export function createEstimatePdfDocument(
     pdf.text('PART NUMBER', col.partL + 1.8, y + 5);
     pdf.text('DESCRIPTION', col.descL + 1.8, y + 5);
     pdf.text('QTY', col.rateL - 1.8, y + 5, { align: 'right' });
-    pdf.text('RATE', col.gstL - 1.8, y + 5, { align: 'right' });
+    pdf.text('RATE', (showDiscCol ? col.discL : col.gstL) - 1.8, y + 5, { align: 'right' });
+    if (showDiscCol) {
+      pdf.text('DISC.', col.gstL - 1.8, y + 5, { align: 'right' });
+    }
     pdf.text('GST', col.amtL - 1.8, y + 5, { align: 'right' });
     pdf.text('AMOUNT', col.endR - 1.8, y + 5, { align: 'right' });
 
@@ -1289,8 +1357,9 @@ export function createEstimatePdfDocument(
   breakdown.items.forEach((item, idx) => {
     const partLines = splitMixedText(item.partNumber, col.descL - col.partL - 3.6, 'bold', 7.8);
     const descLines = splitMixedText(item.description, col.qtyL - col.descL - 3.6, 'normal', 8);
+    const discLineCount = showDiscCol && item.discountAmount > 0 ? 2 : 1;
     const gstLineCount = breakdown.isComponentMode && item.gstEnabled ? 2 : 1;
-    const maxLines = Math.max(partLines.length, descLines.length, gstLineCount, 1);
+    const maxLines = Math.max(partLines.length, descLines.length, discLineCount, gstLineCount, 1);
     const rowH = Math.max(7.4, maxLines * 3.8 + 3);
 
     if (y + rowH > pageHeight - footerReserve - 4) {
@@ -1335,9 +1404,32 @@ export function createEstimatePdfDocument(
     pdf.text(String(item.quantity), col.rateL - 1.8, baseTextY, { align: 'right' });
 
     // Rate
-    pdf.text(formatPdfCompactAmount(item.rate), col.gstL - 1.8, baseTextY, { align: 'right' });
+    pdf.text(formatPdfCompactAmount(item.rate), (showDiscCol ? col.discL : col.gstL) - 1.8, baseTextY, {
+      align: 'right',
+    });
 
-    // GST (Rate + Tax amount stacked cleanly inside dedicated 24mm column — zero overlap)
+    // Discount (Rate + Discount amount stacked cleanly inside dedicated DISC. column)
+    if (showDiscCol) {
+      if (item.discountAmount > 0) {
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(7.6);
+        pdf.setTextColor(...INK);
+        pdf.text(item.discountRateLabel, col.gstL - 1.8, baseTextY, { align: 'right' });
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(7.1);
+        pdf.setTextColor(...MUTED);
+        pdf.text(`-${formatPdfCompactAmount(item.discountAmount)}`, col.gstL - 1.8, baseTextY + 3.6, {
+          align: 'right',
+        });
+      } else {
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(7.8);
+        pdf.setTextColor(...MUTED);
+        pdf.text('0%', col.gstL - 1.8, baseTextY, { align: 'right' });
+      }
+    }
+
+    // GST (Rate + Tax amount stacked cleanly inside dedicated column — zero overlap)
     if (breakdown.isComponentMode) {
       if (item.gstEnabled) {
         pdf.setFont('helvetica', 'bold');

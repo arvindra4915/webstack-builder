@@ -474,6 +474,8 @@ export interface EstimateItem {
   quantity: number;
   rate: number;
   amount: number;
+  discountPercent?: number;
+  discountAmount?: number;
   gstEnabled?: boolean;
   gstRate?: number;
   taxableAmount?: number;
@@ -491,6 +493,8 @@ export interface EstimateGstComponentBreakdown {
   category: 'PART' | 'COMPUTER' | 'LABOUR' | 'OTHER';
   label: string;
   baseAmount: number;
+  discountPercent?: number;
+  itemDiscountAmount?: number;
   discountShare: number;
   netBaseAmount: number;
   gstEnabled: boolean;
@@ -528,6 +532,7 @@ export interface EstimateManualCharge {
 
 export interface EstimateTotals {
   partsSubtotal: number;
+  partsDiscountTotal?: number;
   additionalChargesTotal: number;
   grossSubtotal: number;
   discountAmount: number;
@@ -562,6 +567,8 @@ export interface EstimateTotals {
   }>;
   itemCalculations: Array<{
     baseAmount: number;
+    discountPercent?: number;
+    itemDiscountAmount?: number;
     discountShare: number;
     netBaseAmount: number;
     gstEnabled: boolean;
@@ -614,6 +621,7 @@ export interface Estimate {
   gstRate: number;
   gstin: string;
   partsSubtotal: number;
+  partsDiscountTotal?: number;
   additionalChargesTotal: number;
   nonTaxableAmount?: number;
   taxableAmount: number;

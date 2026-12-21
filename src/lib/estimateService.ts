@@ -12,6 +12,8 @@ import { d1Rpc } from './d1Client.ts';
 import {
   calculateEstimateLineAmount,
   calculateEstimateTotals,
+  roundCurrency,
+  sanitizeDiscountPercent,
   sanitizeGstRate,
   sanitizeNonNegativeNumber,
   sanitizePositiveQuantity,
@@ -57,6 +59,9 @@ function normalizeEstimateItems(rawItems: EstimateItem[]): EstimateItem[] {
     }
 
     const amount = calculateEstimateLineAmount(quantity, rate);
+    const discountPercent = sanitizeDiscountPercent(raw.discountPercent ?? 0);
+    const discountAmount =
+      discountPercent > 0 ? roundCurrency((amount * discountPercent) / 100) : 0;
     const safeId =
       String(raw.id ?? '')
         .replace(/[^a-zA-Z0-9_-]/g, '')
@@ -70,6 +75,8 @@ function normalizeEstimateItems(rawItems: EstimateItem[]): EstimateItem[] {
       quantity,
       rate,
       amount,
+      discountPercent,
+      discountAmount,
       isManualPart: Boolean(raw.isManualPart || !String(raw.partId ?? '').trim()),
       referenceStockAtCreation: sanitizeNonNegativeNumber(raw.referenceStockAtCreation ?? 0),
       gstEnabled,
@@ -243,6 +250,8 @@ function normalizePayload(input: EstimateInputPayload) {
     const calc = totals.itemCalculations[idx];
     return {
       ...item,
+      discountPercent: calc.discountPercent ?? item.discountPercent ?? 0,
+      discountAmount: calc.itemDiscountAmount ?? item.discountAmount ?? 0,
       gstEnabled: calc.gstEnabled,
       gstRate: calc.gstRate,
       taxableAmount: calc.taxableAmount,
@@ -300,6 +309,7 @@ function normalizePayload(input: EstimateInputPayload) {
     gstRate: totals.effectiveUniformGstRate,
     gstin,
     partsSubtotal: totals.partsSubtotal,
+    partsDiscountTotal: totals.partsDiscountTotal ?? 0,
     additionalChargesTotal: totals.additionalChargesTotal,
     nonTaxableAmount: totals.nonTaxableAmount,
     taxableAmount: totals.taxableAmount,

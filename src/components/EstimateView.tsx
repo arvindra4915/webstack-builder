@@ -31,6 +31,8 @@ import {
   formatInrCurrency,
   generateEstimateNumber,
   getEstimateDisplaySummary,
+  roundCurrency,
+  sanitizeDiscountPercent,
   sanitizeGstRate,
   sanitizeNonNegativeNumber,
   sanitizePositiveQuantity,
@@ -97,6 +99,7 @@ interface DraftRowState {
   description: string;
   quantity: string;
   rate: string;
+  discountPercent: string;
   isManualPart: boolean;
   referenceStock: number;
   gstEnabled: boolean;
@@ -111,6 +114,7 @@ function createEmptyRow(): DraftRowState {
     description: '',
     quantity: '1',
     rate: '0',
+    discountPercent: '0',
     isManualPart: false,
     referenceStock: 0,
     gstEnabled: false,
@@ -275,6 +279,7 @@ export function EstimateView({
         description: r.description.trim(),
         quantity: sanitizeNonNegativeNumber(r.quantity),
         rate: sanitizeNonNegativeNumber(r.rate),
+        discountPercent: sanitizeDiscountPercent(r.discountPercent),
         gstEnabled: r.gstEnabled,
         gstRate: r.gstEnabled ? sanitizeGstRate(r.gstRate) : 0,
       })),
@@ -415,6 +420,10 @@ export function EstimateView({
               description: item.description,
               quantity: String(item.quantity),
               rate: String(item.rate),
+              discountPercent:
+                isComponent && item.discountPercent && item.discountPercent > 0
+                  ? String(item.discountPercent)
+                  : '0',
               isManualPart: item.isManualPart,
               referenceStock:
                 det.matchedPart || det.matchedDrum
@@ -535,7 +544,7 @@ export function EstimateView({
 
   const updateRowField = (
     rowId: string,
-    field: 'description' | 'quantity' | 'rate' | 'gstRate',
+    field: 'description' | 'quantity' | 'rate' | 'discountPercent' | 'gstRate',
     value: string
   ) => {
     setRows((prev) =>
@@ -663,6 +672,13 @@ export function EstimateView({
         return null;
       }
 
+      const discPctRaw = String(r.discountPercent ?? '').trim();
+      const rowDiscPctNum = discPctRaw === '' ? 0 : Number(discPctRaw);
+      if (!Number.isFinite(rowDiscPctNum) || rowDiscPctNum < 0 || rowDiscPctNum > 100) {
+        setFormError(`${t('errRowPrefix')} ${i + 1}: ${t('estErrInvalidDiscPct')}`);
+        return null;
+      }
+
       const rowGstNum = r.gstEnabled ? Number(r.gstRate) : 0;
       if (r.gstEnabled && (!Number.isFinite(rowGstNum) || rowGstNum < 0 || rowGstNum > 100)) {
         setFormError(`${t('errRowPrefix')} ${i + 1}: ${t('estErrInvalidGstPct')}`);
@@ -670,6 +686,10 @@ export function EstimateView({
       }
 
       const safeRate = sanitizeNonNegativeNumber(rateNum);
+      const lineAmount = calculateEstimateLineAmount(qty, safeRate);
+      const safeDiscPct = sanitizeDiscountPercent(rowDiscPctNum);
+      const safeDiscAmt =
+        safeDiscPct > 0 ? roundCurrency((lineAmount * safeDiscPct) / 100) : 0;
       items.push({
         id: r.id,
         partId: r.partId,
@@ -677,7 +697,9 @@ export function EstimateView({
         description,
         quantity: qty,
         rate: safeRate,
-        amount: calculateEstimateLineAmount(qty, safeRate),
+        amount: lineAmount,
+        discountPercent: safeDiscPct,
+        discountAmount: safeDiscAmt,
         isManualPart: r.isManualPart || !r.partId,
         referenceStockAtCreation: sanitizeNonNegativeNumber(r.referenceStock),
         gstEnabled: r.gstEnabled,
@@ -1066,6 +1088,7 @@ export function EstimateView({
                       <th className="py-2.5 px-2 min-w-[190px]">{t('estPartDescCol')}</th>
                       <th className="py-2.5 px-2 min-w-[92px] text-right">{t('estQtyCol')}</th>
                       <th className="py-2.5 px-2 min-w-[144px] text-right">{t('estRateCol')}</th>
+                      <th className="py-2.5 px-2 min-w-[104px] text-right">{t('estItemDiscCol')}</th>
                       <th className="py-2.5 px-2 min-w-[175px]">{t('estItemGstCol')}</th>
                       <th className="py-2.5 px-2 min-w-[125px] text-right">{t('estAmountTotalCol')}</th>
                       <th className="py-2.5 pl-2 pr-3 w-11 text-center">{t('estDelCol')}</th>
@@ -1080,8 +1103,10 @@ export function EstimateView({
                           sanitizeNonNegativeNumber(row.quantity),
                           sanitizeNonNegativeNumber(row.rate)
                         );
+                      const rowDiscAmt = rowCalc?.itemDiscountAmount ?? 0;
+                      const rowAfterDisc = roundCurrency(Math.max(0, lineAmount - rowDiscAmt));
                       const rowGstAmt = rowCalc?.gstAmount ?? 0;
-                      const rowLineTotal = rowCalc?.lineTotal ?? lineAmount;
+                      const rowLineTotal = rowCalc?.lineTotal ?? rowAfterDisc;
                       const rowDetection = row.partNumber.trim()
                         ? detectPartFromInventory(
                             row.partNumber,
@@ -1227,6 +1252,31 @@ export function EstimateView({
                             />
                           </td>
                           <td className="py-2 px-2">
+                            <div className="relative min-w-[78px]">
+                              <input
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="any"
+                                value={row.discountPercent}
+                                onChange={(e) =>
+                                  updateRowField(row.id, 'discountPercent', e.target.value)
+                                }
+                                placeholder="0"
+                                aria-label={`${t('estDiscPctForPartRow')} ${idx + 1}`}
+                                className="rs-input w-full min-h-[36px] pl-2 pr-5 py-1.5 rounded-lg text-xs font-mono text-right tabular-nums"
+                              />
+                              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-mono">
+                                %
+                              </span>
+                            </div>
+                            {rowDiscAmt > 0 && (
+                              <div className="mt-1 text-[10px] font-mono text-right text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                                -{formatInrCurrency(rowDiscAmt)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2 px-2">
                             <div className="flex items-center gap-2">
                               <label className="inline-flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap">
                                 <input
@@ -1277,8 +1327,13 @@ export function EstimateView({
                             </div>
                           </td>
                           <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                            {rowDiscAmt > 0 && (
+                              <div className="text-[10px] text-slate-400 line-through">
+                                {formatInrCurrency(lineAmount)}
+                              </div>
+                            )}
                             <div className="font-semibold text-slate-900 dark:text-slate-100">
-                              {formatInrCurrency(lineAmount)}
+                              {formatInrCurrency(rowAfterDisc)}
                             </div>
                             {row.gstEnabled && rowGstAmt > 0 && (
                               <div className="text-[10px] text-blue-700 dark:text-blue-400 font-semibold">
@@ -1749,21 +1804,29 @@ export function EstimateView({
                         </div>
                       );
                     })}
+                    {(liveTotals.partsDiscountTotal ?? 0) > 0 && (
+                      <div className="flex justify-between text-emerald-700 dark:text-emerald-400 text-xs">
+                        <span>{t('estPartsDiscount')}</span>
+                        <span className="font-mono tabular-nums">
+                          - {formatInrCurrency(liveTotals.partsDiscountTotal ?? 0)}
+                        </span>
+                      </div>
+                    )}
                     {liveTotals.discountAmount > 0 && (
-                      <>
-                        <div className="flex justify-between text-emerald-700 dark:text-emerald-400 text-xs">
-                          <span>{t('estDiscountProportional')}</span>
-                          <span className="font-mono tabular-nums">
-                            - {formatInrCurrency(liveTotals.discountAmount)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          <span>{t('estNetSubtotal')}</span>
-                          <span className="font-mono tabular-nums">
-                            {formatInrCurrency(liveTotals.netSubtotal)}
-                          </span>
-                        </div>
-                      </>
+                      <div className="flex justify-between text-emerald-700 dark:text-emerald-400 text-xs">
+                        <span>{t('estDiscountProportional')}</span>
+                        <span className="font-mono tabular-nums">
+                          - {formatInrCurrency(liveTotals.discountAmount)}
+                        </span>
+                      </div>
+                    )}
+                    {((liveTotals.partsDiscountTotal ?? 0) > 0 || liveTotals.discountAmount > 0) && (
+                      <div className="flex justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        <span>{t('estNetSubtotal')}</span>
+                        <span className="font-mono tabular-nums">
+                          {formatInrCurrency(liveTotals.netSubtotal)}
+                        </span>
+                      </div>
                     )}
 
                     <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
@@ -2320,6 +2383,11 @@ export function EstimateView({
                       <th className="py-2.5 px-2 text-right">{t('amountLabel')}</th>
                       {viewingSummary?.isComponentMode && (
                         <>
+                          {viewingEstimate.items.some(
+                            (it) => (it.discountPercent ?? 0) > 0 || (it.discountAmount ?? 0) > 0
+                          ) && (
+                            <th className="py-2.5 px-2 text-right">{t('estDiscShortCol')}</th>
+                          )}
                           <th className="py-2.5 px-2 text-right">{t('estGstLabel')}</th>
                           <th className="py-2.5 pl-2 pr-3 text-right">{t('estLineTotalCol')}</th>
                         </>
@@ -2331,13 +2399,27 @@ export function EstimateView({
                       const comp = viewingSummary?.componentBreakdown.find(
                         (c) => c.category === 'PART' && c.key === item.id
                       );
+                      const hasAnyViewDiscount = Boolean(
+                        viewingSummary?.isComponentMode &&
+                          viewingEstimate.items.some(
+                            (it) => (it.discountPercent ?? 0) > 0 || (it.discountAmount ?? 0) > 0
+                          )
+                      );
+                      const discPct = sanitizeDiscountPercent(item.discountPercent ?? 0);
+                      const discAmt =
+                        typeof item.discountAmount === 'number'
+                          ? item.discountAmount
+                          : discPct > 0
+                            ? roundCurrency((item.amount * discPct) / 100)
+                            : 0;
                       const gstOn = Boolean(item.gstEnabled) && (item.gstRate ?? 0) > 0;
                       const gstAmt =
                         typeof item.gstAmount === 'number' ? item.gstAmount : comp?.gstAmount ?? 0;
                       const lineTot =
                         typeof item.lineTotal === 'number'
                           ? item.lineTotal
-                          : comp?.totalWithGst ?? item.amount + gstAmt;
+                          : comp?.totalWithGst ??
+                            roundCurrency(Math.max(0, item.amount - discAmt) + gstAmt);
 
                       return (
                         <tr key={item.id}>
@@ -2364,6 +2446,17 @@ export function EstimateView({
                           </td>
                           {viewingSummary?.isComponentMode && (
                             <>
+                              {hasAnyViewDiscount && (
+                                <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                                  {discPct > 0 || discAmt > 0 ? (
+                                    <span className="text-emerald-700 dark:text-emerald-400">
+                                      {formatRateLabel(discPct)} (-{formatInrCurrency(discAmt)})
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">0%</span>
+                                  )}
+                                </td>
+                              )}
                               <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
                                 {gstOn ? (
                                   <span className="text-blue-700 dark:text-blue-400">
@@ -2486,24 +2579,32 @@ export function EstimateView({
                       </div>
                     )
                   )}
+                  {(viewingSummary?.partsDiscountTotal ?? 0) > 0 && (
+                    <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                      <span>{t('estPartsDiscount')}</span>
+                      <span className="font-mono tabular-nums">
+                        - {formatInrCurrency(viewingSummary?.partsDiscountTotal ?? 0)}
+                      </span>
+                    </div>
+                  )}
                   {viewingEstimate.discountAmount > 0 && (
-                    <>
-                      <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
-                        <span>{t('estDiscountShort')}</span>
+                    <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                      <span>{t('estDiscountShort')}</span>
+                      <span className="font-mono tabular-nums">
+                        - {formatInrCurrency(viewingEstimate.discountAmount)}
+                      </span>
+                    </div>
+                  )}
+                  {viewingSummary &&
+                    ((viewingSummary.partsDiscountTotal ?? 0) > 0 ||
+                      viewingEstimate.discountAmount > 0) && (
+                      <div className="flex justify-between font-semibold text-slate-700 dark:text-slate-300">
+                        <span>{t('estNetSubtotal')}</span>
                         <span className="font-mono tabular-nums">
-                          - {formatInrCurrency(viewingEstimate.discountAmount)}
+                          {formatInrCurrency(viewingSummary.netSubtotal)}
                         </span>
                       </div>
-                      {viewingSummary && (
-                        <div className="flex justify-between font-semibold text-slate-700 dark:text-slate-300">
-                          <span>{t('estNetSubtotal')}</span>
-                          <span className="font-mono tabular-nums">
-                            {formatInrCurrency(viewingSummary.netSubtotal)}
-                          </span>
-                        </div>
-                      )}
-                    </>
-                  )}
+                    )}
 
                   {viewingSummary?.isComponentMode ? (
                     <>

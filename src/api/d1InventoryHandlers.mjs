@@ -468,6 +468,11 @@ function normalizeAndComputeEstimatePayload(input) {
     const safeId =
       String(raw?.id ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) ||
       `item_${i + 1}_${Date.now().toString(36)}`;
+    const amount = roundCurrency(quantity * rate);
+    const discountPercent = sanitizeGstRate(raw?.discountPercent ?? 0);
+    const discountAmount =
+      discountPercent > 0 ? roundCurrency((amount * discountPercent) / 100) : 0;
+    const discountedBase = roundCurrency(Math.max(0, amount - discountAmount));
     baseItems.push({
       id: safeId,
       partId: String(raw?.partId ?? '').trim().slice(0, 128),
@@ -475,7 +480,10 @@ function normalizeAndComputeEstimatePayload(input) {
       description,
       quantity,
       rate,
-      amount: roundCurrency(quantity * rate),
+      amount,
+      discountPercent,
+      discountAmount,
+      discountedBase,
       isManualPart: Boolean(raw?.isManualPart || !String(raw?.partId ?? '').trim()),
       referenceStockAtCreation: sanitizeNonNegative(raw?.referenceStockAtCreation ?? 0),
       gstEnabled,
@@ -552,7 +560,7 @@ function normalizeAndComputeEstimatePayload(input) {
     ...baseItems.map((it, idx) => ({
       category: 'PART',
       idx,
-      baseAmount: it.amount,
+      baseAmount: it.discountedBase,
       gstEnabled: it.gstEnabled,
       gstRate: it.gstRate,
     })),
@@ -570,13 +578,15 @@ function normalizeAndComputeEstimatePayload(input) {
   ];
 
   const partsSubtotal = roundCurrency(baseItems.reduce((s, i) => s + i.amount, 0));
+  const partsDiscountTotal = roundCurrency(baseItems.reduce((s, i) => s + i.discountAmount, 0));
   const additionalChargesTotal = roundCurrency(computerCharges + labourCharges + otherCharges);
   const grossSubtotal = roundCurrency(partsSubtotal + additionalChargesTotal);
-  const appliedDiscount = roundCurrency(Math.min(grossSubtotal, rawDiscount));
-  const netSubtotal = roundCurrency(Math.max(0, grossSubtotal - appliedDiscount));
+  const postItemDiscountSubtotal = roundCurrency(Math.max(0, grossSubtotal - partsDiscountTotal));
+  const appliedDiscount = roundCurrency(Math.min(postItemDiscountSubtotal, rawDiscount));
+  const netSubtotal = roundCurrency(Math.max(0, postItemDiscountSubtotal - appliedDiscount));
 
   const discountShares = new Array(rawComponents.length).fill(0);
-  if (appliedDiscount > 0 && grossSubtotal > 0) {
+  if (appliedDiscount > 0 && postItemDiscountSubtotal > 0) {
     let allocated = 0;
     let lastPos = -1;
     for (let i = 0; i < rawComponents.length; i++) {
@@ -588,7 +598,7 @@ function normalizeAndComputeEstimatePayload(input) {
       if (i === lastPos) {
         discountShares[i] = roundCurrency(Math.max(0, Math.min(base, appliedDiscount - allocated)));
       } else {
-        const share = roundCurrency(Math.min(base, (base / grossSubtotal) * appliedDiscount));
+        const share = roundCurrency(Math.min(base, (base / postItemDiscountSubtotal) * appliedDiscount));
         discountShares[i] = share;
         allocated = roundCurrency(allocated + share);
       }
@@ -629,8 +639,9 @@ function normalizeAndComputeEstimatePayload(input) {
     const lineTotal = roundCurrency(netBase + tax.gstAmount);
 
     if (comp.category === 'PART') {
+      const { discountedBase: _drop, ...cleanItem } = computedItems[comp.idx];
       computedItems[comp.idx] = {
-        ...computedItems[comp.idx],
+        ...cleanItem,
         gstEnabled: comp.gstEnabled,
         gstRate: comp.gstRate,
         taxableAmount: tax.taxableAmount,
@@ -693,6 +704,7 @@ function normalizeAndComputeEstimatePayload(input) {
     gstRate: activeRates.size === 1 ? Array.from(activeRates)[0] : 0,
     gstin: sanitizeText(input.gstin ?? '', { maxLength: 30, uppercase: true }),
     partsSubtotal,
+    partsDiscountTotal,
     additionalChargesTotal,
     nonTaxableAmount: totalNonTaxable,
     taxableAmount: totalTaxable,
@@ -3448,6 +3460,7 @@ export async function handleDuplicateEstimateRpc(db, actor, input) {
     items: (src.items ?? []).map((item, idx) => ({
       ...item,
       id: `item_${idx + 1}_${Date.now().toString(36)}`,
+      discountPercent: isSrcComp ? sanitizeGstRate(item.discountPercent ?? 0) : 0,
       gstEnabled: isSrcComp ? Boolean(item.gstEnabled) : legacyActive,
       gstRate: isSrcComp ? (item.gstEnabled ? sanitizeGstRate(item.gstRate ?? 0) : 0) : legacyRate,
     })),

@@ -12,6 +12,7 @@ import {
   generateEstimateNumber,
   getEstimateDisplaySummary,
   numberToIndianRupeesWords,
+  sanitizeDiscountPercent,
   sanitizeGstRate,
   sanitizeNonNegativeNumber,
   sanitizePositiveQuantity,
@@ -1220,4 +1221,215 @@ test('11. Multi-row manualCharges support independent per-row GST ON/OFF, mixed 
   assert.ok(pdfBreakdown.summaryRows.some((r) => r.label === 'Cleaning (GST 5%)' && r.value === 'Rs. 300.00'));
   assert.ok(pdfBreakdown.summaryRows.some((r) => r.label === 'GRAND TOTAL' && r.value === 'Rs. 8,251.00'));
 });
+
+test('per-part discount %: applies per row and calculates GST on post-discount taxable base', () => {
+  const totals = calculateEstimateTotals({
+    items: [
+      { id: 'p1', partNumber: 'A1', description: 'Oil Filter', quantity: 2, rate: 500, discountPercent: 0, gstEnabled: false, gstRate: 0 },
+      { id: 'p2', partNumber: 'B2', description: 'Control Valve', quantity: 1, rate: 2000, discountPercent: 10, gstEnabled: true, gstRate: 18 },
+      { id: 'p3', partNumber: 'C3', description: 'Brake Shoe', quantity: 1, rate: 1000, discountPercent: 5, gstEnabled: false, gstRate: 0 },
+    ],
+    computerCharges: 0,
+    labourCharges: 500,
+    labourGstEnabled: true,
+    labourGstRate: 18,
+    otherCharges: 0,
+    discountAmount: 0,
+    gstMode: 'COMPONENT',
+    gstType: 'INTRA_STATE',
+  });
+
+  // Gross parts: 1000 + 2000 + 1000 = 4000
+  assert.equal(totals.partsSubtotal, 4000);
+  // Item discounts: 0 + 200 + 50 = 250
+  assert.equal(totals.partsDiscountTotal, 250);
+  assert.equal(totals.additionalChargesTotal, 500);
+  assert.equal(totals.grossSubtotal, 4500);
+  assert.equal(totals.netSubtotal, 4250);
+
+  // Taxable: p2 post-discount (1800) + labour (500) = 2300
+  assert.equal(totals.taxableAmount, 2300);
+  // Non-taxable: p1 (1000) + p3 post-discount (950) = 1950
+  assert.equal(totals.nonTaxableAmount, 1950);
+  // GST @18% on 2300 = 414 (CGST 207 + SGST 207)
+  assert.equal(totals.cgstAmount, 207);
+  assert.equal(totals.sgstAmount, 207);
+  assert.equal(totals.gstAmount, 414);
+  assert.equal(totals.grandTotal, 4664);
+
+  assert.equal(totals.itemCalculations[0].itemDiscountAmount, 0);
+  assert.equal(totals.itemCalculations[0].lineTotal, 1000);
+  assert.equal(totals.itemCalculations[1].discountPercent, 10);
+  assert.equal(totals.itemCalculations[1].itemDiscountAmount, 200);
+  assert.equal(totals.itemCalculations[1].taxableAmount, 1800);
+  assert.equal(totals.itemCalculations[1].gstAmount, 324);
+  assert.equal(totals.itemCalculations[1].lineTotal, 2124);
+  assert.equal(totals.itemCalculations[2].discountPercent, 5);
+  assert.equal(totals.itemCalculations[2].itemDiscountAmount, 50);
+  assert.equal(totals.itemCalculations[2].lineTotal, 950);
+});
+
+test('per-part discount %: combines cleanly with flat estimate discount and clamps invalid values', () => {
+  assert.equal(sanitizeDiscountPercent(-10), 0);
+  assert.equal(sanitizeDiscountPercent(150), 100);
+  assert.equal(sanitizeDiscountPercent('not-a-num'), 0);
+  assert.equal(sanitizeDiscountPercent(7.5), 7.5);
+
+  const totals = calculateEstimateTotals({
+    items: [
+      { id: 'p1', partNumber: 'X1', description: 'Free Item', quantity: 1, rate: 500, discountPercent: 120, gstEnabled: true, gstRate: 18 },
+      { id: 'p2', partNumber: 'X2', description: 'Paid Item', quantity: 1, rate: 1000, discountPercent: 10, gstEnabled: true, gstRate: 18 },
+    ],
+    computerCharges: 0,
+    labourCharges: 0,
+    otherCharges: 0,
+    discountAmount: 2000, // exceeds remaining 900 -> must clamp cleanly to 900
+    gstMode: 'COMPONENT',
+    gstType: 'INTER_STATE',
+  });
+
+  // p1 clamped to 100% discount => 500 off; p2 10% off => 100 off => total partsDiscount = 600
+  assert.equal(totals.partsDiscountTotal, 600);
+  assert.equal(totals.discountAmount, 900);
+  assert.equal(totals.netSubtotal, 0);
+  assert.equal(totals.taxableAmount, 0);
+  assert.equal(totals.gstAmount, 0);
+  assert.equal(totals.grandTotal, 0);
+
+  // Also test partial flat discount allocated strictly across post-item-discount bases
+  const partial = calculateEstimateTotals({
+    items: [
+      { id: 'p1', partNumber: 'X1', description: 'Free Item', quantity: 1, rate: 500, discountPercent: 100, gstEnabled: true, gstRate: 18 },
+      { id: 'p2', partNumber: 'X2', description: 'Paid Item', quantity: 1, rate: 1000, discountPercent: 10, gstEnabled: true, gstRate: 18 },
+    ],
+    computerCharges: 0,
+    labourCharges: 0,
+    otherCharges: 0,
+    discountAmount: 100,
+    gstMode: 'COMPONENT',
+    gstType: 'INTER_STATE',
+  });
+  assert.equal(partial.itemCalculations[0].discountShare, 0);
+  assert.equal(partial.itemCalculations[1].discountShare, 100);
+  assert.equal(partial.taxableAmount, 800);
+  assert.equal(partial.igstAmount, 144);
+  assert.equal(partial.grandTotal, 944);
+});
+
+test('per-part discount %: print HTML, PDF breakdown, and jsPDF render DISC. column dynamically', () => {
+  const estWithPartDisc = makeEstimate({
+    gstMode: 'COMPONENT',
+    gstEnabled: true,
+    gstType: 'INTRA_STATE',
+    gstRate: 18,
+    items: [
+      {
+        id: 'p1',
+        partId: 'part_1',
+        partNumber: 'PART-DISC',
+        description: 'Lift Axle Valve',
+        quantity: 1,
+        rate: 2000,
+        amount: 2000,
+        discountPercent: 10,
+        discountAmount: 200,
+        isManualPart: false,
+        referenceStockAtCreation: 2,
+        gstEnabled: true,
+        gstRate: 18,
+        taxableAmount: 1800,
+        cgstAmount: 162,
+        sgstAmount: 162,
+        igstAmount: 0,
+        gstAmount: 324,
+        lineTotal: 2124,
+      },
+      {
+        id: 'p2',
+        partId: 'part_2',
+        partNumber: 'PART-NODISC',
+        description: 'Engine Oil',
+        quantity: 1,
+        rate: 1000,
+        amount: 1000,
+        discountPercent: 0,
+        discountAmount: 0,
+        isManualPart: false,
+        referenceStockAtCreation: 5,
+        gstEnabled: false,
+        gstRate: 0,
+        taxableAmount: 0,
+        cgstAmount: 0,
+        sgstAmount: 0,
+        igstAmount: 0,
+        gstAmount: 0,
+        lineTotal: 1000,
+      },
+    ],
+    computerCharges: 0,
+    labourCharges: 0,
+    otherCharges: 0,
+    discountAmount: 0,
+    partsSubtotal: 3000,
+    partsDiscountTotal: 200,
+    additionalChargesTotal: 0,
+    nonTaxableAmount: 1000,
+    taxableAmount: 1800,
+    cgstAmount: 162,
+    sgstAmount: 162,
+    igstAmount: 0,
+    gstAmount: 324,
+    grandTotal: 3124,
+  });
+
+  const breakdown = buildEstimatePdfBreakdown(estWithPartDisc);
+  assert.equal(breakdown.hasAnyPartDiscount, true);
+  assert.equal(breakdown.partsDiscountTotal, 200);
+  assert.equal(breakdown.items[0].discountRateLabel, '10%');
+  assert.equal(breakdown.items[0].discountAmount, 200);
+  assert.ok(breakdown.summaryRows.some((r) => r.label === 'Parts Discount' && r.value === '- Rs. 200.00'));
+  assert.ok(breakdown.summaryRows.some((r) => r.label === 'Net Subtotal' && r.value === 'Rs. 2,800.00'));
+  assert.ok(breakdown.summaryRows.some((r) => r.label === 'GRAND TOTAL' && r.value === 'Rs. 3,124.00'));
+
+  const htmlEn = buildEstimatePrintableHtml(estWithPartDisc, resolveEstimateBranding(null, null));
+  assert.match(htmlEn, />Disc\.</);
+  assert.match(htmlEn, /Parts Discount/);
+  assert.match(htmlEn, /10%/);
+  assert.match(htmlEn, /-₹200\.00/);
+
+  const htmlHi = buildEstimatePrintableHtml(estWithPartDisc, resolveEstimateBranding(null, null), 'hi');
+  assert.match(htmlHi, />छूट</);
+  assert.match(htmlHi, /पार्ट्स छूट/);
+
+  const pdfDoc = createEstimatePdfDocument(estWithPartDisc, resolveEstimateBranding(null, null));
+  assert.equal(pdfDoc.getNumberOfPages(), 1);
+
+  // Zero-discount estimates stay on the original clean 7-column layout without a Disc. column
+  const estNoDisc = makeEstimate({
+    gstMode: 'COMPONENT',
+    items: [
+      {
+        id: 'p1',
+        partId: 'part_1',
+        partNumber: 'PART-A',
+        description: 'Oil Filter',
+        quantity: 1,
+        rate: 500,
+        amount: 500,
+        isManualPart: false,
+        referenceStockAtCreation: 2,
+        gstEnabled: false,
+        gstRate: 0,
+      },
+    ],
+    partsSubtotal: 500,
+    discountAmount: 0,
+    grandTotal: 500,
+  });
+  const noDiscBreakdown = buildEstimatePdfBreakdown(estNoDisc);
+  assert.equal(noDiscBreakdown.hasAnyPartDiscount, false);
+  const noDiscHtml = buildEstimatePrintableHtml(estNoDisc, resolveEstimateBranding(null, null));
+  assert.doesNotMatch(noDiscHtml, />Disc\.</);
+});
+
 
