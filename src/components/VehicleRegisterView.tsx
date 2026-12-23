@@ -118,11 +118,16 @@ interface VehicleRegisterViewProps {
       vehicleNumber: string;
       jobCardNumber: string;
       issueType?: VehicleIssueType;
+      partId?: string;
+      partNumber?: string;
+      description?: string;
+      rackId?: string;
       quantity: number;
       paidPrice: number;
       warrantyPrice: number;
       amcPrice: number;
       fmsPrice: number;
+      remarks?: string;
     },
     idempotencyKey: string
   ) => Promise<void>;
@@ -257,15 +262,21 @@ export function VehicleRegisterView({
     onClearEstimateDraft?.();
   }, [estimateDraft, onClearEstimateDraft]);
 
-  // Edit Job Card entry modal state (adjusts inventory atomically by difference)
+  // Edit Job Card entry modal state (supports editing any field + atomic stock reconciliation)
   const [editEntry, setEditEntry] = useState<VehicleRegisterEntry | null>(null);
   const [editDate, setEditDate] = useState('');
   const [editVehicleNumber, setEditVehicleNumber] = useState('');
   const [editJobCardNumber, setEditJobCardNumber] = useState('');
+  const [editPartId, setEditPartId] = useState('');
+  const [editPartNumber, setEditPartNumber] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editRackId, setEditRackId] = useState('');
   const [editQuantity, setEditQuantity] = useState('1');
   const [editIssueType, setEditIssueType] = useState<VehicleIssueType>('FLOOR');
   const [editCategory, setEditCategory] = useState<'paid' | 'warranty' | 'amc' | 'fms'>('paid');
   const [editUnitPrice, setEditUnitPrice] = useState('0');
+  const [editRemarks, setEditRemarks] = useState('');
+  const [editScanningBarcode, setEditScanningBarcode] = useState(false);
   const [editIdempotencyKey, setEditIdempotencyKey] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -421,12 +432,79 @@ export function VehicleRegisterView({
     setEditDate(entry.date);
     setEditVehicleNumber(entry.vehicleNumber);
     setEditJobCardNumber(entry.jobCardNumber);
+    setEditPartId(entry.partId || '');
+    setEditPartNumber(entry.partNumber || '');
+    setEditDescription(entry.description || '');
+    setEditRackId(entry.rackId || '');
     setEditQuantity(String(entry.quantity));
     setEditIssueType(entry.issueType === 'OTC' ? 'OTC' : 'FLOOR');
     setEditCategory(cat);
     setEditUnitPrice(String(price));
+    setEditRemarks(entry.remarks || '');
+    setEditScanningBarcode(false);
     setEditIdempotencyKey(makeIdempotencyKey('jc_edit'));
     setEditError(null);
+  };
+
+  const handleEditPartNumberChange = (rawValue: string) => {
+    const isStructured = looksLikeStructuredBarcode(rawValue);
+    const parsed = isStructured ? parseScannedInputValue(rawValue, language) : null;
+    const effectiveCode = parsed?.partNumber || rawValue;
+    const typed = effectiveCode.trim().toLowerCase();
+
+    setEditPartNumber(parsed ? parsed.partNumber : rawValue);
+    setEditIdempotencyKey(makeIdempotencyKey('jc_edit'));
+
+    const foundPart = parts.find(
+      (p) => p.partNumber.toLowerCase() === typed || p.barcode.toLowerCase() === typed
+    );
+    if (foundPart) {
+      setEditPartId(foundPart.id);
+      setEditDescription(parsed?.description || foundPart.description);
+      const partBals = balances
+        .filter((b) => b.partId === foundPart.id && b.currentBalance > 0)
+        .sort((a, b) => b.currentBalance - a.currentBalance);
+      const keepsCurrentRack =
+        editEntry &&
+        editEntry.partId === foundPart.id &&
+        editEntry.rackId &&
+        !isOilDrumRackId(editEntry.rackId);
+      if (keepsCurrentRack) {
+        setEditRackId(editEntry.rackId || '');
+      } else if (partBals[0]) {
+        setEditRackId(partBals[0].rackId);
+      } else {
+        const linkedDrum =
+          findMatchingActiveDrumsForPart(foundPart, lubricantDrums).find(
+            (d) => d.remainingLitres > 0
+          ) ?? findMatchingActiveDrumsForPart(foundPart, lubricantDrums)[0];
+        setEditRackId(linkedDrum ? makeOilDrumRackId(linkedDrum.drum.id) : '');
+      }
+      return;
+    }
+
+    const matchedDrums = findMatchingActiveDrums(effectiveCode, lubricantDrums);
+    const bestDrum =
+      matchedDrums.find((m) => m.remainingLitres > 0) ?? matchedDrums[0];
+    if (bestDrum) {
+      setEditPartId(bestDrum.drum.partId || bestDrum.drum.id);
+      setEditDescription(parsed?.description || bestDrum.drum.oilGrade);
+      setEditRackId(makeOilDrumRackId(bestDrum.drum.id));
+      return;
+    }
+
+    if (parsed?.description) {
+      setEditDescription(parsed.description);
+    }
+    if (
+      editEntry &&
+      effectiveCode.trim().toUpperCase() === editEntry.partNumber.trim().toUpperCase()
+    ) {
+      setEditPartId(editEntry.partId || '');
+      setEditRackId(editEntry.rackId || '');
+    } else {
+      setEditPartId('');
+    }
   };
 
   const handleUpdateSubmit = async (e: FormEvent) => {
@@ -436,6 +514,8 @@ export function VehicleRegisterView({
 
     const vNum = editVehicleNumber.trim().toUpperCase();
     const jNum = editJobCardNumber.trim().toUpperCase();
+    const nextPartNo = editPartNumber.trim().toUpperCase();
+    const nextDesc = editDescription.trim() || nextPartNo;
     const nextQty = Number(editQuantity);
     const nextPrice = Math.max(0, Number(editUnitPrice) || 0);
 
@@ -447,39 +527,93 @@ export function VehicleRegisterView({
       setEditError(t('errVehAndJcRequired'));
       return;
     }
+    if (!nextPartNo) {
+      setEditError(t('vehErrPartNoReq'));
+      return;
+    }
     if (!Number.isFinite(nextQty) || nextQty <= 0) {
       setEditError(t('errQtyGtZero'));
       return;
     }
 
-    const delta = nextQty - editEntry.quantity;
-    if (delta > 0) {
-      if (isOilDrumRackId(editEntry.rackId)) {
-        const drumId = extractDrumIdFromRackId(editEntry.rackId);
-        const matchedDrum = lubricantDrums.find((d) => d.id === drumId);
+    const oldRackId = editEntry.rackId || '';
+    const oldDrumId = extractDrumIdFromRackId(oldRackId);
+    const nextDrumId = extractDrumIdFromRackId(editRackId);
+    const nextPartId =
+      editPartId ||
+      (nextPartNo === editEntry.partNumber.trim().toUpperCase() ? editEntry.partId : '');
+    const sameDrum = Boolean(oldDrumId && nextDrumId && oldDrumId === nextDrumId);
+    const sameRackAndPart = Boolean(
+      !oldDrumId &&
+        !nextDrumId &&
+        (editEntry.partId || '') === nextPartId &&
+        oldRackId === editRackId
+    );
+    const sourceChanged = !(sameDrum || sameRackAndPart);
+
+    if (sourceChanged) {
+      if (nextDrumId) {
+        const matchedDrum = lubricantDrums.find((d) => d.id === nextDrumId);
         const avail = matchedDrum ? computeDrumMetrics(matchedDrum).displayRemainingLitres : 0;
-        if (!matchedDrum || matchedDrum.status !== 'ACTIVE' || avail + 1e-9 < delta) {
+        if (!matchedDrum || matchedDrum.status !== 'ACTIVE' || avail + 1e-9 < nextQty) {
           setEditError(
-            `${t('vehErrInsufficientInc')} ${delta}. ${t('vehErrAvailInPrefix')} ${
-              matchedDrum?.containerId ?? editEntry.rackCode ?? 'OIL'
-            }: ${avail}.`
+            language === 'hi'
+              ? `चयनित ऑयल ड्रम में पर्याप्त स्टॉक नहीं है (${avail} उपलब्ध, ${nextQty} चाहिए)।`
+              : `Insufficient stock in selected oil drum (${avail} available, ${nextQty} requested).`
           );
           return;
         }
       } else {
-        const matchedBal = editEntry.rackId
-          ? balances.find((b) => b.partId === editEntry.partId && b.rackId === editEntry.rackId)
-          : balances
-              .filter((b) => b.partId === editEntry.partId && b.currentBalance > 0)
-              .sort((a, b) => b.currentBalance - a.currentBalance)[0];
-        const avail = matchedBal?.currentBalance ?? 0;
-        if (avail < delta) {
+        if (!nextPartId || !editRackId) {
           setEditError(
-            `${t('vehErrInsufficientInc')} ${delta}. ${t('vehErrAvailInPrefix')} ${
-              matchedBal?.rackCode ?? editEntry.rackCode ?? t('storeRackWord')
-            }: ${avail}.`
+            language === 'hi'
+              ? 'पार्ट बदलने के लिए कृपया कैटलॉग से सही पार्ट और स्रोत रैक (या ऑयल ड्रम) चुनें।'
+              : 'Please select a valid catalog Part and Source Rack (or Oil Drum) when changing the issued part.'
           );
           return;
+        }
+        const matchedBal = balances.find(
+          (b) => b.partId === nextPartId && b.rackId === editRackId
+        );
+        const avail = matchedBal?.currentBalance ?? 0;
+        if (!matchedBal || avail + 1e-9 < nextQty) {
+          setEditError(
+            language === 'hi'
+              ? `चयनित रैक (${matchedBal?.rackCode ?? editRackId}) में पर्याप्त स्टॉक नहीं है (${avail} उपलब्ध, ${nextQty} चाहिए)।`
+              : `Insufficient stock in selected rack (${matchedBal?.rackCode ?? editRackId}): ${avail} available, ${nextQty} requested.`
+          );
+          return;
+        }
+      }
+    } else {
+      const delta = nextQty - editEntry.quantity;
+      if (delta > 0) {
+        if (isOilDrumRackId(oldRackId)) {
+          const matchedDrum = lubricantDrums.find((d) => d.id === oldDrumId);
+          const avail = matchedDrum ? computeDrumMetrics(matchedDrum).displayRemainingLitres : 0;
+          if (!matchedDrum || matchedDrum.status !== 'ACTIVE' || avail + 1e-9 < delta) {
+            setEditError(
+              `${t('vehErrInsufficientInc')} ${delta}. ${t('vehErrAvailInPrefix')} ${
+                matchedDrum?.containerId ?? editEntry.rackCode ?? 'OIL'
+              }: ${avail}.`
+            );
+            return;
+          }
+        } else {
+          const matchedBal = oldRackId
+            ? balances.find((b) => b.partId === editEntry.partId && b.rackId === oldRackId)
+            : balances
+                .filter((b) => b.partId === editEntry.partId && b.currentBalance > 0)
+                .sort((a, b) => b.currentBalance - a.currentBalance)[0];
+          const avail = matchedBal?.currentBalance ?? 0;
+          if (avail < delta) {
+            setEditError(
+              `${t('vehErrInsufficientInc')} ${delta}. ${t('vehErrAvailInPrefix')} ${
+                matchedBal?.rackCode ?? editEntry.rackCode ?? t('storeRackWord')
+              }: ${avail}.`
+            );
+            return;
+          }
         }
       }
     }
@@ -492,11 +626,16 @@ export function VehicleRegisterView({
           vehicleNumber: vNum,
           jobCardNumber: jNum,
           issueType: editIssueType,
+          partId: nextPartId,
+          partNumber: nextPartNo,
+          description: nextDesc,
+          rackId: editRackId,
           quantity: nextQty,
           paidPrice: editCategory === 'paid' ? nextPrice : 0,
           warrantyPrice: editCategory === 'warranty' ? nextPrice : 0,
           amcPrice: editCategory === 'amc' ? nextPrice : 0,
           fmsPrice: editCategory === 'fms' ? nextPrice : 0,
+          remarks: editRemarks.trim(),
         },
         editIdempotencyKey || makeIdempotencyKey('jc_edit')
       );
@@ -2570,7 +2709,12 @@ export function VehicleRegisterView({
                           {e.partNumber}
                         </td>
                         <td className="py-3 px-3 text-xs text-slate-700 dark:text-slate-300 min-w-[180px]">
-                          {e.description}
+                          <div>{e.description}</div>
+                          {e.remarks && (
+                            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                              {e.remarks}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-xs font-bold tabular-nums whitespace-nowrap">
                           {e.quantity}
@@ -2637,17 +2781,57 @@ export function VehicleRegisterView({
         </>
       )}
 
-      {/* Edit Job Card Entry Modal (Atomic Difference-Based Stock Adjustment) */}
+      {/* Edit Job Card Entry Modal (Full Post-Save Edit with Atomic Stock Reconciliation) */}
       {canOperate && editEntry && (() => {
         const parsedQty = Math.max(0, Number(editQuantity) || 0);
+        const oldRackId = editEntry.rackId || '';
+        const oldDrumId = extractDrumIdFromRackId(oldRackId);
+        const nextDrumId = extractDrumIdFromRackId(editRackId);
+        const activePartId =
+          editPartId ||
+          (editPartNumber.trim().toUpperCase() === editEntry.partNumber.trim().toUpperCase()
+            ? editEntry.partId
+            : '');
+        const sameDrum = Boolean(oldDrumId && nextDrumId && oldDrumId === nextDrumId);
+        const sameRackAndPart = Boolean(
+          !oldDrumId &&
+            !nextDrumId &&
+            (editEntry.partId || '') === activePartId &&
+            oldRackId === editRackId
+        );
+        const sourceChanged = !(sameDrum || sameRackAndPart);
         const qtyDelta = parsedQty - editEntry.quantity;
-        const matchedRackBal = editEntry.rackId
-          ? balances.find((b) => b.partId === editEntry.partId && b.rackId === editEntry.rackId)
-          : balances
-              .filter((b) => b.partId === editEntry.partId && b.currentBalance > 0)
-              .sort((a, b) => b.currentBalance - a.currentBalance)[0];
-        const rackAvail = matchedRackBal?.currentBalance ?? 0;
-        const rackLabel = matchedRackBal?.rackCode ?? editEntry.rackCode ?? t('autoRackLabel');
+
+        const partRackOptions = activePartId
+          ? balances
+              .filter(
+                (b) =>
+                  b.partId === activePartId &&
+                  (b.currentBalance > 0 || b.rackId === editRackId || b.rackId === oldRackId)
+              )
+              .sort((a, b) => b.currentBalance - a.currentBalance)
+          : [];
+
+        const matchedPartObj = activePartId ? parts.find((p) => p.id === activePartId) : undefined;
+        const matchingDrumOptions = matchedPartObj
+          ? findMatchingActiveDrumsForPart(matchedPartObj, lubricantDrums)
+          : findMatchingActiveDrums(editPartNumber, lubricantDrums);
+
+        const drumOptionIds = new Set(matchingDrumOptions.map((d) => makeOilDrumRackId(d.drum.id)));
+        const selectedDrumObj = nextDrumId
+          ? lubricantDrums.find((d) => d.id === nextDrumId)
+          : undefined;
+        const selectedRackBal =
+          !nextDrumId && editRackId
+            ? balances.find((b) => b.partId === activePartId && b.rackId === editRackId)
+            : undefined;
+        const oldRackLabel = editEntry.rackCode || oldDrumId || oldRackId || t('autoRackLabel');
+        const nextAvail = selectedDrumObj
+          ? computeDrumMetrics(selectedDrumObj).displayRemainingLitres
+          : selectedRackBal?.currentBalance ?? 0;
+        const nextRackLabel = selectedDrumObj
+          ? `${selectedDrumObj.rackLocation} (${selectedDrumObj.containerId})`
+          : selectedRackBal?.rackCode ?? (editRackId || t('autoRackLabel'));
 
         return (
           <div
@@ -2658,14 +2842,14 @@ export function VehicleRegisterView({
               if (ev.target === ev.currentTarget && !saving) setEditEntry(null);
             }}
           >
-            <div className="rs-modal-zoom rs-surface w-full max-w-lg rounded-xl overflow-hidden">
+            <div className="rs-modal-zoom rs-surface w-full max-w-2xl rounded-xl overflow-hidden max-h-[92vh] flex flex-col">
               <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                     {t('editEntryTitle')}
                   </h2>
                   <p className="text-xs font-mono text-slate-500 mt-0.5">
-                    {editEntry.partNumber} • {editEntry.description}
+                    {editEntry.jobCardNumber} • {editEntry.vehicleNumber}
                   </p>
                 </div>
                 <button
@@ -2679,7 +2863,22 @@ export function VehicleRegisterView({
                 </button>
               </div>
 
-              <form onSubmit={handleUpdateSubmit} className="p-5 space-y-4">
+              <form onSubmit={handleUpdateSubmit} className="p-5 space-y-4 overflow-y-auto">
+                <datalist id="rs-edit-jc-parts-datalist">
+                  {parts.map((p) => (
+                    <option key={p.id} value={p.partNumber}>
+                      {p.description}
+                    </option>
+                  ))}
+                  {lubricantDrums
+                    .filter((d) => d.status === 'ACTIVE')
+                    .map((d) => (
+                      <option key={`drum_${d.id}`} value={getDrumDisplayCode(d) || d.containerId}>
+                        {d.oilGrade} ({d.containerId})
+                      </option>
+                    ))}
+                </datalist>
+
                 {editError && (
                   <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-900 dark:text-red-200 flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
@@ -2689,23 +2888,115 @@ export function VehicleRegisterView({
 
                 <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
                   <span className="text-slate-600 dark:text-slate-300">
-                    {t('vehRackColon')} <strong>{rackLabel}</strong> ({t('availPrefix')} <strong>{rackAvail}</strong>)
+                    {t('vehRackColon')} <strong>{nextRackLabel}</strong> ({t('availPrefix')} <strong>{nextAvail}</strong>)
                   </span>
                   <span
                     className={
-                      qtyDelta > 0
-                        ? 'text-amber-700 dark:text-amber-400 font-semibold'
-                        : qtyDelta < 0
-                        ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                        : 'text-slate-500'
+                      sourceChanged
+                        ? 'text-blue-700 dark:text-blue-400 font-semibold'
+                        : qtyDelta > 0
+                          ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                          : qtyDelta < 0
+                            ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                            : 'text-slate-500'
                     }
                   >
-                    {qtyDelta > 0
-                      ? `${t('willDeductMorePrefix')}${qtyDelta} ${t('moreWord')}`
-                      : qtyDelta < 0
-                      ? `${t('willReturnStockPrefix')} ${Math.abs(qtyDelta)} ${t('toStockSuffix')}`
-                      : t('noStockQtyChange')}
+                    {sourceChanged
+                      ? language === 'hi'
+                        ? `${editEntry.quantity} वापस (${oldRackLabel}) → ${parsedQty} घटेगा (${nextRackLabel})`
+                        : `Return ${editEntry.quantity} to ${oldRackLabel} → Deduct ${parsedQty} from ${nextRackLabel}`
+                      : qtyDelta > 0
+                        ? `${t('willDeductMorePrefix')}${qtyDelta} ${t('moreWord')}`
+                        : qtyDelta < 0
+                          ? `${t('willReturnStockPrefix')} ${Math.abs(qtyDelta)} ${t('toStockSuffix')}`
+                          : t('noStockQtyChange')}
                   </span>
+                </div>
+
+                {/* Part Number, Description & Source Rack/Drum */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      {t('partNumber')} *
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        list="rs-edit-jc-parts-datalist"
+                        required
+                        maxLength={512}
+                        value={editPartNumber}
+                        onChange={(ev) => handleEditPartNumberChange(ev.target.value)}
+                        onKeyDown={(ev) => {
+                          if (ev.key === 'Enter' && looksLikeStructuredBarcode(editPartNumber)) {
+                            ev.preventDefault();
+                            handleEditPartNumberChange(editPartNumber);
+                          }
+                        }}
+                        className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono uppercase"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setEditScanningBarcode(true)}
+                        title={language === 'hi' ? 'बारकोड स्कैन करें' : 'Scan Barcode'}
+                        aria-label={language === 'hi' ? 'बारकोड स्कैन करें' : 'Scan Barcode'}
+                        className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0"
+                      >
+                        <Camera className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      {t('partDescription')} *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={300}
+                      value={editDescription}
+                      onChange={(ev) => setEditDescription(ev.target.value)}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {language === 'hi' ? 'स्रोत रैक / ऑयल ड्रम *' : 'Source Rack / Oil Drum *'}
+                  </label>
+                  <select
+                    value={editRackId}
+                    onChange={(ev) => {
+                      setEditRackId(ev.target.value);
+                      setEditIdempotencyKey(makeIdempotencyKey('jc_edit'));
+                    }}
+                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                  >
+                    <option value="">
+                      {language === 'hi' ? '-- रैक या ड्रम चुनें --' : '-- Select Rack or Oil Drum --'}
+                    </option>
+                    {partRackOptions.map((b) => (
+                      <option key={b.id} value={b.rackId}>
+                        {b.rackCode} ({t('availPrefix')} {b.currentBalance})
+                      </option>
+                    ))}
+                    {matchingDrumOptions.map((m) => {
+                      const val = makeOilDrumRackId(m.drum.id);
+                      return (
+                        <option key={val} value={val}>
+                          {m.drum.rackLocation} — {m.drum.containerId} ({t('availPrefix')} {m.remainingLitres} {m.drum.unitLabel})
+                        </option>
+                      );
+                    })}
+                    {oldRackId &&
+                      !partRackOptions.some((b) => b.rackId === oldRackId) &&
+                      !drumOptionIds.has(oldRackId) && (
+                        <option value={oldRackId}>
+                          {oldRackLabel} ({t('availPrefix')} 0)
+                        </option>
+                      )}
+                  </select>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2810,6 +3101,24 @@ export function VehicleRegisterView({
                       className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {language === 'hi' ? 'टिप्पणी / नोट्स (वैकल्पिक)' : 'Remarks / Notes (Optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={300}
+                    value={editRemarks}
+                    onChange={(ev) => setEditRemarks(ev.target.value)}
+                    placeholder={
+                      language === 'hi'
+                        ? 'जैसे मैकेनिक का नाम या सुधार कारण'
+                        : 'Optional note or correction reason'
+                    }
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
                 </div>
 
                 <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
@@ -2989,6 +3298,24 @@ export function VehicleRegisterView({
               };
             })
           );
+        }}
+      />
+
+      <BarcodeScannerModal
+        isOpen={Boolean(editEntry && editScanningBarcode)}
+        t={t}
+        language={language}
+        requireDescription={false}
+        onClose={() => setEditScanningBarcode(false)}
+        onScanSuccess={(scanned) => {
+          setEditScanningBarcode(false);
+          const rawCombined = scanned.description
+            ? `${scanned.partNumber}#${scanned.description}`
+            : scanned.partNumber;
+          handleEditPartNumberChange(rawCombined);
+          if (scanned.description) {
+            setEditDescription(scanned.description);
+          }
         }}
       />
     </div>

@@ -434,6 +434,7 @@ export interface VehicleRegisterEntry {
   rackId?: string;
   rackCode?: string;
   movementId?: string;
+  remarks?: string;
   createdByUid: string;
   createdBy: string;
   createdAt: string | null;

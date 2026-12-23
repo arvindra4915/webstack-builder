@@ -2801,167 +2801,162 @@ export async function handleUpdateVehicleEntryRpc(db, actor, input) {
     throw new ApiRuleError(400, 'INVALID_INPUT', 'Quantity must be greater than zero.');
   }
   const moveId = sanitizeId(input.idempotencyKey || makeIdempotencyKey('jcedit'), 'jcedit').slice(0, 80);
+  const revMoveId = sanitizeId(`${moveId}_rev`, 'jcrev').slice(0, 80);
+  const outMoveId = sanitizeId(`${moveId}_out`, 'jcout').slice(0, 80);
 
   return runWithOptimisticRetry(async () => {
-    const [entryRec, existingMove] = await Promise.all([
+    const [entryRec, existingMove, existingRevMove, existingOutMove] = await Promise.all([
       getRecord(db, 'vehicleRegisters', entryId),
       getRecord(db, 'movements', moveId),
+      getRecord(db, 'movements', revMoveId),
+      getRecord(db, 'movements', outMoveId),
     ]);
     if (!entryRec) throw new ApiRuleError(404, 'INVALID_INPUT', 'Job Card entry no longer exists.');
     assertOrgOwnership(entryRec, orgId, 'Job Card entry');
 
     const data = entryRec.data;
-    const rackId = String(data.rackId ?? '');
-    const isOil = isOilDrumRackId(rackId);
-    const nextQty = isOil ? roundLubricantQty(rawNextQty) : roundStockQty(rawNextQty);
+    const oldPartId = String(data.partId ?? '').trim();
+    const oldPartNumber = String(data.partNumber ?? '').trim();
+    const oldDescription = String(data.description ?? '').trim();
+    const oldRackId = String(data.rackId ?? '').trim();
+    const oldRackCode = String(data.rackCode ?? '').trim();
+    const oldMovementId = String(data.movementId ?? '').trim();
+    const oldDrumId = extractDrumIdFromRackId(oldRackId);
     const oldQty = roundStockQty(Number(data.quantity) || 0);
-    const delta = roundStockQty(nextQty - oldQty);
+
+    const cleanedDate = String(updates.date ?? data.date ?? '').trim().slice(0, 20);
     const cleanedVehicle = sanitizeVehicleNumber(updates.vehicleNumber);
     const cleanedJobCard = sanitizeText(updates.jobCardNumber, { maxLength: 50, uppercase: true });
-    const issueType = updates.issueType === 'OTC' ? 'OTC' : updates.issueType === 'FLOOR' ? 'FLOOR' : (data.issueType === 'OTC' ? 'OTC' : 'FLOOR');
+    if (!cleanedDate) {
+      throw new ApiRuleError(400, 'INVALID_INPUT', 'Date is required.');
+    }
+    if (!cleanedVehicle || !cleanedJobCard) {
+      throw new ApiRuleError(400, 'INVALID_INPUT', 'Vehicle Number and Job Card Number are required.');
+    }
+    const issueType =
+      updates.issueType === 'OTC'
+        ? 'OTC'
+        : updates.issueType === 'FLOOR'
+          ? 'FLOOR'
+          : data.issueType === 'OTC'
+            ? 'OTC'
+            : 'FLOOR';
+
+    const nextPartNumber =
+      updates.partNumber !== undefined ? sanitizePartNumber(updates.partNumber) : oldPartNumber;
+    if (!nextPartNumber) {
+      throw new ApiRuleError(400, 'INVALID_INPUT', 'Part Number is required.');
+    }
+    const nextDescription =
+      updates.description !== undefined
+        ? sanitizeText(updates.description, { maxLength: 300 }) || nextPartNumber
+        : oldDescription;
+    let nextPartId =
+      updates.partId !== undefined ? String(updates.partId ?? '').trim().slice(0, 128) : oldPartId;
+    const nextRackId =
+      updates.rackId !== undefined ? String(updates.rackId ?? '').trim() : oldRackId;
+    const nextDrumId = extractDrumIdFromRackId(nextRackId);
+    const nextIsOil = isOilDrumRackId(nextRackId);
+    const nextQty = nextIsOil ? roundLubricantQty(rawNextQty) : roundStockQty(rawNextQty);
+    const nextRemarks =
+      updates.remarks !== undefined
+        ? sanitizeText(updates.remarks, { maxLength: 300 })
+        : sanitizeText(data.remarks ?? '', { maxLength: 300 });
+
+    const delta = roundStockQty(nextQty - oldQty);
+    const sameDrum = Boolean(oldDrumId && nextDrumId && oldDrumId === nextDrumId);
+    const sameRackAndPart = Boolean(
+      !oldDrumId && !nextDrumId && oldPartId === nextPartId && oldRackId === nextRackId
+    );
+    const sourceChanged = !(sameDrum || sameRackAndPart);
 
     const nowIso = new Date().toISOString();
     const rev = (await getOrgRev(db, orgId)) + 1;
     const stmts = [];
+    let nextRackCode = oldRackCode;
+    let nextMovementId = oldMovementId;
 
-    const docDrumId = extractDrumIdFromRackId(rackId);
-    if (docDrumId) {
-      const drumRec = await getRecord(db, 'lubricantDrums', docDrumId);
-      if (drumRec) {
-        assertOrgOwnership(drumRec, orgId, 'Oil drum');
-        const dispId = extractDispenseIdFromMovementId(String(data.movementId ?? ''));
-        const hasDisp = Boolean(dispId && (drumRec.data.dispenseLogs ?? []).some((l) => l.id === dispId));
-        let nextDrum = null;
-        if (hasDisp) {
-          nextDrum = updateDispenseLogEntryObj(drumRec.data, dispId, {
-            quantityLitres: nextQty,
-            date: String(updates.date ?? '').trim().slice(0, 20),
-            vehicleOrJobCard: `${cleanedVehicle} / ${cleanedJobCard}`,
-            technicianRemarks: `Job Card [${issueType}]`,
-          });
-        } else if (delta > 0) {
-          const nextDispId = dispId || sanitizeId(`disp_${entryId}_${moveId}`, 'disp').slice(0, 80);
-          nextDrum = dispenseFromDrumObj(drumRec.data, {
-            id: nextDispId,
-            quantityLitres: delta,
-            date: String(updates.date ?? '').trim().slice(0, 20),
-            vehicleOrJobCard: `${cleanedVehicle} / ${cleanedJobCard}`,
-            technicianRemarks: `Job Card qty increased [${issueType}]`,
-            issuedBy: actor.displayName || actor.email || 'Operator',
-          });
+    if (!sourceChanged) {
+      // Same source (same Oil Drum OR same Part + Rack): atomic difference adjustment
+      if (oldDrumId) {
+        const drumRec = await getRecord(db, 'lubricantDrums', oldDrumId);
+        if (drumRec) {
+          assertOrgOwnership(drumRec, orgId, 'Oil drum');
+          nextRackCode = String(drumRec.data.rackLocation ?? oldRackCode ?? 'OIL-BAY-1').slice(0, 40);
+          const dispId = extractDispenseIdFromMovementId(oldMovementId);
+          const hasDisp = Boolean(dispId && (drumRec.data.dispenseLogs ?? []).some((l) => l.id === dispId));
+          const drumRemarks = nextRemarks
+            ? `${nextRemarks} [${issueType}]`.slice(0, 200)
+            : `Job Card [${issueType}]`;
+          let nextDrum = null;
+          if (hasDisp) {
+            nextDrum = updateDispenseLogEntryObj(drumRec.data, dispId, {
+              quantityLitres: nextQty,
+              date: cleanedDate,
+              vehicleOrJobCard: `${cleanedVehicle} / ${cleanedJobCard}`,
+              technicianRemarks: drumRemarks,
+            });
+          } else if (delta > 0) {
+            const nextDispId = dispId || sanitizeId(`disp_${entryId}_${moveId}`, 'disp').slice(0, 80);
+            nextDrum = dispenseFromDrumObj(drumRec.data, {
+              id: nextDispId,
+              quantityLitres: delta,
+              date: cleanedDate,
+              vehicleOrJobCard: `${cleanedVehicle} / ${cleanedJobCard}`,
+              technicianRemarks: `Job Card qty increased [${issueType}]`,
+              issuedBy: actor.displayName || actor.email || 'Operator',
+            });
+            if (!oldMovementId) {
+              nextMovementId = makeOilDispenseMovementId(nextDispId);
+            }
+          }
+          if (nextDrum) {
+            const normalized = normalizeDrumPayload(orgId, actor, nextDrum, oldDrumId);
+            stmts.push(
+              ...buildOptimisticUpdateRecordStmts(db, {
+                col: 'lubricantDrums',
+                id: oldDrumId,
+                expectedVer: drumRec.row.ver,
+                workspaceId: orgId,
+                ownerUid: drumRec.row.owner_uid || actor.uid,
+                keyA: normalized.containerId,
+                keyB: normalized.partNumber,
+                status: normalized.status,
+                rev,
+                data: normalized,
+                createdAtIso: drumRec.row.created_at_iso,
+                updatedAtIso: nowIso,
+              })
+            );
+          }
         }
-        if (nextDrum) {
-          const normalized = normalizeDrumPayload(orgId, actor, nextDrum, docDrumId);
-          stmts.push(
-            ...buildOptimisticUpdateRecordStmts(db, {
-              col: 'lubricantDrums',
-              id: docDrumId,
-              expectedVer: drumRec.row.ver,
-              workspaceId: orgId,
-              ownerUid: drumRec.row.owner_uid || actor.uid,
-              keyA: normalized.containerId,
-              keyB: normalized.partNumber,
-              status: normalized.status,
-              rev,
-              data: normalized,
-              createdAtIso: drumRec.row.created_at_iso,
-              updatedAtIso: nowIso,
-            })
-          );
-        }
-      }
-    } else if (delta !== 0 && !existingMove && data.partId && rackId) {
-      const partBalances = await listRecordsByWorkspace(db, 'stockBalances', orgId, 'AND key_a = ?', [data.partId]);
-      const canonicalId = makeBalanceId(data.partId, rackId);
-      const balRec =
-        partBalances.find((b) => b.row.id === canonicalId) ??
-        partBalances.find((b) => b.data.rackId === rackId) ??
-        null;
-      const balId = balRec?.row.id ?? canonicalId;
+      } else if (delta !== 0 && !existingMove && oldPartId && oldRackId) {
+        const partBalances = await listRecordsByWorkspace(db, 'stockBalances', orgId, 'AND key_a = ?', [oldPartId]);
+        const canonicalId = makeBalanceId(oldPartId, oldRackId);
+        const balRec =
+          partBalances.find((b) => b.row.id === canonicalId) ??
+          partBalances.find((b) => b.data.rackId === oldRackId) ??
+          null;
+        const balId = balRec?.row.id ?? canonicalId;
 
-      if (delta > 0) {
-        if (!balRec) {
-          throw new ApiRuleError(409, 'INSUFFICIENT_STOCK', `No stock balance available in Rack ${data.rackCode || rackId} for part ${data.partNumber}.`);
-        }
-        const currentBal = roundStockQty(Number(balRec.data.currentBalance) || 0);
-        if (currentBal + 1e-9 < delta) {
-          throw new ApiRuleError(409, 'INSUFFICIENT_STOCK', `Insufficient stock in Rack ${data.rackCode || rackId} to add +${delta} for ${data.partNumber}. Available: ${currentBal}`);
-        }
-        const nextBal = Math.max(0, roundStockQty(currentBal - delta));
-        stmts.push(
-          ...buildOptimisticUpdateRecordStmts(db, {
-            col: 'stockBalances',
-            id: balId,
-            expectedVer: balRec.row.ver,
-            workspaceId: orgId,
-            ownerUid: actor.uid,
-            keyA: data.partId,
-            keyB: rackId,
-            rev,
-            data: {
-              ...balRec.data,
-              currentBalance: nextBal,
-              totalOut: roundStockQty((Number(balRec.data.totalOut) || 0) + delta),
-              updatedBy: actor.uid,
-            },
-            createdAtIso: balRec.row.created_at_iso,
-            updatedAtIso: nowIso,
-          }),
-          buildUpsertRecordStmt(db, {
-            col: 'movements',
-            id: moveId,
-            workspaceId: orgId,
-            ownerUid: actor.uid,
-            keyA: data.partId,
-            keyB: 'OUT',
-            rev,
-            data: {
-              id: moveId,
-              workspaceId: orgId,
-              organizationId: orgId,
-              idempotencyKey: moveId,
-              type: 'OUT',
-              transferGroupId: '',
-              partId: data.partId,
-              partNumber: String(data.partNumber ?? '').slice(0, 80),
-              partDescription: String(data.description ?? '').slice(0, 300),
-              rackId,
-              rackCode: String(data.rackCode ?? balRec.data.rackCode ?? '').slice(0, 40),
-              counterpartRackCode: '',
-              quantity: -delta,
-              previousBalance: currentBal,
-              newBalance: nextBal,
-              referenceNo: cleanedVehicle.slice(0, 80),
-              remarks: `Job Card qty increased (${oldQty} -> ${nextQty}) for ${cleanedVehicle}`.slice(0, 300),
-              performedByUid: actor.uid,
-              performedByName: (actor.displayName || actor.email || 'User').slice(0, 120),
-            },
-            createdAtIso: nowIso,
-            updatedAtIso: nowIso,
-          })
-        );
-      } else {
-        const returnQty = roundStockQty(Math.abs(delta));
-        const prevBal = balRec ? roundStockQty(Number(balRec.data.currentBalance) || 0) : 0;
-        const resolvedRackCode = String(balRec?.data.rackCode ?? data.rackCode ?? '').slice(0, 40);
-        const balPayload = {
-          ...(balRec?.data ?? {}),
-          id: balId,
-          workspaceId: orgId,
-          organizationId: orgId,
-          partId: data.partId,
-          partNumber: String(data.partNumber ?? '').slice(0, 80),
-          partDescription: String(data.description ?? '').slice(0, 300),
-          barcode: String(balRec?.data.barcode ?? ''),
-          rackId,
-          rackCode: resolvedRackCode,
-          totalIn: balRec ? Number(balRec.data.totalIn) || 0 : returnQty,
-          totalOut: balRec ? Math.max(0, roundStockQty((Number(balRec.data.totalOut) || 0) - returnQty)) : 0,
-          currentBalance: roundStockQty(prevBal + returnQty),
-          rackMinStock: balRec ? Number(balRec.data.rackMinStock ?? balRec.data.locationMinStock) || 0 : 0,
-          updatedBy: actor.uid,
-        };
-        if (balRec) {
+        if (delta > 0) {
+          if (!balRec) {
+            throw new ApiRuleError(
+              409,
+              'INSUFFICIENT_STOCK',
+              `No stock balance available in Rack ${oldRackCode || oldRackId} for part ${nextPartNumber}.`
+            );
+          }
+          const currentBal = roundStockQty(Number(balRec.data.currentBalance) || 0);
+          if (currentBal + 1e-9 < delta) {
+            throw new ApiRuleError(
+              409,
+              'INSUFFICIENT_STOCK',
+              `Insufficient stock in Rack ${oldRackCode || oldRackId} to add +${delta} for ${nextPartNumber}. Available: ${currentBal}`
+            );
+          }
+          const nextBal = Math.max(0, roundStockQty(currentBal - delta));
+          nextRackCode = String(balRec.data.rackCode ?? oldRackCode ?? '').slice(0, 40);
           stmts.push(
             ...buildOptimisticUpdateRecordStmts(db, {
               col: 'stockBalances',
@@ -2969,11 +2964,210 @@ export async function handleUpdateVehicleEntryRpc(db, actor, input) {
               expectedVer: balRec.row.ver,
               workspaceId: orgId,
               ownerUid: actor.uid,
-              keyA: data.partId,
-              keyB: rackId,
+              keyA: oldPartId,
+              keyB: oldRackId,
               rev,
-              data: balPayload,
+              data: {
+                ...balRec.data,
+                currentBalance: nextBal,
+                totalOut: roundStockQty((Number(balRec.data.totalOut) || 0) + delta),
+                updatedBy: actor.uid,
+              },
               createdAtIso: balRec.row.created_at_iso,
+              updatedAtIso: nowIso,
+            }),
+            buildUpsertRecordStmt(db, {
+              col: 'movements',
+              id: moveId,
+              workspaceId: orgId,
+              ownerUid: actor.uid,
+              keyA: oldPartId,
+              keyB: 'OUT',
+              rev,
+              data: {
+                id: moveId,
+                workspaceId: orgId,
+                organizationId: orgId,
+                idempotencyKey: moveId,
+                type: 'OUT',
+                transferGroupId: '',
+                partId: oldPartId,
+                partNumber: nextPartNumber.slice(0, 80),
+                partDescription: nextDescription.slice(0, 300),
+                rackId: oldRackId,
+                rackCode: nextRackCode,
+                counterpartRackCode: '',
+                quantity: -delta,
+                previousBalance: currentBal,
+                newBalance: nextBal,
+                referenceNo: cleanedVehicle.slice(0, 80),
+                remarks: `Job Card qty increased (${oldQty} -> ${nextQty}) for ${cleanedVehicle}`.slice(0, 300),
+                performedByUid: actor.uid,
+                performedByName: (actor.displayName || actor.email || 'User').slice(0, 120),
+              },
+              createdAtIso: nowIso,
+              updatedAtIso: nowIso,
+            })
+          );
+        } else {
+          const returnQty = roundStockQty(Math.abs(delta));
+          const prevBal = balRec ? roundStockQty(Number(balRec.data.currentBalance) || 0) : 0;
+          const resolvedRackCode = String(balRec?.data.rackCode ?? oldRackCode ?? '').slice(0, 40);
+          nextRackCode = resolvedRackCode;
+          const balPayload = {
+            ...(balRec?.data ?? {}),
+            id: balId,
+            workspaceId: orgId,
+            organizationId: orgId,
+            partId: oldPartId,
+            partNumber: oldPartNumber.slice(0, 80),
+            partDescription: oldDescription.slice(0, 300),
+            barcode: String(balRec?.data.barcode ?? ''),
+            rackId: oldRackId,
+            rackCode: resolvedRackCode,
+            totalIn: balRec ? Number(balRec.data.totalIn) || 0 : returnQty,
+            totalOut: balRec ? Math.max(0, roundStockQty((Number(balRec.data.totalOut) || 0) - returnQty)) : 0,
+            currentBalance: roundStockQty(prevBal + returnQty),
+            rackMinStock: balRec ? Number(balRec.data.rackMinStock ?? balRec.data.locationMinStock) || 0 : 0,
+            updatedBy: actor.uid,
+          };
+          if (balRec) {
+            stmts.push(
+              ...buildOptimisticUpdateRecordStmts(db, {
+                col: 'stockBalances',
+                id: balId,
+                expectedVer: balRec.row.ver,
+                workspaceId: orgId,
+                ownerUid: actor.uid,
+                keyA: oldPartId,
+                keyB: oldRackId,
+                rev,
+                data: balPayload,
+                createdAtIso: balRec.row.created_at_iso,
+                updatedAtIso: nowIso,
+              })
+            );
+          } else {
+            stmts.push(
+              buildUpsertRecordStmt(db, {
+                col: 'stockBalances',
+                id: balId,
+                workspaceId: orgId,
+                ownerUid: actor.uid,
+                keyA: oldPartId,
+                keyB: oldRackId,
+                rev,
+                data: balPayload,
+                createdAtIso: nowIso,
+                updatedAtIso: nowIso,
+              })
+            );
+          }
+          stmts.push(
+            buildUpsertRecordStmt(db, {
+              col: 'movements',
+              id: moveId,
+              workspaceId: orgId,
+              ownerUid: actor.uid,
+              keyA: oldPartId,
+              keyB: 'IN',
+              rev,
+              data: {
+                id: moveId,
+                workspaceId: orgId,
+                organizationId: orgId,
+                idempotencyKey: moveId,
+                type: 'IN',
+                transferGroupId: '',
+                partId: oldPartId,
+                partNumber: oldPartNumber.slice(0, 80),
+                partDescription: oldDescription.slice(0, 300),
+                rackId: oldRackId,
+                rackCode: resolvedRackCode,
+                counterpartRackCode: '',
+                quantity: returnQty,
+                previousBalance: prevBal,
+                newBalance: roundStockQty(prevBal + returnQty),
+                referenceNo: `REV-${cleanedVehicle}`.slice(0, 80),
+                remarks: `[REVERSAL] Job Card qty reduced (${oldQty} -> ${nextQty}) for ${cleanedVehicle}`.slice(0, 300),
+                performedByUid: actor.uid,
+                performedByName: (actor.displayName || actor.email || 'User').slice(0, 120),
+              },
+              createdAtIso: nowIso,
+              updatedAtIso: nowIso,
+            })
+          );
+        }
+      }
+    } else if (!existingRevMove && !existingOutMove) {
+      // Source changed (Part changed, Rack changed, or Rack <-> Oil Drum swapped)
+      // Step A: Reverse OLD entry stock atomically
+      if (oldDrumId) {
+        const oldDrumRec = await getRecord(db, 'lubricantDrums', oldDrumId);
+        if (oldDrumRec) {
+          assertOrgOwnership(oldDrumRec, orgId, 'Oil drum');
+          const oldDispId = extractDispenseIdFromMovementId(oldMovementId);
+          if (oldDispId && (oldDrumRec.data.dispenseLogs ?? []).some((l) => l.id === oldDispId)) {
+            const revertedDrum = deleteDispenseLogEntryObj(oldDrumRec.data, oldDispId);
+            const normalizedOld = normalizeDrumPayload(orgId, actor, revertedDrum, oldDrumId);
+            stmts.push(
+              ...buildOptimisticUpdateRecordStmts(db, {
+                col: 'lubricantDrums',
+                id: oldDrumId,
+                expectedVer: oldDrumRec.row.ver,
+                workspaceId: orgId,
+                ownerUid: oldDrumRec.row.owner_uid || actor.uid,
+                keyA: normalizedOld.containerId,
+                keyB: normalizedOld.partNumber,
+                status: normalizedOld.status,
+                rev,
+                data: normalizedOld,
+                createdAtIso: oldDrumRec.row.created_at_iso,
+                updatedAtIso: nowIso,
+              })
+            );
+          }
+        }
+      } else if (oldPartId && oldRackId && oldQty > 0) {
+        const oldPartBalances = await listRecordsByWorkspace(db, 'stockBalances', orgId, 'AND key_a = ?', [oldPartId]);
+        const oldCanonicalId = makeBalanceId(oldPartId, oldRackId);
+        const oldBalRec =
+          oldPartBalances.find((b) => b.row.id === oldCanonicalId) ??
+          oldPartBalances.find((b) => b.data.rackId === oldRackId) ??
+          null;
+        const oldBalId = oldBalRec?.row.id ?? oldCanonicalId;
+        const prevOldBal = oldBalRec ? roundStockQty(Number(oldBalRec.data.currentBalance) || 0) : 0;
+        const resolvedOldRackCode = String(oldBalRec?.data.rackCode ?? oldRackCode ?? '').slice(0, 40);
+        const revertedOldBal = {
+          ...(oldBalRec?.data ?? {}),
+          id: oldBalId,
+          workspaceId: orgId,
+          organizationId: orgId,
+          partId: oldPartId,
+          partNumber: oldPartNumber.slice(0, 80),
+          partDescription: oldDescription.slice(0, 300),
+          barcode: String(oldBalRec?.data.barcode ?? ''),
+          rackId: oldRackId,
+          rackCode: resolvedOldRackCode,
+          totalIn: oldBalRec ? Number(oldBalRec.data.totalIn) || 0 : oldQty,
+          totalOut: oldBalRec ? Math.max(0, roundStockQty((Number(oldBalRec.data.totalOut) || 0) - oldQty)) : 0,
+          currentBalance: roundStockQty(prevOldBal + oldQty),
+          rackMinStock: oldBalRec ? Number(oldBalRec.data.rackMinStock ?? oldBalRec.data.locationMinStock) || 0 : 0,
+          updatedBy: actor.uid,
+        };
+        if (oldBalRec) {
+          stmts.push(
+            ...buildOptimisticUpdateRecordStmts(db, {
+              col: 'stockBalances',
+              id: oldBalId,
+              expectedVer: oldBalRec.row.ver,
+              workspaceId: orgId,
+              ownerUid: actor.uid,
+              keyA: oldPartId,
+              keyB: oldRackId,
+              rev,
+              data: revertedOldBal,
+              createdAtIso: oldBalRec.row.created_at_iso,
               updatedAtIso: nowIso,
             })
           );
@@ -2981,13 +3175,13 @@ export async function handleUpdateVehicleEntryRpc(db, actor, input) {
           stmts.push(
             buildUpsertRecordStmt(db, {
               col: 'stockBalances',
-              id: balId,
+              id: oldBalId,
               workspaceId: orgId,
               ownerUid: actor.uid,
-              keyA: data.partId,
-              keyB: rackId,
+              keyA: oldPartId,
+              keyB: oldRackId,
               rev,
-              data: balPayload,
+              data: revertedOldBal,
               createdAtIso: nowIso,
               updatedAtIso: nowIso,
             })
@@ -2996,30 +3190,158 @@ export async function handleUpdateVehicleEntryRpc(db, actor, input) {
         stmts.push(
           buildUpsertRecordStmt(db, {
             col: 'movements',
-            id: moveId,
+            id: revMoveId,
             workspaceId: orgId,
             ownerUid: actor.uid,
-            keyA: data.partId,
+            keyA: oldPartId,
             keyB: 'IN',
             rev,
             data: {
-              id: moveId,
+              id: revMoveId,
               workspaceId: orgId,
               organizationId: orgId,
-              idempotencyKey: moveId,
+              idempotencyKey: revMoveId,
               type: 'IN',
               transferGroupId: '',
-              partId: data.partId,
-              partNumber: String(data.partNumber ?? '').slice(0, 80),
-              partDescription: String(data.description ?? '').slice(0, 300),
-              rackId,
-              rackCode: resolvedRackCode,
+              partId: oldPartId,
+              partNumber: oldPartNumber.slice(0, 80),
+              partDescription: oldDescription.slice(0, 300),
+              rackId: oldRackId,
+              rackCode: resolvedOldRackCode,
               counterpartRackCode: '',
-              quantity: returnQty,
-              previousBalance: prevBal,
-              newBalance: roundStockQty(prevBal + returnQty),
+              quantity: oldQty,
+              previousBalance: prevOldBal,
+              newBalance: roundStockQty(prevOldBal + oldQty),
               referenceNo: `REV-${cleanedVehicle}`.slice(0, 80),
-              remarks: `[REVERSAL] Job Card qty reduced (${oldQty} -> ${nextQty}) for ${cleanedVehicle}`.slice(0, 300),
+              remarks: `[REVERSAL] Job Card edited (${oldPartNumber} -> ${nextPartNumber}) for ${cleanedVehicle}`.slice(0, 300),
+              performedByUid: actor.uid,
+              performedByName: (actor.displayName || actor.email || 'User').slice(0, 120),
+            },
+            createdAtIso: nowIso,
+            updatedAtIso: nowIso,
+          })
+        );
+      }
+
+      // Step B: Deduct NEW entry stock atomically
+      if (nextDrumId) {
+        const nextDrumRec = await getRecord(db, 'lubricantDrums', nextDrumId);
+        if (!nextDrumRec) {
+          throw new ApiRuleError(404, 'INVALID_INPUT', 'Selected oil drum was not found.');
+        }
+        assertOrgOwnership(nextDrumRec, orgId, 'Oil drum');
+        if (nextDrumRec.data.status !== 'ACTIVE') {
+          throw new ApiRuleError(400, 'INSUFFICIENT_STOCK', 'Cannot issue from a closed oil drum.');
+        }
+        const newDispId = sanitizeId(`disp_${entryId}_${moveId}`, 'disp').slice(0, 80);
+        const drumRemarks = nextRemarks
+          ? `${nextRemarks} [${issueType}]`.slice(0, 200)
+          : `Job Card edited [${issueType}]`;
+        const updatedNextDrum = dispenseFromDrumObj(nextDrumRec.data, {
+          id: newDispId,
+          quantityLitres: nextQty,
+          date: cleanedDate,
+          vehicleOrJobCard: `${cleanedVehicle} / ${cleanedJobCard}`,
+          technicianRemarks: drumRemarks,
+          issuedBy: actor.displayName || actor.email || 'Operator',
+        });
+        const normalizedNext = normalizeDrumPayload(orgId, actor, updatedNextDrum, nextDrumId);
+        nextRackCode = String(normalizedNext.rackLocation ?? 'OIL-BAY-1').slice(0, 40);
+        nextMovementId = makeOilDispenseMovementId(newDispId);
+        nextPartId = nextPartId || normalizedNext.partId || nextDrumId;
+        stmts.push(
+          ...buildOptimisticUpdateRecordStmts(db, {
+            col: 'lubricantDrums',
+            id: nextDrumId,
+            expectedVer: nextDrumRec.row.ver,
+            workspaceId: orgId,
+            ownerUid: nextDrumRec.row.owner_uid || actor.uid,
+            keyA: normalizedNext.containerId,
+            keyB: normalizedNext.partNumber,
+            status: normalizedNext.status,
+            rev,
+            data: normalizedNext,
+            createdAtIso: nextDrumRec.row.created_at_iso,
+            updatedAtIso: nowIso,
+          })
+        );
+      } else {
+        if (!nextPartId || !nextRackId) {
+          throw new ApiRuleError(
+            400,
+            'INVALID_INPUT',
+            'Select a valid catalog Part and Source Rack (or Oil Drum) when changing the issued part.'
+          );
+        }
+        const nextPartBalances = await listRecordsByWorkspace(db, 'stockBalances', orgId, 'AND key_a = ?', [nextPartId]);
+        const nextCanonicalId = makeBalanceId(nextPartId, nextRackId);
+        const nextBalRec =
+          nextPartBalances.find((b) => b.row.id === nextCanonicalId) ??
+          nextPartBalances.find((b) => b.data.rackId === nextRackId) ??
+          null;
+        if (!nextBalRec) {
+          throw new ApiRuleError(
+            409,
+            'INSUFFICIENT_STOCK',
+            `No stock balance available in selected Rack for part ${nextPartNumber}.`
+          );
+        }
+        const currentNewBal = roundStockQty(Number(nextBalRec.data.currentBalance) || 0);
+        if (currentNewBal + 1e-9 < nextQty) {
+          throw new ApiRuleError(
+            409,
+            'INSUFFICIENT_STOCK',
+            `Insufficient stock in Rack ${nextBalRec.data.rackCode || nextRackId} for ${nextPartNumber}. Requested: ${nextQty}, Available: ${currentNewBal}`
+          );
+        }
+        const finalNewBal = Math.max(0, roundStockQty(currentNewBal - nextQty));
+        nextRackCode = String(nextBalRec.data.rackCode ?? nextRackId).slice(0, 40);
+        nextMovementId = outMoveId;
+        stmts.push(
+          ...buildOptimisticUpdateRecordStmts(db, {
+            col: 'stockBalances',
+            id: nextBalRec.row.id,
+            expectedVer: nextBalRec.row.ver,
+            workspaceId: orgId,
+            ownerUid: actor.uid,
+            keyA: nextPartId,
+            keyB: nextRackId,
+            rev,
+            data: {
+              ...nextBalRec.data,
+              currentBalance: finalNewBal,
+              totalOut: roundStockQty((Number(nextBalRec.data.totalOut) || 0) + nextQty),
+              updatedBy: actor.uid,
+            },
+            createdAtIso: nextBalRec.row.created_at_iso,
+            updatedAtIso: nowIso,
+          }),
+          buildUpsertRecordStmt(db, {
+            col: 'movements',
+            id: outMoveId,
+            workspaceId: orgId,
+            ownerUid: actor.uid,
+            keyA: nextPartId,
+            keyB: 'OUT',
+            rev,
+            data: {
+              id: outMoveId,
+              workspaceId: orgId,
+              organizationId: orgId,
+              idempotencyKey: outMoveId,
+              type: 'OUT',
+              transferGroupId: '',
+              partId: nextPartId,
+              partNumber: nextPartNumber.slice(0, 80),
+              partDescription: nextDescription.slice(0, 300),
+              rackId: nextRackId,
+              rackCode: nextRackCode,
+              counterpartRackCode: '',
+              quantity: -nextQty,
+              previousBalance: currentNewBal,
+              newBalance: finalNewBal,
+              referenceNo: cleanedVehicle.slice(0, 80),
+              remarks: `Job Card edited issue (${nextQty} of ${nextPartNumber}) for ${cleanedVehicle} (JC: ${cleanedJobCard})`.slice(0, 300),
               performedByUid: actor.uid,
               performedByName: (actor.displayName || actor.email || 'User').slice(0, 120),
             },
@@ -3029,6 +3351,10 @@ export async function handleUpdateVehicleEntryRpc(db, actor, input) {
         );
       }
     }
+
+    const auditSummary = sourceChanged
+      ? `Updated Job Card ${cleanedJobCard} (${cleanedVehicle}): ${oldPartNumber} (${oldQty} from ${oldRackCode || oldRackId}) -> ${nextPartNumber} (${nextQty} from ${nextRackCode || nextRackId})`
+      : `Updated Job Card ${cleanedJobCard} (${cleanedVehicle}) part ${nextPartNumber}: qty ${oldQty} -> ${nextQty}`;
 
     stmts.push(
       ...buildOptimisticUpdateRecordStmts(db, {
@@ -3042,15 +3368,22 @@ export async function handleUpdateVehicleEntryRpc(db, actor, input) {
         rev,
         data: {
           ...data,
-          date: String(updates.date ?? '').trim().slice(0, 20),
+          date: cleanedDate,
           vehicleNumber: cleanedVehicle,
           jobCardNumber: cleanedJobCard,
           issueType,
+          partId: nextPartId,
+          partNumber: nextPartNumber.slice(0, 80),
+          description: nextDescription.slice(0, 300),
+          rackId: nextRackId,
+          rackCode: nextRackCode.slice(0, 40),
+          movementId: nextMovementId,
           quantity: nextQty,
           paidPrice: Math.max(0, Number(updates.paidPrice) || 0),
           warrantyPrice: Math.max(0, Number(updates.warrantyPrice) || 0),
           amcPrice: Math.max(0, Number(updates.amcPrice) || 0),
           fmsPrice: Math.max(0, Number(updates.fmsPrice) || 0),
+          remarks: nextRemarks,
         },
         createdAtIso: entryRec.row.created_at_iso,
         updatedAtIso: nowIso,
@@ -3061,7 +3394,7 @@ export async function handleUpdateVehicleEntryRpc(db, actor, input) {
         action: 'VEHICLE_REGISTER_UPDATED',
         entityType: 'vehicleRegister',
         entityId: entryId,
-        summary: `Updated Job Card ${cleanedJobCard} (${cleanedVehicle}) part ${data.partNumber}: qty ${oldQty} -> ${nextQty}`,
+        summary: auditSummary.slice(0, 400),
         rev,
         nowIso,
       }),

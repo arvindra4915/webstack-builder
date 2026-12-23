@@ -945,11 +945,16 @@ export async function updateVehicleRegisterEntry(
     vehicleNumber: string;
     jobCardNumber: string;
     issueType?: 'FLOOR' | 'OTC';
+    partId?: string;
+    partNumber?: string;
+    description?: string;
+    rackId?: string;
     quantity: number;
     paidPrice: number;
     warrantyPrice: number;
     amcPrice: number;
     fmsPrice: number;
+    remarks?: string;
   },
   idempotencyKey: string,
   _balances?: StockBalance[]
