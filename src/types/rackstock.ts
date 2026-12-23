@@ -441,6 +441,37 @@ export interface VehicleRegisterEntry {
   updatedAt: string | null;
 }
 
+export interface JobCardDraftItem {
+  id: string;
+  partNumberInput: string;
+  partId: string;
+  description: string;
+  quantity: string;
+  issueType: VehicleIssueType;
+  category: 'paid' | 'warranty' | 'amc' | 'fms';
+  unitPrice: string;
+  rackId: string;
+  customDescription?: string;
+  customRackCode?: string;
+}
+
+export interface JobCardDraft {
+  id: string;
+  workspaceId: string;
+  organizationId: string;
+  date: string;
+  vehicleNumber: string;
+  jobCardNumber: string;
+  notes?: string;
+  items: JobCardDraftItem[];
+  linkedEstimateId?: string;
+  linkedEstimateNumber?: string;
+  createdByUid?: string;
+  createdBy: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
 export interface OwnerMigrationReport {
   ownerOrganizationId: string;
   ownerOrgCreated: boolean;

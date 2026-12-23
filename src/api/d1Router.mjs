@@ -41,6 +41,8 @@ import {
   handleMigrateLubricantDrumsRpc,
   handleRestoreBackupRpc,
   handleSaveCompanyProfileRpc,
+  handleSaveJobCardDraftRpc,
+  handleDeleteJobCardDraftRpc,
   handleSaveLubricantDrumRpc,
   handleSavePartRpc,
   handleSaveRackRpc,
@@ -1423,7 +1425,7 @@ async function handleSync(db, url, token) {
 
   const SCOPE_TO_ORG_COLS = {
     core: ['parts', 'racks', 'stockBalances', 'movements', 'settings', 'lubricantDrums'],
-    vehicle: ['vehicleRegisters'],
+    vehicle: ['vehicleRegisters', 'jobCardDrafts'],
     estimates: ['estimates'],
     audit: ['auditLogs'],
   };
@@ -1501,7 +1503,7 @@ async function handleSync(db, url, token) {
   for (const batchResult of results) {
     for (const row of batchResult.rows) {
       const col = row.col;
-      if (col === 'vehicleRegisters' && !isOperator && row.owner_uid !== profile.uid) {
+      if ((col === 'vehicleRegisters' || col === 'jobCardDrafts') && !isOperator && row.owner_uid !== profile.uid) {
         continue;
       }
       if (row.deleted) {
@@ -1668,6 +1670,8 @@ export async function handleD1ApiRequest(request, db, options = {}) {
         saveVehicleEntries: handleSaveVehicleEntriesRpc,
         updateVehicleEntry: handleUpdateVehicleEntryRpc,
         deleteVehicleEntry: handleDeleteVehicleEntryRpc,
+        saveJobCardDraft: handleSaveJobCardDraftRpc,
+        deleteJobCardDraft: handleDeleteJobCardDraftRpc,
         createEstimate: handleCreateEstimateRpc,
         updateDraftEstimate: handleUpdateDraftEstimateRpc,
         updateEstimateStatus: handleUpdateEstimateStatusRpc,

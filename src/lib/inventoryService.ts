@@ -901,8 +901,14 @@ export async function saveVehicleRegisterEntries(
   options?: {
     linkedEstimateId?: string;
     linkedEstimateNumber?: string;
+    linkedDraftId?: string;
   }
-): Promise<{ savedCount: number; skippedDuplicates: number; estimateConverted?: boolean }> {
+): Promise<{
+  savedCount: number;
+  skippedDuplicates: number;
+  estimateConverted?: boolean;
+  draftClosed?: boolean;
+}> {
   if (!isStoreOperatorRole(actor.role)) {
     throw new BusinessRuleError('INVALID_INPUT', 'Store Operator permission required.');
   }
@@ -925,6 +931,7 @@ export async function saveVehicleRegisterEntries(
     savedCount: number;
     skippedDuplicates: number;
     estimateConverted?: boolean;
+    draftClosed?: boolean;
   }>('saveVehicleEntries', {
     entries,
     options: options ?? {},
@@ -934,6 +941,7 @@ export async function saveVehicleRegisterEntries(
     savedCount: Number(res.savedCount) || 0,
     skippedDuplicates: Number(res.skippedDuplicates) || 0,
     estimateConverted: Boolean(res.estimateConverted),
+    draftClosed: Boolean(res.draftClosed),
   };
 }
 
@@ -988,6 +996,50 @@ export async function deleteVehicleRegisterEntry(
   }
   resolveActorOrgId(actor);
   await d1Rpc('deleteVehicleEntry', { entryId: entry.id });
+}
+
+export async function saveJobCardDraft(
+  actor: UserProfile,
+  draft: {
+    id?: string;
+    date: string;
+    vehicleNumber: string;
+    jobCardNumber: string;
+    notes?: string;
+    items: Array<{
+      id: string;
+      partNumberInput: string;
+      partId: string;
+      description: string;
+      quantity: string;
+      issueType: 'FLOOR' | 'OTC';
+      category: 'paid' | 'warranty' | 'amc' | 'fms';
+      unitPrice: string;
+      rackId: string;
+      customDescription?: string;
+      customRackCode?: string;
+    }>;
+    linkedEstimateId?: string;
+    linkedEstimateNumber?: string;
+  }
+): Promise<{ id: string }> {
+  if (!isStoreOperatorRole(actor.role)) {
+    throw new BusinessRuleError('INVALID_INPUT', 'Store Operator permission required.');
+  }
+  resolveActorOrgId(actor);
+  const res = await d1Rpc<{ id: string }>('saveJobCardDraft', { draft });
+  return { id: String(res.id) };
+}
+
+export async function deleteJobCardDraft(
+  actor: UserProfile,
+  draftId: string
+): Promise<void> {
+  if (!isStoreOperatorRole(actor.role)) {
+    throw new BusinessRuleError('INVALID_INPUT', 'Store Operator permission required.');
+  }
+  resolveActorOrgId(actor);
+  await d1Rpc('deleteJobCardDraft', { draftId });
 }
 
 export async function clearAllInventoryData(actor: UserProfile): Promise<void> {

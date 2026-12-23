@@ -10,9 +10,11 @@ import {
   Camera,
   CheckCircle2,
   Download,
+  FileText,
   Pencil,
   Plus,
   Printer,
+  Save,
   Search,
   Smartphone,
   Trash2,
@@ -53,6 +55,8 @@ import {
 } from '../lib/lubricantUtils.ts';
 import type {
   EstimateJobCardDraft,
+  JobCardDraft,
+  JobCardDraftItem,
   Language,
   LubricantDrum,
   Movement,
@@ -134,6 +138,7 @@ interface VehicleRegisterViewProps {
     options?: {
       linkedEstimateId?: string;
       linkedEstimateNumber?: string;
+      linkedDraftId?: string;
     }
   ) => Promise<void>;
   onUpdateEntry: (
@@ -157,6 +162,18 @@ interface VehicleRegisterViewProps {
     idempotencyKey: string
   ) => Promise<void>;
   onDeleteEntry: (id: string, vehicleNumber: string) => Promise<void>;
+  drafts?: JobCardDraft[];
+  onSaveDraft?: (draft: {
+    id?: string;
+    date: string;
+    vehicleNumber: string;
+    jobCardNumber: string;
+    notes?: string;
+    items: JobCardDraftItem[];
+    linkedEstimateId?: string;
+    linkedEstimateNumber?: string;
+  }) => Promise<{ id: string }>;
+  onDeleteDraft?: (draftId: string) => Promise<void>;
   estimateDraft?: EstimateJobCardDraft | null;
   onClearEstimateDraft?: () => void;
   onEstimateJobCardSaved?: (estimateId: string, jobCardNumber: string) => Promise<void>;
@@ -164,6 +181,7 @@ interface VehicleRegisterViewProps {
 
 type ReportTab =
   | 'ledger'
+  | 'drafts'
   | 'dateWise'
   | 'monthly'
   | 'financialSummary'
@@ -210,6 +228,9 @@ export function VehicleRegisterView({
   onSaveEntries,
   onUpdateEntry,
   onDeleteEntry,
+  drafts = [],
+  onSaveDraft,
+  onDeleteDraft,
   estimateDraft,
   onClearEstimateDraft,
   onEstimateJobCardSaved,
@@ -249,15 +270,182 @@ export function VehicleRegisterView({
   const [scanningRowIdx, setScanningRowIdx] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
+  const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
+  const [draftNotes, setDraftNotes] = useState('');
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [addingToJobCardLabel, setAddingToJobCardLabel] = useState<string | null>(null);
+  const [confirmDeleteDraftId, setConfirmDeleteDraftId] = useState<string | null>(null);
+  const entryFormPanelRef = useRef<HTMLDivElement | null>(null);
   const [linkedEstimate, setLinkedEstimate] = useState<{
     id: string;
     number: string;
     customerName: string;
   } | null>(null);
 
+  const scrollToEntryForm = () => {
+    window.setTimeout(() => {
+      entryFormPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  const resetFormToBlank = () => {
+    setActiveDraftId(null);
+    setAddingToJobCardLabel(null);
+    setDraftNotes('');
+    setLinkedEstimate(null);
+    setDate(getIstDateIso());
+    setVehicleNumber('');
+    setJobCardNumber('');
+    setItemRows([createEmptyItemRow()]);
+    setFormError(null);
+    setSuccessNotice(null);
+    try {
+      window.localStorage.removeItem(VEHICLE_FORM_DRAFT_KEY);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleOpenDraft = (draft: JobCardDraft, noticeOverride?: string) => {
+    setActiveDraftId(draft.id);
+    setAddingToJobCardLabel(null);
+    setDraftNotes(draft.notes || '');
+    setDate(draft.date || getIstDateIso());
+    setVehicleNumber(draft.vehicleNumber || '');
+    setJobCardNumber(draft.jobCardNumber || '');
+    setItemRows(
+      Array.isArray(draft.items) && draft.items.length > 0
+        ? draft.items.map((item, idx) => ({
+            id: item.id || `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+            partNumberInput: item.partNumberInput || '',
+            partId: item.partId || '',
+            description: item.description || '',
+            quantity: item.quantity || '1',
+            issueType: item.issueType === 'OTC' ? 'OTC' : 'FLOOR',
+            category:
+              item.category === 'warranty' ||
+              item.category === 'amc' ||
+              item.category === 'fms'
+                ? item.category
+                : 'paid',
+            unitPrice: item.unitPrice || '0',
+            rackId: item.rackId || '',
+            customDescription: item.customDescription || '',
+            customRackCode: item.customRackCode || '',
+          }))
+        : [createEmptyItemRow()]
+    );
+    if (draft.linkedEstimateId && draft.linkedEstimateNumber) {
+      setLinkedEstimate({
+        id: draft.linkedEstimateId,
+        number: draft.linkedEstimateNumber,
+        customerName: '',
+      });
+    } else {
+      setLinkedEstimate(null);
+    }
+    setFormError(null);
+    setSuccessNotice(noticeOverride ?? null);
+    setEntryFormOpen(true);
+    scrollToEntryForm();
+  };
+
+  const handleAddPartToExistingJobCard = (entry: VehicleRegisterEntry) => {
+    const jcTarget = entry.jobCardNumber.trim().toUpperCase();
+    const existingDraft = jcTarget
+      ? drafts.find((d) => d.jobCardNumber.trim().toUpperCase() === jcTarget)
+      : undefined;
+    if (existingDraft) {
+      handleOpenDraft(
+        existingDraft,
+        language === 'hi'
+          ? `जॉब कार्ड ${jcTarget} का खुला ड्राफ्ट लोड हो गया — नीचे नया पार्ट जोड़कर सेव या इश्यू करें।`
+          : `Loaded open draft for Job Card ${jcTarget} — add more parts below and save or issue.`
+      );
+      return;
+    }
+    setActiveDraftId(null);
+    setLinkedEstimate(null);
+    setDraftNotes('');
+    setDate(entry.date || getIstDateIso());
+    setVehicleNumber(entry.vehicleNumber);
+    setJobCardNumber(entry.jobCardNumber);
+    setItemRows([createEmptyItemRow()]);
+    setAddingToJobCardLabel(`${entry.jobCardNumber} — ${entry.vehicleNumber}`);
+    setFormError(null);
+    setSuccessNotice(null);
+    setEntryFormOpen(true);
+    scrollToEntryForm();
+  };
+
+  const handleSaveAsDraft = async () => {
+    if (!onSaveDraft) return;
+    setFormError(null);
+    setSuccessNotice(null);
+    const vNum = vehicleNumber.trim().toUpperCase();
+    const jNum = jobCardNumber.trim().toUpperCase();
+    if (!date) {
+      setFormError(t('errDateRequired'));
+      return;
+    }
+    if (!vNum && !jNum) {
+      setFormError(
+        language === 'hi'
+          ? 'ड्राफ्ट सेव करने के लिए कम से कम वाहन नंबर या जॉब कार्ड नंबर भरें।'
+          : 'Enter at least a Vehicle Number or Job Card Number to save as draft.'
+      );
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      const res = await onSaveDraft({
+        id: activeDraftId ?? undefined,
+        date,
+        vehicleNumber: vNum,
+        jobCardNumber: jNum,
+        notes: draftNotes.trim() || undefined,
+        items: itemRows.map((r) => ({
+          id: r.id,
+          partNumberInput: r.partNumberInput,
+          partId: r.partId,
+          description: r.description,
+          quantity: r.quantity,
+          issueType: r.issueType,
+          category: r.category,
+          unitPrice: r.unitPrice,
+          rackId: r.rackId,
+          customDescription: r.customDescription,
+          customRackCode: r.customRackCode,
+        })),
+        linkedEstimateId: linkedEstimate?.id,
+        linkedEstimateNumber: linkedEstimate?.number,
+      });
+      setActiveDraftId(res.id);
+      setAddingToJobCardLabel(null);
+      setSuccessNotice(
+        language === 'hi'
+          ? `ड्राफ्ट सेव हो गया (${jNum || vNum})। स्टॉक अभी नहीं कटा है — बाद में 'ड्राफ्ट' टैब से खोलकर और पार्ट जोड़ या इश्यू कर सकते हैं।`
+          : `Draft saved (${jNum || vNum}). Stock has NOT been deducted yet — reopen from the Drafts tab anytime to edit or add parts.`
+      );
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : language === 'hi'
+            ? 'ड्राफ्ट सेव नहीं हो सका।'
+            : 'Failed to save draft.'
+      );
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
   useEffect(() => {
     if (!estimateDraft) return;
     setActiveTab('ledger');
+    setActiveDraftId(null);
+    setAddingToJobCardLabel(null);
+    setDraftNotes('');
     setEntryFormOpen(true);
     setDate(estimateDraft.estimateDate || getIstDateIso());
     setVehicleNumber(estimateDraft.vehicleNumber);
@@ -1088,14 +1276,21 @@ export function VehicleRegisterView({
 
     try {
       const convertedRef = linkedEstimate;
+      const saveOptions: {
+        linkedEstimateId?: string;
+        linkedEstimateNumber?: string;
+        linkedDraftId?: string;
+      } = {};
+      if (convertedRef) {
+        saveOptions.linkedEstimateId = convertedRef.id;
+        saveOptions.linkedEstimateNumber = convertedRef.number;
+      }
+      if (activeDraftId) {
+        saveOptions.linkedDraftId = activeDraftId;
+      }
       await onSaveEntries(
         payload,
-        convertedRef
-          ? {
-              linkedEstimateId: convertedRef.id,
-              linkedEstimateNumber: convertedRef.number,
-            }
-          : undefined
+        Object.keys(saveOptions).length > 0 ? saveOptions : undefined
       );
       if (convertedRef) {
         if (onEstimateJobCardSaved) {
@@ -1103,10 +1298,18 @@ export function VehicleRegisterView({
         }
         setLinkedEstimate(null);
       }
+      const hadDraft = Boolean(activeDraftId);
+      setActiveDraftId(null);
+      setAddingToJobCardLabel(null);
+      setDraftNotes('');
       setSuccessNotice(
         convertedRef
           ? `${t('vehSuccessIssuedPrefix')} ${payload.length} ${t('vehSuccessPartsForVeh')} ${vNum} (${t('estJcPrefix')} ${jNum}) ${t('vehSuccessFromEst')} ${convertedRef.number}. ${t('vehSuccessStockDeducted')}`
-          : `${t('vehSuccessIssuedPrefix')} ${payload.length} ${t('vehSuccessPartsForVeh')} ${vNum} (${t('estJcPrefix')} ${jNum}). ${t('vehSuccessStockDeducted')}`
+          : hadDraft
+            ? language === 'hi'
+              ? `${payload.length} पार्ट ${vNum} (${jNum}) के लिए इश्यू हो गए और ड्राफ्ट बंद कर दिया गया। स्टॉक कट गया।`
+              : `Issued ${payload.length} parts for ${vNum} (${jNum}) and closed the draft. Stock deducted.`
+            : `${t('vehSuccessIssuedPrefix')} ${payload.length} ${t('vehSuccessPartsForVeh')} ${vNum} (${t('estJcPrefix')} ${jNum}). ${t('vehSuccessStockDeducted')}`
       );
       setVehicleNumber('');
       setJobCardNumber('');
@@ -1449,6 +1652,40 @@ export function VehicleRegisterView({
       return;
     }
 
+    if (activeTab === 'drafts') {
+      const exportRows = drafts.map((d) => {
+        const filled = d.items.filter((it) => it.partNumberInput.trim());
+        const totalQty = roundDisplayQty(
+          filled.reduce((sum, it) => sum + Math.max(0, Number(it.quantity) || 0), 0)
+        );
+        const estVal = roundDisplayMoney(
+          filled.reduce(
+            (sum, it) =>
+              sum +
+              Math.max(0, Number(it.quantity) || 0) *
+                Math.max(0, Number(it.unitPrice) || 0),
+            0
+          )
+        );
+        return {
+          'Date': d.date,
+          'Vehicle Number': d.vehicleNumber,
+          'Job Card Number': d.jobCardNumber,
+          'Parts Count': filled.length,
+          'Total Quantity': totalQty,
+          'Estimated Value': estVal,
+          'Notes': d.notes || '',
+          'Created By': d.createdBy,
+          'Updated At': d.updatedAt ? new Date(d.updatedAt).toLocaleString('en-IN') : '',
+        };
+      });
+      triggerXlsxDownload(
+        [{ name: 'Job_Card_Drafts', rows: exportRows }],
+        'RackStock_Job_Card_Drafts.xlsx'
+      );
+      return;
+    }
+
     exportVehicleRegisterToExcel(filteredEntries, `Vehicle_Register_${activeTab}.xlsx`);
   };
 
@@ -1504,7 +1741,10 @@ export function VehicleRegisterView({
 
       {/* Inline Row-Wise Multi-Part Vehicle Issue Entry Panel (No Pop-up) */}
       {canOperate && entryFormOpen && (
-        <div className="rs-reveal rs-surface border-blue-200/80 dark:border-blue-900/70 rounded-2xl overflow-hidden print:hidden">
+        <div
+          ref={entryFormPanelRef}
+          className="rs-reveal rs-surface border-blue-200/80 dark:border-blue-900/70 rounded-2xl overflow-hidden print:hidden scroll-mt-4"
+        >
           <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 bg-blue-50/50 dark:bg-blue-950/20 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Truck className="w-5 h-5 text-blue-700 dark:text-blue-400" />
@@ -1531,12 +1771,59 @@ export function VehicleRegisterView({
           </div>
 
           <form onSubmit={handleSaveEntries} className="p-5 space-y-5">
+            {activeDraftId && (
+              <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>
+                    {language === 'hi'
+                      ? 'ड्राफ्ट मोड — अभी स्टॉक नहीं कटा है। और पार्ट जोड़ें, "ड्राफ्ट में सेव करें" दबाएँ, या तैयार होने पर "सेव और इश्यू" करें।'
+                      : 'Editing saved Draft — stock is NOT deducted yet. Add/edit parts, Save Draft again, or click Save & Issue when ready.'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={resetFormToBlank}
+                  className="text-xs font-semibold text-amber-800 dark:text-amber-300 hover:underline shrink-0"
+                >
+                  {language === 'hi' ? 'नया खाली फॉर्म' : 'New Blank'}
+                </button>
+              </div>
+            )}
+
+            {!activeDraftId && addingToJobCardLabel && (
+              <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Plus className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>
+                    {language === 'hi' ? (
+                      <>
+                        जॉब कार्ड <strong className="font-mono">{addingToJobCardLabel}</strong> में नए पार्ट जोड़ रहे हैं।
+                      </>
+                    ) : (
+                      <>
+                        Adding more parts to Job Card <strong className="font-mono">{addingToJobCardLabel}</strong>.
+                      </>
+                    )}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={resetFormToBlank}
+                  className="text-xs font-semibold text-blue-700 dark:text-blue-300 hover:underline shrink-0"
+                >
+                  {language === 'hi' ? 'साफ़ करें' : 'Clear'}
+                </button>
+              </div>
+            )}
+
             {linkedEstimate && (
               <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-200 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                   <span>
-                    {t('vehPreFilledPrefix')} <strong className="font-mono">{linkedEstimate.number}</strong> ({linkedEstimate.customerName}). {t('vehPreFilledHint')}
+                    {t('vehPreFilledPrefix')} <strong className="font-mono">{linkedEstimate.number}</strong>
+                    {linkedEstimate.customerName ? ` (${linkedEstimate.customerName})` : ''}. {t('vehPreFilledHint')}
                   </span>
                 </div>
                 <button
@@ -1604,6 +1891,22 @@ export function VehicleRegisterView({
                 />
               </div>
             </div>
+
+            {onSaveDraft && (
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  {language === 'hi' ? 'ड्राफ्ट नोट्स (वैकल्पिक — जैसे मैकेनिक का नाम / काम)' : 'Draft Notes (Optional — e.g. mechanic name / pending work)'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={draftNotes}
+                  onChange={(e) => setDraftNotes(e.target.value)}
+                  placeholder={language === 'hi' ? 'वैकल्पिक टिप्पणी...' : 'Optional note...'}
+                  className="w-full min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </div>
+            )}
 
             {/* Row-Wise Parts Table */}
             <div className="space-y-2.5">
@@ -2035,18 +2338,39 @@ export function VehicleRegisterView({
                 </span>
               </div>
 
-              <div className="flex items-center justify-end gap-2.5">
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || savingDraft}
                   onClick={() => setEntryFormOpen(false)}
                   className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
                   {t('close')}
                 </button>
+                {onSaveDraft && (
+                  <button
+                    type="button"
+                    disabled={saving || savingDraft}
+                    onClick={() => void handleSaveAsDraft()}
+                    className="min-h-[40px] px-4 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/70 text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>
+                      {savingDraft
+                        ? t('saving')
+                        : activeDraftId
+                          ? language === 'hi'
+                            ? 'ड्राफ्ट अपडेट करें'
+                            : 'Update Draft'
+                          : language === 'hi'
+                            ? 'ड्राफ्ट में सेव करें'
+                            : 'Save as Draft'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || savingDraft}
                   className="min-h-[40px] px-5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium disabled:opacity-50"
                 >
                   {saving
@@ -2061,11 +2385,18 @@ export function VehicleRegisterView({
         </div>
       )}
 
-      {/* Reports & Ledger Tabs: Exactly 5 main tabs in exact order */}
+      {/* Reports & Ledger Tabs */}
       <div className="rs-reveal rs-stagger-1 flex flex-wrap gap-1 p-1.5 bg-slate-200/70 dark:bg-slate-800/80 rounded-2xl text-xs font-medium print:hidden">
         {(
           [
             { id: 'ledger', label: t('tabAllRecords') },
+            {
+              id: 'drafts',
+              label:
+                language === 'hi'
+                  ? `ड्राफ्ट (${drafts.length})`
+                  : `Drafts (${drafts.length})`,
+            },
             { id: 'dateWise', label: t('tabDailyReports') },
             { id: 'monthly', label: t('tabMonthlyReport') },
             { id: 'financialSummary', label: t('tabFinancialSummary') },
@@ -2076,7 +2407,7 @@ export function VehicleRegisterView({
             key={tab.id}
             type="button"
             onClick={() => setActiveTab(tab.id as ReportTab)}
-            className={`px-3.5 py-2 rounded-xl transition-all duration-150 ease-out active:scale-[0.98] whitespace-nowrap ${
+            className={`px-3.5 py-2 rounded-xl transition-all duration-150 ease-out active:scale-[0.98] whitespace-nowrap inline-flex items-center gap-1.5 ${
               activeTab === tab.id
                 ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs font-semibold'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2184,7 +2515,207 @@ export function VehicleRegisterView({
         </div>
       )}
 
-      {activeTab === 'smartMonitoring' ? (
+      {activeTab === 'drafts' ? (
+        <div className="rs-reveal rs-surface rounded-2xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <FileText className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+                <span>
+                  {language === 'hi' ? 'जॉब कार्ड ड्राफ्ट' : 'Job Card Drafts'}
+                </span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {language === 'hi'
+                  ? 'यहाँ सेव किए गए जॉब कार्ड से अभी स्टॉक नहीं कटा है। कभी भी खोलकर नए पार्ट जोड़ें या सीधे इश्यू करें।'
+                  : 'Saved Job Cards here have NOT deducted stock yet. Reopen anytime to edit, add more parts, or issue all at once.'}
+              </p>
+            </div>
+            {canOperate && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetFormToBlank();
+                  setEntryFormOpen(true);
+                  scrollToEntryForm();
+                }}
+                className="rs-btn-primary min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{language === 'hi' ? 'नया ड्राफ्ट शुरू करें' : 'New Draft'}</span>
+              </button>
+            )}
+          </div>
+
+          {drafts.length === 0 ? (
+            <div className="p-12 text-center space-y-2">
+              <FileText className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto" />
+              <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
+                {language === 'hi'
+                  ? 'अभी कोई जॉब कार्ड ड्राफ्ट सेव नहीं है।'
+                  : 'No Job Card drafts saved yet.'}
+              </p>
+              <p className="text-xs text-slate-500">
+                {language === 'hi'
+                  ? 'एंट्री फॉर्म में पार्ट्स भरकर "ड्राफ्ट में सेव करें" पर क्लिक करें।'
+                  : 'Fill a Job Card in the entry panel and click "Save as Draft" to keep it open for more parts.'}
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs font-medium text-slate-500">
+                    <th className="py-3 pl-5 pr-3 whitespace-nowrap">{t('date')}</th>
+                    <th className="py-3 px-3 whitespace-nowrap">{t('vehicleNumber')}</th>
+                    <th className="py-3 px-3 whitespace-nowrap">{t('jobCardNumber')}</th>
+                    <th className="py-3 px-3">{language === 'hi' ? 'पार्ट्स' : 'Parts'}</th>
+                    <th className="py-3 px-3 text-right whitespace-nowrap">{t('totalQty')}</th>
+                    <th className="py-3 px-3 text-right whitespace-nowrap">{language === 'hi' ? 'अनुमानित मूल्य' : 'Est. Value'}</th>
+                    <th className="py-3 px-3">{language === 'hi' ? 'नोट्स' : 'Notes'}</th>
+                    <th className="py-3 px-3 whitespace-nowrap">{language === 'hi' ? 'अपडेट' : 'Updated'}</th>
+                    {canOperate && (
+                      <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap">{t('actions')}</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {drafts.map((d) => {
+                    const filledItems = d.items.filter((it) => it.partNumberInput.trim());
+                    const draftQty = roundDisplayQty(
+                      filledItems.reduce(
+                        (sum, it) => sum + Math.max(0, Number(it.quantity) || 0),
+                        0
+                      )
+                    );
+                    const draftVal = roundDisplayMoney(
+                      filledItems.reduce(
+                        (sum, it) =>
+                          sum +
+                          Math.max(0, Number(it.quantity) || 0) *
+                            Math.max(0, Number(it.unitPrice) || 0),
+                        0
+                      )
+                    );
+                    const previewCodes = filledItems
+                      .slice(0, 3)
+                      .map((it) => it.partNumberInput.trim().toUpperCase())
+                      .join(', ');
+                    const moreCount = Math.max(0, filledItems.length - 3);
+                    const updatedLabel = d.updatedAt
+                      ? new Date(d.updatedAt).toLocaleString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : d.date;
+                    const isConfirmingDelete = confirmDeleteDraftId === d.id;
+
+                    return (
+                      <tr
+                        key={d.id}
+                        className="hover:bg-amber-50/40 dark:hover:bg-amber-950/15"
+                      >
+                        <td className="py-3 pl-5 pr-3 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {d.date}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-xs font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                          {d.vehicleNumber || '—'}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-xs font-semibold text-blue-700 dark:text-blue-400 whitespace-nowrap">
+                          {d.jobCardNumber || '—'}
+                        </td>
+                        <td className="py-3 px-3 text-xs text-slate-700 dark:text-slate-300 min-w-[180px]">
+                          <div className="font-semibold">
+                            {filledItems.length}{' '}
+                            {language === 'hi' ? 'पार्ट्स' : filledItems.length === 1 ? 'part' : 'parts'}
+                          </div>
+                          {previewCodes && (
+                            <div className="text-[11px] font-mono text-slate-500 truncate max-w-[240px]">
+                              {previewCodes}
+                              {moreCount > 0 ? ` +${moreCount}` : ''}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs font-bold tabular-nums whitespace-nowrap">
+                          {formatDisplayQty(draftQty)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                          {formatDisplayMoney(draftVal)}
+                        </td>
+                        <td className="py-3 px-3 text-xs text-slate-600 dark:text-slate-400 max-w-[200px] truncate">
+                          {d.notes || '—'}
+                        </td>
+                        <td className="py-3 px-3 text-[11px] text-slate-500 whitespace-nowrap">
+                          <div>{updatedLabel}</div>
+                          <div className="text-slate-400 truncate max-w-[120px]">
+                            {d.createdBy}
+                          </div>
+                        </td>
+                        {canOperate && (
+                          <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                            {isConfirmingDelete ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={async () => {
+                                    if (!onDeleteDraft) return;
+                                    await onDeleteDraft(d.id);
+                                    if (activeDraftId === d.id) {
+                                      setActiveDraftId(null);
+                                    }
+                                    setConfirmDeleteDraftId(null);
+                                  }}
+                                  className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50"
+                                >
+                                  {language === 'hi' ? 'हटाएँ' : 'Delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteDraftId(null)}
+                                  className="px-2 py-1 rounded-md border border-slate-300 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                >
+                                  {t('cancel')}
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenDraft(d)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/70 text-xs font-semibold inline-flex items-center gap-1"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>
+                                    {language === 'hi' ? 'खोलें / पार्ट जोड़ें' : 'Edit / Add Parts'}
+                                  </span>
+                                </button>
+                                {onDeleteDraft && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteDraftId(d.id)}
+                                    aria-label={t('delete')}
+                                    title={language === 'hi' ? 'ड्राफ्ट हटाएँ' : 'Delete Draft'}
+                                    className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : activeTab === 'smartMonitoring' ? (
         <div className="space-y-6">
           {/* Smart Monitoring Header & Filters */}
           <div className="rs-reveal rs-surface rounded-2xl p-5 space-y-4">
@@ -2886,6 +3417,23 @@ export function VehicleRegisterView({
                         {canOperate && (
                           <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleAddPartToExistingJobCard(e)}
+                                aria-label={
+                                  language === 'hi'
+                                    ? 'इस जॉब कार्ड में नया पार्ट जोड़ें'
+                                    : 'Add more parts to this Job Card'
+                                }
+                                title={
+                                  language === 'hi'
+                                    ? 'इस जॉब कार्ड में नया पार्ट जोड़ें'
+                                    : 'Add Part to Job Card'
+                                }
+                                className="p-1.5 rounded-md text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
+                              >
+                                <Plus className="w-4 h-4" />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => openEditModal(e)}

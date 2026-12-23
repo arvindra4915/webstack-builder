@@ -2334,6 +2334,7 @@ export async function handleSaveVehicleEntriesRpc(db, actor, input) {
 
   const linkedEstimateId = String(input.options?.linkedEstimateId ?? '').trim();
   const linkedEstimateNumber = String(input.options?.linkedEstimateNumber ?? '').trim();
+  const linkedDraftId = String(input.options?.linkedDraftId ?? '').trim();
 
   return runWithOptimisticRetry(async () => {
     const nowIso = new Date().toISOString();
@@ -2818,6 +2819,20 @@ export async function handleSaveVehicleEntriesRpc(db, actor, input) {
       }
     }
 
+    let draftClosed = false;
+    if (linkedDraftId && savedCount > 0) {
+      const draftRec = await getRecord(db, 'jobCardDrafts', linkedDraftId);
+      if (draftRec) {
+        const draftOrg = String(draftRec.row.workspace_id || draftRec.data.organizationId || '');
+        if (draftOrg === orgId) {
+          stmts.push(
+            buildSoftDeleteRecordStmt(db, { col: 'jobCardDrafts', id: linkedDraftId, rev, nowIso })
+          );
+          draftClosed = true;
+        }
+      }
+    }
+
     if (savedCount > 0) {
       stmts.push(
         buildAuditLogStmt(db, {
@@ -2826,7 +2841,7 @@ export async function handleSaveVehicleEntriesRpc(db, actor, input) {
           action: 'VEHICLE_REGISTER_SAVED_WITH_STOCK_OUT',
           entityType: 'vehicleRegister',
           entityId: 'batch',
-          summary: `Atomically issued ${savedCount} item(s) for Job Card ${primaryJobCardNumber || 'batch'} with Stock OUT${estimateConverted && linkedEstimateNumber ? ` (converted ${linkedEstimateNumber})` : ''}`,
+          summary: `Atomically issued ${savedCount} item(s) for Job Card ${primaryJobCardNumber || 'batch'} with Stock OUT${estimateConverted && linkedEstimateNumber ? ` (converted ${linkedEstimateNumber})` : ''}${draftClosed ? ' (from draft)' : ''}`,
           rev,
           nowIso,
         }),
@@ -2835,7 +2850,7 @@ export async function handleSaveVehicleEntriesRpc(db, actor, input) {
       await executeBatchedStatements(db, stmts);
     }
 
-    return { savedCount, skippedDuplicates, estimateConverted, rev };
+    return { savedCount, skippedDuplicates, estimateConverted, draftClosed, rev };
   });
 }
 
@@ -3671,6 +3686,179 @@ export async function handleDeleteVehicleEntryRpc(db, actor, input) {
     );
 
     await executeBatchedStatements(db, stmts);
+    return { ok: true, rev };
+  });
+}
+
+// ============================================================================
+// Job Card Drafts (Zero inventory stock mutation until explicitly issued)
+// ============================================================================
+
+export async function handleSaveJobCardDraftRpc(db, actor, input) {
+  if (!isStoreOperatorRole(actor.role)) {
+    throw new ApiRuleError(403, 'INVALID_INPUT', 'Store Operator permission required.');
+  }
+  const orgId = resolveActorOrgId(actor);
+  const raw = input.draft ?? input ?? {};
+  const draftDate = sanitizeText(raw.date, { maxLength: 20 });
+  const vehicleNumber = sanitizeVehicleNumber(raw.vehicleNumber);
+  const jobCardNumber = sanitizeText(raw.jobCardNumber, { maxLength: 50, uppercase: true });
+  const notes = sanitizeText(raw.notes ?? '', { maxLength: 300 });
+  const rawItems = Array.isArray(raw.items) ? raw.items.slice(0, 150) : [];
+
+  if (!draftDate) {
+    throw new ApiRuleError(400, 'INVALID_INPUT', 'Date is required to save a Job Card draft.');
+  }
+  if (!vehicleNumber && !jobCardNumber) {
+    throw new ApiRuleError(
+      400,
+      'INVALID_INPUT',
+      'Enter at least Vehicle Number or Job Card Number to save a draft.'
+    );
+  }
+
+  const sanitizedItems = rawItems
+    .map((item, idx) => ({
+      id: sanitizeId(item?.id || `row_${idx + 1}`, 'row').slice(0, 80),
+      partNumberInput: sanitizeText(item?.partNumberInput ?? '', { maxLength: 80 }),
+      partId: String(item?.partId ?? '').trim().slice(0, 128),
+      description: sanitizeText(item?.description ?? '', { maxLength: 300 }),
+      quantity: String(item?.quantity ?? '1').trim().slice(0, 24),
+      issueType: item?.issueType === 'OTC' ? 'OTC' : 'FLOOR',
+      category:
+        item?.category === 'warranty' || item?.category === 'amc' || item?.category === 'fms'
+          ? item.category
+          : 'paid',
+      unitPrice: String(item?.unitPrice ?? '0').trim().slice(0, 24),
+      rackId: String(item?.rackId ?? '').trim().slice(0, 128),
+      customDescription: sanitizeText(item?.customDescription ?? '', { maxLength: 300 }),
+      customRackCode: sanitizeText(item?.customRackCode ?? '', { maxLength: 40, uppercase: true }),
+    }))
+    .filter(
+      (item) =>
+        item.partNumberInput ||
+        item.customDescription ||
+        (Number(item.unitPrice) || 0) > 0
+    );
+
+  const requestedId = String(raw.id ?? '').trim();
+  const draftId = requestedId
+    ? sanitizeId(requestedId, 'jcdraft').slice(0, 80)
+    : makeIdempotencyKey('jcdraft');
+
+  const linkedEstimateId = String(raw.linkedEstimateId ?? '').trim().slice(0, 128);
+  const linkedEstimateNumber = sanitizeText(raw.linkedEstimateNumber ?? '', { maxLength: 60 });
+
+  return runWithOptimisticRetry(async () => {
+    const existing = await getRecord(db, 'jobCardDrafts', draftId);
+    if (existing) assertOrgOwnership(existing, orgId, 'Job Card draft');
+
+    const nowIso = new Date().toISOString();
+    const rev = (await getOrgRev(db, orgId)) + 1;
+    const payload = {
+      id: draftId,
+      workspaceId: orgId,
+      organizationId: orgId,
+      date: draftDate,
+      vehicleNumber,
+      jobCardNumber,
+      notes,
+      items: sanitizedItems,
+      linkedEstimateId: linkedEstimateId || undefined,
+      linkedEstimateNumber: linkedEstimateNumber || undefined,
+      createdByUid: existing?.data?.createdByUid ?? actor.uid,
+      createdBy: existing?.data?.createdBy ?? (actor.displayName || actor.email || 'Operator').slice(0, 120),
+    };
+
+    const stmts = [
+      ...(existing
+        ? buildOptimisticUpdateRecordStmts(db, {
+            col: 'jobCardDrafts',
+            id: draftId,
+            expectedVer: existing.row.ver,
+            workspaceId: orgId,
+            ownerUid: existing.row.owner_uid || actor.uid,
+            keyA: vehicleNumber || 'DRAFT',
+            keyB: jobCardNumber || 'DRAFT',
+            rev,
+            data: payload,
+            createdAtIso: existing.row.created_at_iso,
+            updatedAtIso: nowIso,
+          })
+        : [
+            buildUpsertRecordStmt(db, {
+              col: 'jobCardDrafts',
+              id: draftId,
+              workspaceId: orgId,
+              ownerUid: actor.uid,
+              keyA: vehicleNumber || 'DRAFT',
+              keyB: jobCardNumber || 'DRAFT',
+              rev,
+              data: payload,
+              createdAtIso: nowIso,
+              updatedAtIso: nowIso,
+            }),
+          ]),
+      buildAuditLogStmt(db, {
+        actor,
+        orgId,
+        action: existing ? 'JOB_CARD_DRAFT_UPDATED' : 'JOB_CARD_DRAFT_CREATED',
+        entityType: 'jobCardDraft',
+        entityId: draftId,
+        summary: `${existing ? 'Updated' : 'Saved'} Job Card draft ${jobCardNumber || '(no JC)'} (${vehicleNumber || 'no vehicle'}) with ${sanitizedItems.length} part row(s) [no stock deducted]`,
+        rev,
+        nowIso,
+      }),
+      buildBumpOrgRevStmt(orgId, rev, nowIso)(db),
+    ];
+
+    await executeBatchedStatements(db, stmts);
+    return {
+      ok: true,
+      id: draftId,
+      draft: {
+        ...payload,
+        createdAt: existing?.row.created_at_iso ?? nowIso,
+        updatedAt: nowIso,
+      },
+      rev,
+    };
+  });
+}
+
+export async function handleDeleteJobCardDraftRpc(db, actor, input) {
+  if (!isStoreOperatorRole(actor.role)) {
+    throw new ApiRuleError(403, 'INVALID_INPUT', 'Store Operator permission required.');
+  }
+  const orgId = resolveActorOrgId(actor);
+  const draftId = String(input.draftId ?? input.id ?? '').trim();
+  if (!draftId) {
+    throw new ApiRuleError(400, 'INVALID_INPUT', 'Draft ID is required.');
+  }
+
+  return runWithOptimisticRetry(async () => {
+    const existing = await getRecord(db, 'jobCardDrafts', draftId);
+    if (!existing) {
+      throw new ApiRuleError(404, 'INVALID_INPUT', 'Job Card draft not found.');
+    }
+    assertOrgOwnership(existing, orgId, 'Job Card draft');
+
+    const nowIso = new Date().toISOString();
+    const rev = (await getOrgRev(db, orgId)) + 1;
+    await executeBatchedStatements(db, [
+      buildSoftDeleteRecordStmt(db, { col: 'jobCardDrafts', id: draftId, rev, nowIso }),
+      buildAuditLogStmt(db, {
+        actor,
+        orgId,
+        action: 'JOB_CARD_DRAFT_DELETED',
+        entityType: 'jobCardDraft',
+        entityId: draftId,
+        summary: `Deleted Job Card draft ${existing.data.jobCardNumber || draftId} (${existing.data.vehicleNumber || ''})`,
+        rev,
+        nowIso,
+      }),
+      buildBumpOrgRevStmt(orgId, rev, nowIso)(db),
+    ]);
     return { ok: true, rev };
   });
 }

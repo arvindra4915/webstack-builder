@@ -126,6 +126,8 @@ import {
   saveVehicleRegisterEntries,
   updateVehicleRegisterEntry,
   deleteVehicleRegisterEntry,
+  saveJobCardDraft,
+  deleteJobCardDraft,
   timestampToIso,
   updateOwnPreferences,
   updateRackMinStock,
@@ -187,6 +189,8 @@ import type {
   EstimateStatus,
   ExcelReconciliationItem,
   FsnFilterMode,
+  JobCardDraft,
+  JobCardDraftItem,
   Language,
   LubricantDrum,
   Movement,
@@ -242,6 +246,8 @@ const sortMovements = (a: Movement, b: Movement) =>
   (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
 const sortVehicles = (a: VehicleRegisterEntry, b: VehicleRegisterEntry) =>
   (b.date ?? '').localeCompare(a.date ?? '');
+const sortJobCardDrafts = (a: JobCardDraft, b: JobCardDraft) =>
+  (b.updatedAt ?? b.createdAt ?? '').localeCompare(a.updatedAt ?? a.createdAt ?? '');
 const sortEstimates = (a: Estimate, b: Estimate) => {
   const dateCmp = (b.estimateDate ?? '').localeCompare(a.estimateDate ?? '');
   if (dateCmp !== 0) return dateCmp;
@@ -398,7 +404,47 @@ function mapVehicleRow(data: Record<string, unknown>, orgId: string): VehicleReg
     rackId: data.rackId ? String(data.rackId) : undefined,
     rackCode: data.rackCode ? String(data.rackCode) : undefined,
     movementId: data.movementId ? String(data.movementId) : undefined,
+    remarks: data.remarks ? String(data.remarks) : undefined,
     createdByUid: String(data.createdByUid ?? ''),
+    createdBy: String(data.createdBy ?? ''),
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
+function mapJobCardDraftRow(data: Record<string, unknown>, orgId: string): JobCardDraft {
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const items: JobCardDraftItem[] = rawItems.map((raw, idx) => {
+    const it = (raw ?? {}) as Record<string, unknown>;
+    return {
+      id: String(it.id ?? `row_${idx + 1}`),
+      partNumberInput: String(it.partNumberInput ?? ''),
+      partId: String(it.partId ?? ''),
+      description: String(it.description ?? ''),
+      quantity: String(it.quantity ?? '1'),
+      issueType: it.issueType === 'OTC' ? 'OTC' : 'FLOOR',
+      category:
+        it.category === 'warranty' || it.category === 'amc' || it.category === 'fms'
+          ? it.category
+          : 'paid',
+      unitPrice: String(it.unitPrice ?? '0'),
+      rackId: String(it.rackId ?? ''),
+      customDescription: it.customDescription ? String(it.customDescription) : '',
+      customRackCode: it.customRackCode ? String(it.customRackCode) : '',
+    };
+  });
+  return {
+    id: String(data.id ?? ''),
+    workspaceId: String(data.workspaceId ?? orgId),
+    organizationId: String(data.organizationId ?? orgId),
+    date: String(data.date ?? ''),
+    vehicleNumber: String(data.vehicleNumber ?? ''),
+    jobCardNumber: String(data.jobCardNumber ?? ''),
+    notes: data.notes ? String(data.notes) : '',
+    items,
+    linkedEstimateId: data.linkedEstimateId ? String(data.linkedEstimateId) : undefined,
+    linkedEstimateNumber: data.linkedEstimateNumber ? String(data.linkedEstimateNumber) : undefined,
+    createdByUid: data.createdByUid ? String(data.createdByUid) : undefined,
     createdBy: String(data.createdBy ?? ''),
     createdAt: timestampToIso(data.createdAt),
     updatedAt: timestampToIso(data.updatedAt),
@@ -741,6 +787,7 @@ export default function App() {
   const [racksLoaded, setRacksLoaded] = useState(false);
   const [movements, setMovements] = useState<Movement[]>([]);
   const [vehicleEntries, setVehicleEntries] = useState<VehicleRegisterEntry[]>([]);
+  const [jobCardDrafts, setJobCardDrafts] = useState<JobCardDraft[]>([]);
   const [estimates, setEstimates] = useState<Estimate[]>([]);
   const [lubricantDrums, setLubricantDrums] = useState<LubricantDrum[]>([]);
   const [lubricantDrumsLoaded, setLubricantDrumsLoaded] = useState(false);
@@ -754,6 +801,8 @@ export default function App() {
   movementsRef.current = movements;
   const vehicleEntriesRef = useRef<VehicleRegisterEntry[]>([]);
   vehicleEntriesRef.current = vehicleEntries;
+  const jobCardDraftsRef = useRef<JobCardDraft[]>([]);
+  jobCardDraftsRef.current = jobCardDrafts;
   const estimatesRef = useRef<Estimate[]>([]);
   estimatesRef.current = estimates;
   const lubricantDrumsRef = useRef<LubricantDrum[]>([]);
@@ -1728,6 +1777,18 @@ export default function App() {
                 );
             setVehicleEntries(nextVehicles);
             void saveOrgCollectionToIdb(orgId, 'vehicleEntries', nextVehicles);
+          }
+          if (isFull || (cols.jobCardDrafts ?? []).length > 0 || (dels.jobCardDrafts ?? []).length > 0) {
+            const incomingDrafts = (cols.jobCardDrafts ?? []).map((r) => mapJobCardDraftRow(r, orgId));
+            const nextDrafts = isFull
+              ? incomingDrafts.sort(sortJobCardDrafts)
+              : mergeById(
+                  jobCardDraftsRef.current,
+                  incomingDrafts,
+                  dels.jobCardDrafts ?? [],
+                  sortJobCardDrafts
+                );
+            setJobCardDrafts(nextDrafts);
           }
         }
 
@@ -2975,6 +3036,7 @@ export default function App() {
     options?: {
       linkedEstimateId?: string;
       linkedEstimateNumber?: string;
+      linkedDraftId?: string;
     }
   ) => {
     if (!userProfile) return;
@@ -3081,6 +3143,80 @@ export default function App() {
       : entryOrId;
     if (!entry) return;
     setDeleteTarget({ type: 'vehicleEntry', item: entry });
+  };
+
+  const handleSaveJobCardDraft = async (draft: {
+    id?: string;
+    date: string;
+    vehicleNumber: string;
+    jobCardNumber: string;
+    notes?: string;
+    items: JobCardDraftItem[];
+    linkedEstimateId?: string;
+    linkedEstimateNumber?: string;
+  }) => {
+    if (!userProfile) throw new Error(t('errNotSignedIn'));
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      throw new Error(t('toastLockLogVehicle'));
+    }
+    if (!isOnline) {
+      const offlineMsg =
+        language === 'hi'
+          ? 'जॉब कार्ड ड्राफ्ट सेव करने के लिए इंटरनेट कनेक्शन आवश्यक है।'
+          : 'An active internet connection is required to save a Job Card draft.';
+      showToast(offlineMsg, 'error');
+      throw new Error(offlineMsg);
+    }
+    setSaving(true);
+    try {
+      const res = await saveJobCardDraft(userProfile, draft);
+      void syncFromD1Ref.current();
+      showToast(
+        language === 'hi'
+          ? 'जॉब कार्ड ड्राफ्ट सेव हो गया (स्टॉक अभी नहीं कटा)'
+          : 'Job Card draft saved (no stock deducted yet)',
+        'success'
+      );
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('errorGeneric');
+      showToast(msg, 'error');
+      throw new Error(msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteJobCardDraft = async (draftId: string) => {
+    if (!userProfile) return;
+    if (isPinLocked) {
+      setPinModalOpen(true);
+      showToast(t('toastLockDeleteVehicle'), 'info');
+      return;
+    }
+    if (!isOnline) {
+      showToast(
+        language === 'hi'
+          ? 'ड्राफ्ट हटाने के लिए इंटरनेट कनेक्शन आवश्यक है।'
+          : 'Internet connection is required to delete a draft.',
+        'error'
+      );
+      return;
+    }
+    setSaving(true);
+    try {
+      await deleteJobCardDraft(userProfile, draftId);
+      void syncFromD1Ref.current();
+      showToast(
+        language === 'hi' ? 'जॉब कार्ड ड्राफ्ट हटाया गया' : 'Job Card draft deleted',
+        'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('errorGeneric'), 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   // --- Estimate / Quotation Handlers (Zero stock mutation; operators only for writes) ---
@@ -3853,12 +3989,15 @@ export default function App() {
                 balances={activeBalances}
                 lubricantDrums={lubricantDrums}
                 entries={vehicleEntries}
+                drafts={jobCardDrafts}
                 movements={movements}
                 canOperate={effectiveCanOperate}
                 saving={saving}
                 onSaveEntries={handleSaveVehicleEntries}
                 onUpdateEntry={handleUpdateVehicleEntry}
                 onDeleteEntry={handleDeleteVehicleEntry}
+                onSaveDraft={handleSaveJobCardDraft}
+                onDeleteDraft={handleDeleteJobCardDraft}
                 estimateDraft={estimateTransferDraft}
                 onClearEstimateDraft={handleClearEstimateDraft}
               />
