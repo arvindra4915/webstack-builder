@@ -13,6 +13,7 @@ import {
 import type {
   ExcelReconciliationItem,
   Language,
+  LubricantDrum,
   Part,
   Rack,
   StockBalance,
@@ -24,6 +25,7 @@ interface ExcelViewProps {
   parts: Part[];
   racks: Rack[];
   balances: StockBalance[];
+  lubricantDrums?: LubricantDrum[];
   canOperate: boolean;
   saving: boolean;
   onApplyReconciliation: (items: ExcelReconciliationItem[]) => Promise<void>;
@@ -36,6 +38,7 @@ export function ExcelView({
   parts,
   racks,
   balances,
+  lubricantDrums = [],
   canOperate,
   saving,
   onApplyReconciliation,
@@ -154,7 +157,7 @@ export function ExcelView({
             <button
               type="button"
               onClick={() => {
-                exportInventoryToExcel(balances, parts);
+                exportInventoryToExcel(balances, parts, 'rackstock-inventory.xlsx', lubricantDrums);
                 onExcelExported?.();
               }}
               className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap"
@@ -165,7 +168,7 @@ export function ExcelView({
             <button
               type="button"
               onClick={() => {
-                exportInventoryToCsv(balances, parts);
+                exportInventoryToCsv(balances, parts, 'rackstock-inventory.csv', lubricantDrums);
                 onExcelExported?.();
               }}
               className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/40 inline-flex items-center gap-2 whitespace-nowrap"

@@ -38,6 +38,7 @@ import {
   computeDailyVehicleReport,
   computeSmartStockMonitoring,
 } from '../lib/stockLedger.ts';
+import { resolvePartSuggestedPrice } from '../lib/estimateCalculations.ts';
 import {
   computeDrumMetrics,
   extractDrumIdFromRackId,
@@ -63,6 +64,30 @@ import type {
 } from '../types/rackstock.ts';
 
 const DAILY_REPORT_DATE_KEY = 'rackstock_daily_report_date';
+
+function roundDisplayQty(value: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 1000) / 1000;
+}
+
+function roundDisplayMoney(value: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100) / 100;
+}
+
+function formatDisplayQty(value: number): string {
+  return roundDisplayQty(value).toLocaleString('en-IN', {
+    maximumFractionDigits: 3,
+  });
+}
+
+function formatDisplayMoney(value: number): string {
+  return `₹${roundDisplayMoney(value).toLocaleString('en-IN', {
+    maximumFractionDigits: 2,
+  })}`;
+}
 const VEHICLE_FORM_DRAFT_KEY = 'rackstock_vehicle_form_draft';
 
 function readInitialVehicleDraft() {
@@ -312,15 +337,32 @@ export function VehicleRegisterView({
         const matchedDrum = !found
           ? findMatchingActiveDrums(parsed.partNumber, lubricantDrums)[0]?.drum
           : undefined;
+        const resolvedId = found
+          ? found.id
+          : matchedDrum
+            ? matchedDrum.partId || matchedDrum.id
+            : '';
+        const suggested = resolvePartSuggestedPrice(
+          found,
+          matchedDrum,
+          entries,
+          parsed.partNumber
+        );
+        const priceEmpty = !row.unitPrice.trim() || Number(row.unitPrice) === 0;
+        const switchedPart = Boolean(row.partId && resolvedId && row.partId !== resolvedId);
         return {
           ...row,
           partNumberInput: parsed.partNumber,
-          partId: found ? found.id : matchedDrum ? matchedDrum.partId || matchedDrum.id : '',
+          partId: resolvedId,
           description:
             parsed.description ||
             found?.description ||
             matchedDrum?.oilGrade ||
             row.description,
+          unitPrice:
+            suggested > 0 && (priceEmpty || switchedPart)
+              ? String(suggested)
+              : row.unitPrice,
         };
       })
     );
@@ -459,6 +501,12 @@ export function VehicleRegisterView({
       (p) => p.partNumber.toLowerCase() === typed || p.barcode.toLowerCase() === typed
     );
     if (foundPart) {
+      const switchedPart = editPartId !== '' && editPartId !== foundPart.id;
+      const suggested = resolvePartSuggestedPrice(foundPart, null, entries, foundPart.partNumber);
+      const priceEmpty = !editUnitPrice.trim() || Number(editUnitPrice) === 0;
+      if (suggested > 0 && (priceEmpty || switchedPart)) {
+        setEditUnitPrice(String(suggested));
+      }
       setEditPartId(foundPart.id);
       setEditDescription(parsed?.description || foundPart.description);
       const partBals = balances
@@ -487,7 +535,14 @@ export function VehicleRegisterView({
     const bestDrum =
       matchedDrums.find((m) => m.remainingLitres > 0) ?? matchedDrums[0];
     if (bestDrum) {
-      setEditPartId(bestDrum.drum.partId || bestDrum.drum.id);
+      const nextDrumPartId = bestDrum.drum.partId || bestDrum.drum.id;
+      const switchedPart = editPartId !== '' && editPartId !== nextDrumPartId;
+      const suggested = resolvePartSuggestedPrice(null, bestDrum.drum, entries, effectiveCode);
+      const priceEmpty = !editUnitPrice.trim() || Number(editUnitPrice) === 0;
+      if (suggested > 0 && (priceEmpty || switchedPart)) {
+        setEditUnitPrice(String(suggested));
+      }
+      setEditPartId(nextDrumPartId);
       setEditDescription(parsed?.description || bestDrum.drum.oilGrade);
       setEditRackId(makeOilDrumRackId(bestDrum.drum.id));
       return;
@@ -693,31 +748,44 @@ export function VehicleRegisterView({
               .filter((b) => b.partId === found.id && b.currentBalance > 0)
               .sort((a, b) => b.currentBalance - a.currentBalance);
             const bestRack = partBals[0];
+            const linkedDrums = findMatchingActiveDrumsForPart(found, lubricantDrums);
+            const linkedDrum =
+              linkedDrums.find((d) => d.remainingLitres > 0) ?? linkedDrums[0];
             if (bestRack) {
               next.rackId = bestRack.rackId;
             } else {
-              const linkedDrums = findMatchingActiveDrumsForPart(found, lubricantDrums);
-              const linkedDrum =
-                linkedDrums.find((d) => d.remainingLitres > 0) ?? linkedDrums[0];
               next.rackId = linkedDrum ? makeOilDrumRackId(linkedDrum.drum.id) : '';
-              if (
-                linkedDrum &&
-                (!r.unitPrice || r.unitPrice === '0') &&
-                linkedDrum.drum.unitRate > 0
-              ) {
-                next.unitPrice = String(linkedDrum.drum.unitRate);
-              }
+            }
+            const suggested = resolvePartSuggestedPrice(
+              found,
+              linkedDrum?.drum ?? null,
+              entries,
+              found.partNumber
+            );
+            const priceEmpty = !r.unitPrice.trim() || Number(r.unitPrice) === 0;
+            const switchedPart = Boolean(r.partId && r.partId !== found.id);
+            if (suggested > 0 && (priceEmpty || switchedPart)) {
+              next.unitPrice = String(suggested);
             }
           } else {
             const matchedDrums = findMatchingActiveDrums(updates.partNumberInput, lubricantDrums);
             const bestDrum =
               matchedDrums.find((m) => m.remainingLitres > 0) ?? matchedDrums[0];
             if (bestDrum) {
-              next.partId = bestDrum.drum.partId || bestDrum.drum.id;
+              const drumPartId = bestDrum.drum.partId || bestDrum.drum.id;
+              next.partId = drumPartId;
               next.description = bestDrum.drum.oilGrade;
               next.rackId = makeOilDrumRackId(bestDrum.drum.id);
-              if ((!r.unitPrice || r.unitPrice === '0') && bestDrum.drum.unitRate > 0) {
-                next.unitPrice = String(bestDrum.drum.unitRate);
+              const suggested = resolvePartSuggestedPrice(
+                null,
+                bestDrum.drum,
+                entries,
+                updates.partNumberInput
+              );
+              const priceEmpty = !r.unitPrice.trim() || Number(r.unitPrice) === 0;
+              const switchedPart = Boolean(r.partId && r.partId !== drumPartId);
+              if (suggested > 0 && (priceEmpty || switchedPart)) {
+                next.unitPrice = String(suggested);
               }
             } else {
               next.partId = '';
@@ -739,33 +807,54 @@ export function VehicleRegisterView({
     const linkedDrum = !bestRack
       ? findMatchingActiveDrumsForPart(part, lubricantDrums).find((d) => d.remainingLitres > 0)
       : undefined;
+    const suggested = resolvePartSuggestedPrice(
+      part,
+      linkedDrum?.drum ?? null,
+      entries,
+      part.partNumber
+    );
     setItemRows((prev) =>
       prev.map((r, i) => {
         if (i !== idx) return r;
+        const priceEmpty = !r.unitPrice.trim() || Number(r.unitPrice) === 0;
+        const switchedPart = Boolean(r.partId && r.partId !== part.id);
         return {
           ...r,
           partNumberInput: part.partNumber,
           partId: part.id,
           description: part.description,
           rackId: bestRack?.rackId ?? (linkedDrum ? makeOilDrumRackId(linkedDrum.drum.id) : ''),
+          unitPrice:
+            suggested > 0 && (priceEmpty || switchedPart)
+              ? String(suggested)
+              : r.unitPrice,
         };
       })
     );
   };
 
   const handleSelectDrumAutocomplete = (idx: number, match: DrumLookupMatch) => {
+    const drumPartId = match.drum.partId || match.drum.id;
+    const suggested = resolvePartSuggestedPrice(
+      null,
+      match.drum,
+      entries,
+      match.code || match.drum.containerId
+    );
     setItemRows((prev) =>
       prev.map((r, i) => {
         if (i !== idx) return r;
+        const priceEmpty = !r.unitPrice.trim() || Number(r.unitPrice) === 0;
+        const switchedPart = Boolean(r.partId && r.partId !== drumPartId);
         return {
           ...r,
           partNumberInput: match.code || match.drum.containerId,
-          partId: match.drum.partId || match.drum.id,
+          partId: drumPartId,
           description: match.drum.oilGrade,
           rackId: makeOilDrumRackId(match.drum.id),
           unitPrice:
-            (!r.unitPrice || r.unitPrice === '0') && match.drum.unitRate > 0
-              ? String(match.drum.unitRate)
+            suggested > 0 && (priceEmpty || switchedPart)
+              ? String(suggested)
               : r.unitPrice,
         };
       })
@@ -785,7 +874,11 @@ export function VehicleRegisterView({
         grandTotal += q * p;
       }
     }
-    return { filledCount, totalQty, grandTotal };
+    return {
+      filledCount,
+      totalQty: roundDisplayQty(totalQty),
+      grandTotal: roundDisplayMoney(grandTotal),
+    };
   }, [itemRows]);
 
   const handleSaveEntries = async (e: FormEvent) => {
@@ -1095,10 +1188,21 @@ export function VehicleRegisterView({
 
     const rows = Array.from(map.values())
       .sort((a, b) => b.month.localeCompare(a.month))
-      .map((r) => ({
-        ...r,
-        grandTotal: r.paid + r.warranty + r.amc + r.fms,
-      }));
+      .map((r) => {
+        const paidR = roundDisplayMoney(r.paid);
+        const warrantyR = roundDisplayMoney(r.warranty);
+        const amcR = roundDisplayMoney(r.amc);
+        const fmsR = roundDisplayMoney(r.fms);
+        return {
+          ...r,
+          totalQty: roundDisplayQty(r.totalQty),
+          paid: paidR,
+          warranty: warrantyR,
+          amc: amcR,
+          fms: fmsR,
+          grandTotal: roundDisplayMoney(paidR + warrantyR + amcR + fmsR),
+        };
+      });
 
     let totalQty = 0;
     let paid = 0;
@@ -1116,7 +1220,17 @@ export function VehicleRegisterView({
       grandTotal += r.grandTotal;
     }
 
-    return { rows, totals: { totalQty, paid, warranty, amc, fms, grandTotal } };
+    return {
+      rows,
+      totals: {
+        totalQty: roundDisplayQty(totalQty),
+        paid: roundDisplayMoney(paid),
+        warranty: roundDisplayMoney(warranty),
+        amc: roundDisplayMoney(amc),
+        fms: roundDisplayMoney(fms),
+        grandTotal: roundDisplayMoney(grandTotal),
+      },
+    };
   }, [entries]);
 
   // Financial Summary Data (financialSummary)
@@ -1134,8 +1248,19 @@ export function VehicleRegisterView({
       if (e.amcPrice > 0) amcAmt += e.quantity * e.amcPrice;
       if (e.fmsPrice > 0) fmsAmt += e.quantity * e.fmsPrice;
     }
-    const grandTotal = paidAmt + warrantyAmt + amcAmt + fmsAmt;
-    return { totalQty, paidAmt, warrantyAmt, amcAmt, fmsAmt, grandTotal };
+    const paidR = roundDisplayMoney(paidAmt);
+    const warrantyR = roundDisplayMoney(warrantyAmt);
+    const amcR = roundDisplayMoney(amcAmt);
+    const fmsR = roundDisplayMoney(fmsAmt);
+    const grandTotal = roundDisplayMoney(paidR + warrantyR + amcR + fmsR);
+    return {
+      totalQty: roundDisplayQty(totalQty),
+      paidAmt: paidR,
+      warrantyAmt: warrantyR,
+      amcAmt: amcR,
+      fmsAmt: fmsR,
+      grandTotal,
+    };
   }, [entries]);
 
   const uniqueVehicles = useMemo(
@@ -1160,8 +1285,19 @@ export function VehicleRegisterView({
       if (e.amcPrice > 0) amcAmt += e.quantity * e.amcPrice;
       if (e.fmsPrice > 0) fmsAmt += e.quantity * e.fmsPrice;
     }
-    const grandTotal = paidAmt + warrantyAmt + amcAmt + fmsAmt;
-    return { qty, paidAmt, warrantyAmt, amcAmt, fmsAmt, grandTotal };
+    const paidR = roundDisplayMoney(paidAmt);
+    const warrantyR = roundDisplayMoney(warrantyAmt);
+    const amcR = roundDisplayMoney(amcAmt);
+    const fmsR = roundDisplayMoney(fmsAmt);
+    const grandTotal = roundDisplayMoney(paidR + warrantyR + amcR + fmsR);
+    return {
+      qty: roundDisplayQty(qty),
+      paidAmt: paidR,
+      warrantyAmt: warrantyR,
+      amcAmt: amcR,
+      fmsAmt: fmsR,
+      grandTotal,
+    };
   }, [filteredEntries]);
 
   // Smart Monitoring Analytics computation (excludes transfers, deletes, reversals & duplicates)
@@ -2529,7 +2665,7 @@ export function VehicleRegisterView({
                           {r.month}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                          {r.totalQty}
+                          {formatDisplayQty(r.totalQty)}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-emerald-700 dark:text-emerald-400 font-medium">
                           {r.paid > 0 ? `₹${r.paid.toLocaleString()}` : '₹0'}
@@ -2552,7 +2688,7 @@ export function VehicleRegisterView({
                   <tfoot>
                     <tr className="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 font-bold text-slate-900 dark:text-slate-100 text-xs">
                       <td className="py-3.5 pl-4 pr-3 uppercase tracking-wider">{t('totalRowLabel')}:</td>
-                      <td className="py-3.5 px-3 text-right font-mono tabular-nums">{monthlySummary.totals.totalQty}</td>
+                      <td className="py-3.5 px-3 text-right font-mono tabular-nums">{formatDisplayQty(monthlySummary.totals.totalQty)}</td>
                       <td className="py-3.5 px-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                         ₹{monthlySummary.totals.paid.toLocaleString()}
                       </td>
@@ -2623,7 +2759,7 @@ export function VehicleRegisterView({
                 </p>
               </div>
               <div className="text-right font-mono tabular-nums text-xs opacity-90">
-                {t('totalPartsIssuedLabel')} {financialTotals.totalQty} {t('unitsAcrossPrefix')} {entries.length} {t('entriesWord')}
+                {t('totalPartsIssuedLabel')} {formatDisplayQty(financialTotals.totalQty)} {t('unitsAcrossPrefix')} {entries.length} {t('entriesWord')}
               </div>
             </div>
           </div>
@@ -2632,41 +2768,41 @@ export function VehicleRegisterView({
         /* All Records View (ledger) */
         <>
           {/* Summary KPI Cards */}
-          <div className="rs-reveal rs-stagger-2 grid grid-cols-2 sm:grid-cols-6 gap-4">
-            <div className="rs-card-interactive rounded-2xl p-4">
-              <p className="text-xs text-slate-500">{t('totalEntriesKpi')}</p>
-              <p className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                {filteredEntries.length}
+          <div className="rs-reveal rs-stagger-2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+            <div className="rs-card-interactive rounded-2xl p-4 min-w-0 overflow-hidden">
+              <p className="text-xs text-slate-500 truncate">{t('totalEntriesKpi')}</p>
+              <p className="mt-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 truncate" title={String(filteredEntries.length)}>
+                {filteredEntries.length.toLocaleString('en-IN')}
               </p>
             </div>
-            <div className="rs-card-interactive rounded-2xl p-4">
-              <p className="text-xs text-slate-500">{t('totalQty')}</p>
-              <p className="mt-1 text-xl font-mono font-bold tabular-nums text-blue-700 dark:text-blue-400">
-                {totals.qty}
+            <div className="rs-card-interactive rounded-2xl p-4 min-w-0 overflow-hidden">
+              <p className="text-xs text-slate-500 truncate">{t('totalQty')}</p>
+              <p className="mt-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-blue-700 dark:text-blue-400 truncate" title={formatDisplayQty(totals.qty)}>
+                {formatDisplayQty(totals.qty)}
               </p>
             </div>
-            <div className="rs-card-interactive rounded-2xl p-4">
-              <p className="text-xs text-slate-500">{t('paidAmountKpi')}</p>
-              <p className="mt-1 text-xl font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                ₹{totals.paidAmt.toLocaleString()}
+            <div className="rs-card-interactive rounded-2xl p-4 min-w-0 overflow-hidden">
+              <p className="text-xs text-slate-500 truncate">{t('paidAmountKpi')}</p>
+              <p className="mt-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400 truncate" title={formatDisplayMoney(totals.paidAmt)}>
+                {formatDisplayMoney(totals.paidAmt)}
               </p>
             </div>
-            <div className="rs-card-interactive rounded-2xl p-4">
-              <p className="text-xs text-slate-500">{t('warrantyAmountKpi')}</p>
-              <p className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                ₹{totals.warrantyAmt.toLocaleString()}
+            <div className="rs-card-interactive rounded-2xl p-4 min-w-0 overflow-hidden">
+              <p className="text-xs text-slate-500 truncate">{t('warrantyAmountKpi')}</p>
+              <p className="mt-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 truncate" title={formatDisplayMoney(totals.warrantyAmt)}>
+                {formatDisplayMoney(totals.warrantyAmt)}
               </p>
             </div>
-            <div className="rs-card-interactive rounded-2xl p-4">
-              <p className="text-xs text-slate-500">{t('amcFmsKpi')}</p>
-              <p className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                ₹{(totals.amcAmt + totals.fmsAmt).toLocaleString()}
+            <div className="rs-card-interactive rounded-2xl p-4 min-w-0 overflow-hidden">
+              <p className="text-xs text-slate-500 truncate">{t('amcFmsKpi')}</p>
+              <p className="mt-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 truncate" title={formatDisplayMoney(totals.amcAmt + totals.fmsAmt)}>
+                {formatDisplayMoney(totals.amcAmt + totals.fmsAmt)}
               </p>
             </div>
-            <div className="bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-2xl p-4 shadow-xs">
-              <p className="text-xs text-blue-700 dark:text-blue-400 font-semibold">{t('grandTotal')}</p>
-              <p className="mt-1 text-xl font-mono font-bold tabular-nums text-blue-900 dark:text-blue-200">
-                ₹{totals.grandTotal.toLocaleString()}
+            <div className="bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-2xl p-4 shadow-xs min-w-0 overflow-hidden">
+              <p className="text-xs text-blue-700 dark:text-blue-400 font-semibold truncate">{t('grandTotal')}</p>
+              <p className="mt-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-blue-900 dark:text-blue-200 truncate" title={formatDisplayMoney(totals.grandTotal)}>
+                {formatDisplayMoney(totals.grandTotal)}
               </p>
             </div>
           </div>
@@ -3285,16 +3421,33 @@ export function VehicleRegisterView({
               const matchedDrum = !found
                 ? findMatchingActiveDrums(scanned.partNumber, lubricantDrums)[0]?.drum
                 : undefined;
-              // Fill ONLY Part Number & Description (preserve Rack, Quantity, Category, Unit Price)
+              const resolvedId = found
+                ? found.id
+                : matchedDrum
+                  ? matchedDrum.partId || matchedDrum.id
+                  : '';
+              const suggested = resolvePartSuggestedPrice(
+                found,
+                matchedDrum,
+                entries,
+                scanned.partNumber
+              );
+              const priceEmpty = !row.unitPrice.trim() || Number(row.unitPrice) === 0;
+              const switchedPart = Boolean(row.partId && resolvedId && row.partId !== resolvedId);
+              // Fill Part Number, Description & saved Unit Price (preserve Rack, Quantity, Category)
               return {
                 ...row,
                 partNumberInput: scanned.partNumber,
-                partId: found ? found.id : matchedDrum ? matchedDrum.partId || matchedDrum.id : '',
+                partId: resolvedId,
                 description:
                   scanned.description ||
                   found?.description ||
                   matchedDrum?.oilGrade ||
                   row.description,
+                unitPrice:
+                  suggested > 0 && (priceEmpty || switchedPart)
+                    ? String(suggested)
+                    : row.unitPrice,
               };
             })
           );

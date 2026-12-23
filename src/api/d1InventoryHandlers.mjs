@@ -2314,6 +2314,16 @@ export async function handleMigrateLubricantDrumsRpc(db, actor, input) {
   return { migratedCount, skippedCount, rev };
 }
 
+function extractVehicleLinePrice(item) {
+  const raw =
+    Number(item?.paidPrice) ||
+    Number(item?.warrantyPrice) ||
+    Number(item?.amcPrice) ||
+    Number(item?.fmsPrice) ||
+    0;
+  return Number.isFinite(raw) ? Math.min(100_000_000, Math.max(0, raw)) : 0;
+}
+
 export async function handleSaveVehicleEntriesRpc(db, actor, input) {
   if (!isStoreOperatorRole(actor.role)) {
     throw new ApiRuleError(403, 'INVALID_INPUT', 'Store Operator permission required.');
@@ -2386,6 +2396,14 @@ export async function handleSaveVehicleEntriesRpc(db, actor, input) {
     const balStateMap = new Map();
     const drumStateMap = new Map();
     const createdPartsMap = new Map();
+    const partPriceUpdates = new Map();
+    for (const row of activeRows) {
+      if (row.kind !== 'PART') continue;
+      const linePrice = extractVehicleLinePrice(row.item);
+      if (linePrice > 0) {
+        partPriceUpdates.set(row.resolvedPartId, linePrice);
+      }
+    }
 
     // Load affected balances & drums
     for (const row of activeRows) {
@@ -2437,6 +2455,8 @@ export async function handleSaveVehicleEntriesRpc(db, actor, input) {
                       category: 'General',
                       unit: 'PCS',
                       partMinStock: 1,
+                      unitPrice: partPriceUpdates.get(row.resolvedPartId) ?? 0,
+                      sellingRate: partPriceUpdates.get(row.resolvedPartId) ?? 0,
                       createdBy: actor.uid,
                     },
                     createdAtIso: nowIso,
@@ -2511,12 +2531,9 @@ export async function handleSaveVehicleEntriesRpc(db, actor, input) {
         const cleanVehicleNo = sanitizeVehicleNumber(row.item.vehicleNumber);
         const cleanJobCardNo = sanitizeText(row.item.jobCardNumber, { maxLength: 50, uppercase: true });
         const issueType = row.item.issueType === 'OTC' ? 'OTC' : 'FLOOR';
-        const lineRate = Math.max(
-          0,
-          Number(row.item.paidPrice) || Number(row.item.warrantyPrice) || Number(row.item.amcPrice) || Number(row.item.fmsPrice) || 0
-        );
+        const lineRate = extractVehicleLinePrice(row.item);
         const drumForDispense =
-          Number(dState.drum.unitRate) <= 0 && lineRate > 0 ? { ...dState.drum, unitRate: lineRate } : dState.drum;
+          lineRate > 0 ? { ...dState.drum, unitRate: lineRate } : dState.drum;
         const nextDrum = dispenseFromDrumObj(drumForDispense, {
           id: row.dispenseLogId,
           quantityLitres: row.qty,
@@ -2525,7 +2542,10 @@ export async function handleSaveVehicleEntriesRpc(db, actor, input) {
           technicianRemarks: `Job Card [${issueType}]`,
           issuedBy: actor.displayName || actor.email || 'Operator',
         });
-        dState.drum = { ...nextDrum, unitRate: dState.drum.unitRate };
+        dState.drum = {
+          ...nextDrum,
+          unitRate: lineRate > 0 ? lineRate : dState.drum.unitRate,
+        };
         dState.changed = true;
         row.drumRackLocation = dState.drum.rackLocation;
       }
@@ -2600,6 +2620,37 @@ export async function handleSaveVehicleEntriesRpc(db, actor, input) {
           rev,
           data: normalized,
           createdAtIso: dState.rec.row.created_at_iso,
+          updatedAtIso: nowIso,
+        })
+      );
+    }
+
+    // Persist entered Job Card unit prices back onto existing part master records
+    for (const [partId, price] of partPriceUpdates.entries()) {
+      if (createdPartsMap.has(partId) || price <= 0) continue;
+      const partRec = await getRecord(db, 'parts', partId);
+      if (!partRec) continue;
+      const partOrg = String(partRec.row.workspace_id || partRec.data.organizationId || '');
+      if (partOrg !== orgId) continue;
+      const curUnit = Number(partRec.data.unitPrice) || 0;
+      const curSell = Number(partRec.data.sellingRate) || 0;
+      if (curUnit === price && curSell === price) continue;
+      stmts.push(
+        ...buildOptimisticUpdateRecordStmts(db, {
+          col: 'parts',
+          id: partId,
+          expectedVer: partRec.row.ver,
+          workspaceId: orgId,
+          ownerUid: partRec.row.owner_uid || actor.uid,
+          keyA: partRec.row.key_a || String(partRec.data.partNumber ?? ''),
+          keyB: partRec.row.key_b || String(partRec.data.barcode ?? ''),
+          rev,
+          data: {
+            ...partRec.data,
+            unitPrice: price,
+            sellingRate: price,
+          },
+          createdAtIso: partRec.row.created_at_iso,
           updatedAtIso: nowIso,
         })
       );
@@ -2869,6 +2920,16 @@ export async function handleUpdateVehicleEntryRpc(db, actor, input) {
       !oldDrumId && !nextDrumId && oldPartId === nextPartId && oldRackId === nextRackId
     );
     const sourceChanged = !(sameDrum || sameRackAndPart);
+    const nextPaidPrice = Math.max(0, Number(updates.paidPrice) || 0);
+    const nextWarrantyPrice = Math.max(0, Number(updates.warrantyPrice) || 0);
+    const nextAmcPrice = Math.max(0, Number(updates.amcPrice) || 0);
+    const nextFmsPrice = Math.max(0, Number(updates.fmsPrice) || 0);
+    const nextLinePrice = extractVehicleLinePrice({
+      paidPrice: nextPaidPrice,
+      warrantyPrice: nextWarrantyPrice,
+      amcPrice: nextAmcPrice,
+      fmsPrice: nextFmsPrice,
+    });
 
     const nowIso = new Date().toISOString();
     const rev = (await getOrgRev(db, orgId)) + 1;
@@ -2909,6 +2970,11 @@ export async function handleUpdateVehicleEntryRpc(db, actor, input) {
             if (!oldMovementId) {
               nextMovementId = makeOilDispenseMovementId(nextDispId);
             }
+          }
+          if (!nextDrum && nextLinePrice > 0 && (Number(drumRec.data.unitRate) || 0) !== nextLinePrice) {
+            nextDrum = { ...drumRec.data, unitRate: nextLinePrice };
+          } else if (nextDrum && nextLinePrice > 0) {
+            nextDrum = { ...nextDrum, unitRate: nextLinePrice };
           }
           if (nextDrum) {
             const normalized = normalizeDrumPayload(orgId, actor, nextDrum, oldDrumId);
@@ -3245,7 +3311,9 @@ export async function handleUpdateVehicleEntryRpc(db, actor, input) {
           technicianRemarks: drumRemarks,
           issuedBy: actor.displayName || actor.email || 'Operator',
         });
-        const normalizedNext = normalizeDrumPayload(orgId, actor, updatedNextDrum, nextDrumId);
+        const drumWithRate =
+          nextLinePrice > 0 ? { ...updatedNextDrum, unitRate: nextLinePrice } : updatedNextDrum;
+        const normalizedNext = normalizeDrumPayload(orgId, actor, drumWithRate, nextDrumId);
         nextRackCode = String(normalizedNext.rackLocation ?? 'OIL-BAY-1').slice(0, 40);
         nextMovementId = makeOilDispenseMovementId(newDispId);
         nextPartId = nextPartId || normalizedNext.partId || nextDrumId;
@@ -3352,6 +3420,37 @@ export async function handleUpdateVehicleEntryRpc(db, actor, input) {
       }
     }
 
+    // Persist edited Job Card unit price back onto the part master record
+    if (!nextDrumId && nextPartId && nextLinePrice > 0) {
+      const partRec = await getRecord(db, 'parts', nextPartId);
+      if (partRec) {
+        const partOrg = String(partRec.row.workspace_id || partRec.data.organizationId || '');
+        const curUnit = Number(partRec.data.unitPrice) || 0;
+        const curSell = Number(partRec.data.sellingRate) || 0;
+        if (partOrg === orgId && (curUnit !== nextLinePrice || curSell !== nextLinePrice)) {
+          stmts.push(
+            ...buildOptimisticUpdateRecordStmts(db, {
+              col: 'parts',
+              id: nextPartId,
+              expectedVer: partRec.row.ver,
+              workspaceId: orgId,
+              ownerUid: partRec.row.owner_uid || actor.uid,
+              keyA: partRec.row.key_a || String(partRec.data.partNumber ?? ''),
+              keyB: partRec.row.key_b || String(partRec.data.barcode ?? ''),
+              rev,
+              data: {
+                ...partRec.data,
+                unitPrice: nextLinePrice,
+                sellingRate: nextLinePrice,
+              },
+              createdAtIso: partRec.row.created_at_iso,
+              updatedAtIso: nowIso,
+            })
+          );
+        }
+      }
+    }
+
     const auditSummary = sourceChanged
       ? `Updated Job Card ${cleanedJobCard} (${cleanedVehicle}): ${oldPartNumber} (${oldQty} from ${oldRackCode || oldRackId}) -> ${nextPartNumber} (${nextQty} from ${nextRackCode || nextRackId})`
       : `Updated Job Card ${cleanedJobCard} (${cleanedVehicle}) part ${nextPartNumber}: qty ${oldQty} -> ${nextQty}`;
@@ -3379,10 +3478,10 @@ export async function handleUpdateVehicleEntryRpc(db, actor, input) {
           rackCode: nextRackCode.slice(0, 40),
           movementId: nextMovementId,
           quantity: nextQty,
-          paidPrice: Math.max(0, Number(updates.paidPrice) || 0),
-          warrantyPrice: Math.max(0, Number(updates.warrantyPrice) || 0),
-          amcPrice: Math.max(0, Number(updates.amcPrice) || 0),
-          fmsPrice: Math.max(0, Number(updates.fmsPrice) || 0),
+          paidPrice: nextPaidPrice,
+          warrantyPrice: nextWarrantyPrice,
+          amcPrice: nextAmcPrice,
+          fmsPrice: nextFmsPrice,
           remarks: nextRemarks,
         },
         createdAtIso: entryRec.row.created_at_iso,

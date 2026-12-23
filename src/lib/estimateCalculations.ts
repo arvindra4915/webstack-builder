@@ -868,6 +868,78 @@ export interface PartInventoryDetection {
  *
  * STOCK SAFETY: Pure read-only helper — never mutates inventory or balances.
  */
+/**
+ * Resolves the best default unit price / rate for a part or oil drum:
+ * 1. Saved catalog part `unitPrice` (preferred, edited by Inventory & Job Card saves)
+ * 2. Saved catalog part `sellingRate`
+ * 3. Most recent Job Card entry price for that partId or partNumber (tie-broken by updatedAt/createdAt)
+ * 4. Matched oil drum `unitRate`
+ */
+export function resolvePartSuggestedPrice(
+  matchedPart: Part | null | undefined,
+  matchedDrum: LubricantDrum | null | undefined,
+  vehicleEntries: readonly VehicleRegisterEntry[],
+  rawPartNumber = ''
+): number {
+  if (matchedPart) {
+    if (typeof matchedPart.unitPrice === 'number' && matchedPart.unitPrice > 0) {
+      return roundCurrency(matchedPart.unitPrice);
+    }
+    if (typeof matchedPart.sellingRate === 'number' && matchedPart.sellingRate > 0) {
+      return roundCurrency(matchedPart.sellingRate);
+    }
+  }
+  if (matchedDrum && matchedDrum.unitRate > 0 && !matchedPart) {
+    return roundCurrency(matchedDrum.unitRate);
+  }
+
+  const codeCandidates = new Set(
+    [
+      matchedPart?.partNumber,
+      matchedDrum?.partNumber,
+      matchedDrum?.containerId,
+      rawPartNumber,
+    ]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .map((v) => v.trim().toUpperCase())
+  );
+
+  const matchingEntries = [...vehicleEntries]
+    .filter((e) => {
+      const entryRate =
+        e.paidPrice || e.warrantyPrice || e.amcPrice || e.fmsPrice || 0;
+      if (entryRate <= 0) return false;
+      return (
+        Boolean(matchedPart && e.partId === matchedPart.id) ||
+        codeCandidates.has(e.partNumber.trim().toUpperCase())
+      );
+    })
+    .sort((a, b) => {
+      const byDate = (b.date ?? '').localeCompare(a.date ?? '');
+      if (byDate !== 0) return byDate;
+      const aTs = a.updatedAt || a.createdAt || '';
+      const bTs = b.updatedAt || b.createdAt || '';
+      return bTs.localeCompare(aTs);
+    });
+
+  const latestEntry = matchingEntries[0];
+  if (latestEntry) {
+    const candidateRate =
+      latestEntry.paidPrice ||
+      latestEntry.warrantyPrice ||
+      latestEntry.amcPrice ||
+      latestEntry.fmsPrice ||
+      0;
+    if (candidateRate > 0) {
+      return roundCurrency(candidateRate);
+    }
+  }
+  if (matchedDrum && matchedDrum.unitRate > 0) {
+    return roundCurrency(matchedDrum.unitRate);
+  }
+  return 0;
+}
+
 export function detectPartFromInventory(
   rawPartNumber: string,
   parts: Part[],
@@ -949,46 +1021,13 @@ export function detectPartFromInventory(
     rackSummary.reduce((sum, b) => sum + b.balance, 0).toFixed(2)
   );
 
-  // Retrieve latest selling rate if an existing rate field, drum rate, or recent Vehicle Register rate exists
-  let suggestedRate = 0;
-  if (matchedPart && typeof matchedPart.sellingRate === 'number' && matchedPart.sellingRate > 0) {
-    suggestedRate = roundCurrency(matchedPart.sellingRate);
-  } else if (matchedDrum && matchedDrum.unitRate > 0 && !matchedPart) {
-    suggestedRate = roundCurrency(matchedDrum.unitRate);
-  } else {
-    const codeCandidates = new Set(
-      [
-        matchedPart?.partNumber,
-        matchedDrum?.partNumber,
-        matchedDrum?.containerId,
-        rawPartNumber,
-      ]
-        .filter((v): v is string => Boolean(v && v.trim()))
-        .map((v) => v.trim().toUpperCase())
-    );
-    const latestEntry = [...vehicleEntries]
-      .filter(
-        (e) =>
-          (matchedPart && e.partId === matchedPart.id) ||
-          codeCandidates.has(e.partNumber.trim().toUpperCase())
-      )
-      .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))[0];
-
-    if (latestEntry) {
-      const candidateRate =
-        latestEntry.paidPrice ||
-        latestEntry.warrantyPrice ||
-        latestEntry.amcPrice ||
-        latestEntry.fmsPrice ||
-        0;
-      if (candidateRate > 0) {
-        suggestedRate = roundCurrency(candidateRate);
-      }
-    }
-    if (suggestedRate <= 0 && matchedDrum && matchedDrum.unitRate > 0) {
-      suggestedRate = roundCurrency(matchedDrum.unitRate);
-    }
-  }
+  // Retrieve latest selling rate prioritizing unitPrice, sellingRate, recent Job Card rate, or drum rate
+  const suggestedRate = resolvePartSuggestedPrice(
+    matchedPart,
+    matchedDrum,
+    vehicleEntries,
+    rawPartNumber
+  );
 
   return {
     matchedPart,

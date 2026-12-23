@@ -1,6 +1,6 @@
 import { readSheet } from 'read-excel-file/universal-single-thread';
-import writeXlsxFile from 'write-excel-file/universal';
-import type { Cell, Row } from 'write-excel-file/universal';
+import writeXlsxFile from 'write-excel-file/universal-single-thread';
+import type { Cell, Row } from 'write-excel-file/universal-single-thread';
 import {
   XlsError,
   cellToString,

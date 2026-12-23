@@ -95,37 +95,101 @@ function statusToExportText(balance: number, minStock: number): string {
   return 'In Stock';
 }
 
+function roundExportQty(value: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 1000) / 1000;
+}
+
+function getExportableOilDrums(lubricantDrums: readonly LubricantDrum[]): LubricantDrum[] {
+  return [...lubricantDrums]
+    .filter((d) => d.status === 'ACTIVE' || (Number(d.remainingLitres) || 0) > 0)
+    .sort((a, b) => {
+      if (a.status !== b.status) return a.status === 'ACTIVE' ? -1 : 1;
+      const byRack = (a.rackLocation || '').localeCompare(b.rackLocation || '');
+      if (byRack !== 0) return byRack;
+      return (a.containerId || '').localeCompare(b.containerId || '');
+    });
+}
+
+function buildOilInventoryRows(
+  lubricantDrums: readonly LubricantDrum[],
+  partMap: ReadonlyMap<string, Part>
+) {
+  return getExportableOilDrums(lubricantDrums).map((d) => {
+    const remaining = roundExportQty(Math.max(0, Number(d.remainingLitres) || 0));
+    const capacity = roundExportQty(Math.max(0, Number(d.capacityLitres) || 0));
+    const issued = roundExportQty(Math.max(0, Number(d.totalIssuedLitres) || 0));
+    const totalIn = roundExportQty(Math.max(capacity, remaining + issued));
+    const linkedMin = d.partId ? partMap.get(d.partId)?.partMinStock : undefined;
+    const minStock =
+      linkedMin && linkedMin > 0
+        ? roundExportQty(linkedMin)
+        : roundExportQty(Math.max(0, capacity * 0.1));
+    const unitLabel = d.unitLabel || 'LTR';
+    const partCode = (d.partNumber || d.containerId || 'OIL').trim();
+    const desc = `${d.oilGrade || 'Lubricant Oil'} (${d.containerId}, ${unitLabel})`;
+    return {
+      partNumber: partCode,
+      description: desc,
+      rackCode: d.rackLocation || 'OIL-BAY-1',
+      totalIn,
+      totalOut: issued,
+      currentBalance: remaining,
+      minStock,
+      rate: Math.max(0, Number(d.unitRate) || 0),
+      stockStatus: statusToExportText(remaining, minStock),
+    };
+  });
+}
+
 export function exportInventoryToExcel(
   balances: StockBalance[],
   parts: Part[],
-  filename = 'rackstock-inventory.xlsx'
+  filename = 'rackstock-inventory.xlsx',
+  lubricantDrums: readonly LubricantDrum[] = []
 ): void {
   const partMap = new Map(parts.map((p) => [p.id, p]));
 
-  const rows = balances.map((b) => {
+  const partRows = balances.map((b) => {
     const part = partMap.get(b.partId);
     const effectiveMin =
       b.rackMinStock > 0 ? b.rackMinStock : part?.partMinStock ?? 0;
+    const totalIn = roundExportQty(b.totalIn);
+    const totalOut = roundExportQty(b.totalOut);
+    const currentBalance = roundExportQty(b.currentBalance);
+    const minStock = roundExportQty(effectiveMin);
 
     return {
       'Part Number': sanitizeSpreadsheetCell(b.partNumber),
       'Part Description': sanitizeSpreadsheetCell(b.partDescription),
       'Rack Number': sanitizeSpreadsheetCell(b.rackCode),
-      'Total IN': b.totalIn,
-      'Total OUT': b.totalOut,
-      'Current Balance': b.currentBalance,
-      'Minimum Stock': effectiveMin,
-      'Stock Status': statusToExportText(b.currentBalance, effectiveMin),
+      'Total IN': totalIn,
+      'Total OUT': totalOut,
+      'Current Balance': currentBalance,
+      'Minimum Stock': minStock,
+      'Stock Status': statusToExportText(currentBalance, minStock),
     };
   });
+
+  const oilRows = buildOilInventoryRows(lubricantDrums, partMap).map((o) => ({
+    'Part Number': sanitizeSpreadsheetCell(o.partNumber),
+    'Part Description': sanitizeSpreadsheetCell(o.description),
+    'Rack Number': sanitizeSpreadsheetCell(o.rackCode),
+    'Total IN': o.totalIn,
+    'Total OUT': o.totalOut,
+    'Current Balance': o.currentBalance,
+    'Minimum Stock': o.minStock,
+    'Stock Status': o.stockStatus,
+  }));
 
   triggerXlsxDownload(
     [
       {
         name: 'RackStock Inventory',
         headers: EXCEL_EXPORT_COLUMNS,
-        rows,
-        colWidths: [18, 32, 14, 12, 12, 16, 15, 14],
+        rows: [...partRows, ...oilRows],
+        colWidths: [18, 34, 14, 12, 12, 16, 15, 14],
       },
     ],
     filename
@@ -814,28 +878,41 @@ export function exportReportsWorkbookToExcel(
     });
   }
 
-  // Sheet 5: Full Inventory Stock
-  const invRows = balances.map((b) => {
+  // Sheet 5: Full Inventory Stock (Parts + Oil Drums together)
+  const invPartRows = balances.map((b) => {
     const part = partMap.get(b.partId);
     const effectiveMin = b.rackMinStock > 0 ? b.rackMinStock : part?.partMinStock ?? 0;
     const rate = Number(part?.unitPrice ?? part?.sellingRate ?? 0) || 0;
+    const bal = roundExportQty(b.currentBalance);
     return {
       'Part Number': sanitizeSpreadsheetCell(b.partNumber),
       'Part Description': sanitizeSpreadsheetCell(b.partDescription),
       'Rack Number': sanitizeSpreadsheetCell(b.rackCode),
-      'Total IN': b.totalIn,
-      'Total OUT': b.totalOut,
-      'Current Balance': b.currentBalance,
-      'Minimum Stock': effectiveMin,
+      'Total IN': roundExportQty(b.totalIn),
+      'Total OUT': roundExportQty(b.totalOut),
+      'Current Balance': bal,
+      'Minimum Stock': roundExportQty(effectiveMin),
       'Unit Price (INR)': rate,
-      'Stock Value (INR)': Math.round(b.currentBalance * rate * 100) / 100,
-      'Stock Status': statusToExportText(b.currentBalance, effectiveMin),
+      'Stock Value (INR)': Math.round(bal * rate * 100) / 100,
+      'Stock Status': statusToExportText(bal, effectiveMin),
     };
   });
+  const invOilRows = buildOilInventoryRows(lubricantDrums, partMap).map((o) => ({
+    'Part Number': sanitizeSpreadsheetCell(o.partNumber),
+    'Part Description': sanitizeSpreadsheetCell(o.description),
+    'Rack Number': sanitizeSpreadsheetCell(o.rackCode),
+    'Total IN': o.totalIn,
+    'Total OUT': o.totalOut,
+    'Current Balance': o.currentBalance,
+    'Minimum Stock': o.minStock,
+    'Unit Price (INR)': o.rate,
+    'Stock Value (INR)': Math.round(o.currentBalance * o.rate * 100) / 100,
+    'Stock Status': o.stockStatus,
+  }));
   sheets.push({
     name: 'Inventory Stock',
-    rows: invRows,
-    colWidths: [18, 32, 14, 12, 12, 16, 15, 15, 16, 14],
+    rows: [...invPartRows, ...invOilRows],
+    colWidths: [18, 34, 14, 12, 12, 16, 15, 15, 16, 14],
   });
 
   triggerXlsxDownload(sheets, filename);
@@ -844,7 +921,8 @@ export function exportReportsWorkbookToExcel(
 export function exportInventoryToCsv(
   balances: StockBalance[],
   parts: Part[],
-  filename = 'rackstock-inventory.csv'
+  filename = 'rackstock-inventory.csv',
+  lubricantDrums: readonly LubricantDrum[] = []
 ): void {
   const partMap = new Map(parts.map((p) => [p.id, p]));
   const headers = [...EXCEL_EXPORT_COLUMNS];
@@ -853,15 +931,30 @@ export function exportInventoryToCsv(
   for (const b of balances) {
     const part = partMap.get(b.partId);
     const effectiveMin = b.rackMinStock > 0 ? b.rackMinStock : part?.partMinStock ?? 0;
+    const bal = roundExportQty(b.currentBalance);
     const rowValues = [
       `"${String(b.partNumber).replace(/"/g, '""')}"`,
       `"${String(b.partDescription).replace(/"/g, '""')}"`,
       `"${String(b.rackCode).replace(/"/g, '""')}"`,
-      b.totalIn,
-      b.totalOut,
-      b.currentBalance,
-      effectiveMin,
-      `"${statusToExportText(b.currentBalance, effectiveMin)}"`,
+      roundExportQty(b.totalIn),
+      roundExportQty(b.totalOut),
+      bal,
+      roundExportQty(effectiveMin),
+      `"${statusToExportText(bal, effectiveMin)}"`,
+    ];
+    csvRows.push(rowValues.join(','));
+  }
+
+  for (const o of buildOilInventoryRows(lubricantDrums, partMap)) {
+    const rowValues = [
+      `"${String(o.partNumber).replace(/"/g, '""')}"`,
+      `"${String(o.description).replace(/"/g, '""')}"`,
+      `"${String(o.rackCode).replace(/"/g, '""')}"`,
+      o.totalIn,
+      o.totalOut,
+      o.currentBalance,
+      o.minStock,
+      `"${o.stockStatus}"`,
     ];
     csvRows.push(rowValues.join(','));
   }

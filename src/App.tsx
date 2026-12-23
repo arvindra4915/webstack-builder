@@ -3981,6 +3981,7 @@ export default function App() {
             parts={parts}
             racks={racks}
             balances={activeBalances}
+            lubricantDrums={lubricantDrums}
             canOperate={effectiveCanOperate}
             saving={saving}
             onApplyReconciliation={handleApplyExcelReconciliation}

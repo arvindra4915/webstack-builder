@@ -25,10 +25,45 @@ interface ReportsViewProps {
 }
 
 function formatInr(amount: number, language: Language): string {
-  return `₹${amount.toLocaleString(language === 'hi' ? 'hi-IN' : 'en-IN', {
+  const rounded = Math.round((Number(amount) || 0) * 100) / 100;
+  return `₹${rounded.toLocaleString(language === 'hi' ? 'hi-IN' : 'en-IN', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
   })}`;
+}
+
+const CHART_MONTH_NAMES = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+function formatChartDateLabel(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((isoDate || '').trim());
+  if (!m) return isoDate;
+  const year = m[1];
+  const monthIdx = Math.max(0, Math.min(11, Number(m[2]) - 1));
+  const day = Number(m[3]);
+  return `${day}-${CHART_MONTH_NAMES[monthIdx]}-${year}`;
+}
+
+function computeNiceChartScale(rawMax: number): { max: number; ticks: number[] } {
+  const safeMax = rawMax > 0 ? rawMax * 1.12 : 100000;
+  const roughStep = safeMax / 5;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(roughStep)));
+  const fraction = roughStep / magnitude;
+  let niceFraction = 1;
+  if (fraction <= 1) niceFraction = 1;
+  else if (fraction <= 2) niceFraction = 2;
+  else if (fraction <= 2.5) niceFraction = 2.5;
+  else if (fraction <= 5) niceFraction = 5;
+  else niceFraction = 10;
+  const step = niceFraction * magnitude;
+  const max = Math.ceil(safeMax / step) * step;
+  const ticks: number[] = [];
+  for (let v = 0; v <= max + step * 0.001; v += step) {
+    ticks.push(Math.round(v));
+  }
+  return { max, ticks };
 }
 
 export function ReportsView({
@@ -231,11 +266,21 @@ export function ReportsView({
     const rows = Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
     let cumulativeGrandTotal = 0;
     return rows.map((r) => {
-      cumulativeGrandTotal += r.grandTotal;
-      const variance = r.grandTotal - dailyTarget;
-      const achievementPercent = dailyTarget > 0 ? Math.round((r.grandTotal / dailyTarget) * 100) : 0;
+      const paidR = Math.round(r.paid * 100) / 100;
+      const amcR = Math.round(r.amc * 100) / 100;
+      const warrantyR = Math.round(r.warranty * 100) / 100;
+      const fmsR = Math.round(r.fms * 100) / 100;
+      const grandTotalR = Math.round((paidR + amcR + warrantyR + fmsR) * 100) / 100;
+      cumulativeGrandTotal = Math.round((cumulativeGrandTotal + grandTotalR) * 100) / 100;
+      const variance = Math.round((grandTotalR - dailyTarget) * 100) / 100;
+      const achievementPercent = dailyTarget > 0 ? Math.round((grandTotalR / dailyTarget) * 100) : 0;
       return {
         ...r,
+        paid: paidR,
+        amc: amcR,
+        warranty: warrantyR,
+        fms: fmsR,
+        grandTotal: grandTotalR,
         cumulativeGrandTotal,
         variance,
         achievementPercent,
@@ -256,29 +301,37 @@ export function ReportsView({
       fms += r.fms;
       grandTotal += r.grandTotal;
     }
+    const paidR = Math.round(paid * 100) / 100;
+    const amcR = Math.round(amc * 100) / 100;
+    const warrantyR = Math.round(warranty * 100) / 100;
+    const fmsR = Math.round(fms * 100) / 100;
+    const grandTotalR = Math.round(grandTotal * 100) / 100;
     const daysCount = salesByDateRows.length;
     const totalTarget = daysCount * dailyTarget;
-    const overallAchievement = totalTarget > 0 ? Math.round((grandTotal / totalTarget) * 100) : 0;
+    const overallAchievement = totalTarget > 0 ? Math.round((grandTotalR / totalTarget) * 100) : 0;
     return {
-      paid,
-      amc,
-      warranty,
-      fms,
-      grandTotal,
+      paid: paidR,
+      amc: amcR,
+      warranty: warrantyR,
+      fms: fmsR,
+      grandTotal: grandTotalR,
       daysCount,
       totalTarget,
       overallAchievement,
     };
   }, [salesByDateRows, dailyTarget]);
 
-  // Max value for chart scaling
-  const maxChartValue = useMemo(() => {
-    let max = dailyTarget * 1.2;
+  // Nice Y-axis scale for grouped daily sales bar chart
+  const chartScale = useMemo(() => {
+    let max = dailyTarget;
     for (const r of salesByDateRows) {
       if (r.grandTotal > max) max = r.grandTotal;
       if (r.paid > max) max = r.paid;
+      if (r.amc > max) max = r.amc;
+      if (r.warranty > max) max = r.warranty;
+      if (r.fms > max) max = r.fms;
     }
-    return max || 100000;
+    return computeNiceChartScale(max);
   }, [salesByDateRows, dailyTarget]);
 
   return (
@@ -410,56 +463,184 @@ export function ReportsView({
             </div>
           </section>
 
-          {/* Visual Bar Chart & Target Comparison */}
+          {/* Grouped Daily Sales Bar Chart matching Excel clustered column layout */}
           <section className="rs-surface rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <BarChart3 className="w-5 h-5 text-blue-600" />
+                <BarChart3 className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
                 <span>{t('reportSalesOverview')}</span>
               </h2>
-              <div className="flex items-center gap-4 text-xs font-medium text-slate-600 dark:text-slate-400">
-                <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-blue-600 inline-block"></span> Grand Total</span>
-                <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-amber-500 inline-block"></span> Target ({formatInr(dailyTarget, language)})</span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-3 h-3 rounded-[2px] bg-[#1f2937] dark:bg-slate-300 inline-block" />
+                  <span>SUM of PAID</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-3 h-3 rounded-[2px] bg-[#ea580c] inline-block" />
+                  <span>SUM of AMC</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-3 h-3 rounded-[2px] bg-[#78350f] dark:bg-amber-600 inline-block" />
+                  <span>SUM of Warranty</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-3 h-3 rounded-[2px] bg-[#2563eb] inline-block" />
+                  <span>SUM of Fms</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-3 h-3 rounded-[2px] bg-[#166534] dark:bg-emerald-500 inline-block" />
+                  <span>GRAND TOTAL</span>
+                </span>
+                {dailyTarget > 0 && (
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-amber-700 dark:text-amber-400">
+                    <span className="w-4 border-t-2 border-dashed border-amber-500 inline-block" />
+                    <span>Target ({formatInr(dailyTarget, language)})</span>
+                  </span>
+                )}
               </div>
             </div>
 
             {salesByDateRows.length === 0 ? (
               <p className="py-12 text-center text-sm text-slate-500">No vehicle register sales entries recorded yet.</p>
             ) : (
-              <div className="space-y-3 pt-2">
-                <div className="h-64 flex items-end gap-2 sm:gap-4 overflow-x-auto pb-6 pt-4 px-2 border-b border-slate-200 dark:border-slate-800">
-                  {salesByDateRows.map((row) => {
-                    const heightPercent = Math.min(100, Math.max(8, Math.round((row.grandTotal / maxChartValue) * 100)));
-                    const targetHeightPercent = Math.min(100, Math.max(8, Math.round((dailyTarget / maxChartValue) * 100)));
-                    const isMet = row.grandTotal >= dailyTarget;
+              <div className="pt-2 flex gap-2">
+                {/* Fixed Y-axis tick labels */}
+                <div className="relative h-[280px] w-14 sm:w-16 shrink-0 select-none">
+                  {chartScale.ticks.map((tick) => {
+                    const pct = (tick / chartScale.max) * 100;
                     return (
-                      <div key={row.date} className="flex-1 min-w-[50px] flex flex-col items-center gap-2 h-full justify-end group relative">
-                        {/* Tooltip */}
-                        <div className="absolute -top-12 opacity-0 group-hover:opacity-150 transition-opacity bg-slate-900 text-white text-[10px] rounded px-2 py-1 pointer-events-none whitespace-nowrap z-10 font-mono">
-                          {row.date}: {formatInr(row.grandTotal, language)} ({row.achievementPercent}%)
-                        </div>
-
-                        <div className="w-full flex items-end justify-center gap-1 h-52 relative">
-                          {/* Target Line marker */}
-                          <div
-                            className="absolute w-full border-t border-dashed border-amber-500 z-0"
-                            style={{ bottom: `${targetHeightPercent}%` }}
-                            title={`Target: ${formatInr(dailyTarget, language)}`}
-                          />
-                          {/* Actual Bar */}
-                          <div
-                            className={`w-full max-w-[36px] rounded-t-lg transition-all duration-300 ${
-                              isMet ? 'bg-blue-600 hover:bg-blue-700' : 'bg-indigo-500 hover:bg-indigo-600'
-                            }`}
-                            style={{ height: `${heightPercent}%` }}
-                          />
-                        </div>
-                        <span className="text-[10px] font-mono text-slate-500 truncate max-w-full">
-                          {row.date.slice(5)}
-                        </span>
-                      </div>
+                      <span
+                        key={tick}
+                        className="absolute right-1 -translate-y-1/2 text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                        style={{ bottom: `${pct}%` }}
+                      >
+                        {tick.toLocaleString('en-IN')}
+                      </span>
                     );
                   })}
+                </div>
+
+                {/* Scrollable clustered columns plot area */}
+                <div className="flex-1 min-w-0 overflow-x-auto pb-2">
+                  <div
+                    className="relative"
+                    style={{ minWidth: `${Math.max(520, salesByDateRows.length * 72)}px` }}
+                  >
+                    {/* Plot region with horizontal gridlines */}
+                    <div className="relative h-[280px] border-l border-b border-slate-300 dark:border-slate-700">
+                      {/* Horizontal gridlines */}
+                      {chartScale.ticks.map((tick) => {
+                        const pct = (tick / chartScale.max) * 100;
+                        return (
+                          <div
+                            key={tick}
+                            className="absolute inset-x-0 border-t border-slate-200 dark:border-slate-800 pointer-events-none"
+                            style={{ bottom: `${pct}%` }}
+                          />
+                        );
+                      })}
+
+                      {/* Optional dashed daily target reference line */}
+                      {dailyTarget > 0 && dailyTarget <= chartScale.max && (
+                        <div
+                          className="absolute inset-x-0 border-t-2 border-dashed border-amber-500/80 pointer-events-none z-10"
+                          style={{ bottom: `${(dailyTarget / chartScale.max) * 100}%` }}
+                        />
+                      )}
+
+                      {/* Date-wise grouped bars */}
+                      <div className="relative z-10 flex h-full items-end justify-around px-2">
+                        {salesByDateRows.map((row, idx) => {
+                          const barPct = (val: number) =>
+                            val <= 0 ? 0 : Math.min(100, Math.max(1.2, (val / chartScale.max) * 100));
+                          const grandPct = barPct(row.grandTotal);
+                          const dateLabel = formatChartDateLabel(row.date);
+                          const grandRoundedLabel = Math.round(row.grandTotal).toLocaleString('en-IN');
+                          const tooltipAlignClass =
+                            idx === 0
+                              ? 'left-0'
+                              : idx === salesByDateRows.length - 1
+                                ? 'right-0'
+                                : 'left-1/2 -translate-x-1/2';
+
+                          return (
+                            <div
+                              key={row.date}
+                              className="group relative flex-1 min-w-[60px] max-w-[110px] h-full flex items-end justify-center px-1.5"
+                            >
+                              {/* Hover tooltip */}
+                              <div className={`absolute ${tooltipAlignClass} top-1 opacity-0 group-hover:opacity-100 transition-opacity bg-slate-900 dark:bg-slate-950 text-white text-[10px] leading-relaxed rounded-lg px-2.5 py-2 pointer-events-none whitespace-nowrap z-30 shadow-lg border border-slate-700 font-mono`}>
+                                <p className="font-bold text-emerald-300 border-b border-slate-700 pb-0.5 mb-1">
+                                  {dateLabel}
+                                </p>
+                                <p>PAID: {formatInr(row.paid, language)}</p>
+                                <p className="text-orange-300">AMC: {formatInr(row.amc, language)}</p>
+                                <p className="text-amber-300">Warranty: {formatInr(row.warranty, language)}</p>
+                                <p className="text-blue-300">FMS: {formatInr(row.fms, language)}</p>
+                                <p className="font-bold text-emerald-400 pt-0.5 mt-0.5 border-t border-slate-700">
+                                  Total: {formatInr(row.grandTotal, language)}
+                                  {dailyTarget > 0 ? ` (${row.achievementPercent}%)` : ''}
+                                </p>
+                              </div>
+
+                              {/* 5 clustered bars matching Excel screenshot */}
+                              <div className="relative h-full w-full flex items-end justify-center gap-[2px] sm:gap-[3px]">
+                                {/* PAID */}
+                                <div
+                                  className="w-[7px] sm:w-[9px] bg-[#1f2937] dark:bg-slate-300 rounded-t-[1px] transition-all group-hover:brightness-110"
+                                  style={{ height: `${barPct(row.paid)}%` }}
+                                />
+                                {/* AMC */}
+                                <div
+                                  className="w-[7px] sm:w-[9px] bg-[#ea580c] rounded-t-[1px] transition-all group-hover:brightness-110"
+                                  style={{ height: `${barPct(row.amc)}%` }}
+                                />
+                                {/* Warranty */}
+                                <div
+                                  className="w-[7px] sm:w-[9px] bg-[#78350f] dark:bg-amber-600 rounded-t-[1px] transition-all group-hover:brightness-110"
+                                  style={{ height: `${barPct(row.warranty)}%` }}
+                                />
+                                {/* FMS */}
+                                <div
+                                  className="w-[7px] sm:w-[9px] bg-[#2563eb] rounded-t-[1px] transition-all group-hover:brightness-110"
+                                  style={{ height: `${barPct(row.fms)}%` }}
+                                />
+                                {/* GRAND TOTAL with direct value label above bar */}
+                                <div className="relative h-full flex items-end">
+                                  {row.grandTotal > 0 && (
+                                    <span
+                                      className="absolute left-1/2 -translate-x-1/2 text-[9px] sm:text-[10px] font-mono font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap pointer-events-none select-none"
+                                      style={{ bottom: `calc(${Math.min(96, grandPct)}% + 3px)` }}
+                                    >
+                                      {grandRoundedLabel}
+                                    </span>
+                                  )}
+                                  <div
+                                    className="w-[8px] sm:w-[10px] bg-[#166534] dark:bg-emerald-500 rounded-t-[1px] transition-all group-hover:brightness-110"
+                                    style={{ height: `${grandPct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Angled X-axis date labels */}
+                    <div className="flex justify-around px-2 pt-2 h-16">
+                      {salesByDateRows.map((row) => (
+                        <div
+                          key={row.date}
+                          className="flex-1 min-w-[60px] max-w-[110px] flex justify-center items-start overflow-visible"
+                        >
+                          <span className="text-[10px] font-mono font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap origin-top-left -rotate-[38deg] translate-y-6 -translate-x-3 select-none">
+                            {formatChartDateLabel(row.date)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
