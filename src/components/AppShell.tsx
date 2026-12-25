@@ -202,7 +202,7 @@ export function AppShell({
     <div className="min-h-screen flex flex-col lg:flex-row rs-canvas-bg text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
       {desktopSidebarOpen && (
-        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 print:hidden">
+        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen lg:pb-[56px] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 print:hidden">
           {/* Brand Wordmark */}
           <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-200 dark:border-slate-800">
             <div className="w-8 h-8 rounded-lg rs-btn-primary text-white flex items-center justify-center shrink-0">
@@ -684,7 +684,7 @@ export function AppShell({
         )}
 
         {/* Content Viewport */}
-        <main className="flex-1 w-full px-3 sm:px-5 py-6 lg:py-8 pb-24 lg:pb-10 print:p-0">
+        <main className="flex-1 w-full px-3 sm:px-5 py-6 lg:py-8 pb-[calc(128px+env(safe-area-inset-bottom,0px))] lg:pb-[84px] print:p-0">
           {children}
         </main>
       </div>

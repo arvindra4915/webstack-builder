@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AppShell } from './components/AppShell.tsx';
+import { AdsterraBanner } from './components/AdsterraBanner.jsx';
 import { RS_EASE } from './components/MotionPrimitives.tsx';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import type { RegisterStorePayload } from './components/AuthScreen.tsx';
@@ -4327,7 +4328,7 @@ export default function App() {
             transition={{ duration: 0.15, ease: RS_EASE }}
             role="status"
             aria-live="polite"
-            className="fixed bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto sm:w-96 z-50"
+            className="fixed bottom-[calc(120px+env(safe-area-inset-bottom,0px))] lg:bottom-[68px] right-4 left-4 sm:left-auto sm:w-96 z-50"
           >
             <div
               className={`px-4 py-3.5 rounded-xl border flex items-center justify-between gap-3 text-sm font-medium ${
@@ -4360,6 +4361,8 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <AdsterraBanner />
     </>
   );
 }
