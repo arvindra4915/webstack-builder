@@ -58,7 +58,7 @@ export default {
     }
 
     if (url.pathname === '/sitemap.xml') {
-      return new Response(SITEMAP_XML, {
+      return new Response(request.method === 'HEAD' ? null : SITEMAP_XML, {
         status: 200,
         headers: {
           'Content-Type': 'application/xml; charset=utf-8',
@@ -68,8 +68,12 @@ export default {
       });
     }
 
+    if (url.pathname === '/sitemap.xml/') {
+      return new Response(null, { status: 404 });
+    }
+
     if (url.pathname === '/robots.txt') {
-      return new Response(ROBOTS_TXT, {
+      return new Response(request.method === 'HEAD' ? null : ROBOTS_TXT, {
         status: 200,
         headers: {
           'Content-Type': 'text/plain; charset=utf-8',
@@ -80,7 +84,7 @@ export default {
     }
 
     if (url.pathname === '/llms.txt') {
-      return new Response(LLMS_TXT, {
+      return new Response(request.method === 'HEAD' ? null : LLMS_TXT, {
         status: 200,
         headers: {
           'Content-Type': 'text/plain; charset=utf-8',
@@ -90,7 +94,17 @@ export default {
       });
     }
 
-    const assetResponse = await env.ASSETS.fetch(request);
+    // With html_handling: "none", map "/" directly to "/index.html" so both "/" and "/index.html"
+    // return HTTP 200 without Cloudflare's automatic 307 redirect.
+    const assetRequest =
+      url.pathname === '/' || url.pathname === '/index.html'
+        ? new Request(new URL('/index.html', url.origin), {
+            method: request.method,
+            headers: request.headers,
+          })
+        : request;
+
+    const assetResponse = await env.ASSETS.fetch(assetRequest);
     const contentType = assetResponse.headers.get('content-type') || '';
     const isNoCacheEntry =
       url.pathname === '/' ||
@@ -105,7 +119,11 @@ export default {
       headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
       headers.set('Pragma', 'no-cache');
       headers.set('X-Content-Type-Options', 'nosniff');
-      return new Response(assetResponse.body, {
+      const hasNullBody =
+        request.method === 'HEAD' ||
+        assetResponse.status === 204 ||
+        assetResponse.status === 304;
+      return new Response(hasNullBody ? null : assetResponse.body, {
         status: assetResponse.status,
         statusText: assetResponse.statusText,
         headers,
