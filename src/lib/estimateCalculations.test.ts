@@ -835,17 +835,17 @@ test('9. Print HTML and A4 PDF render exact per-component GST totals, non-taxabl
     grandTotal: 4304,
   });
 
-  // Print HTML verification (unified 7-column table, clean GST summary, no Amount in Words)
+  // Print HTML verification (unified 7-column parts table, 4-column charges summary with GRAND TOTAL, no redundant Tax Summary box, no Amount in Words)
   const html = buildEstimatePrintableHtml(componentEst, branding);
   assert.match(html, /Parts Total/i);
-  assert.match(html, /Non-Taxable Amount/i);
-  assert.match(html, /₹1,000\.00/);
-  assert.match(html, /₹2,800\.00/);
-  assert.match(html, /CGST @ 9%/);
-  assert.match(html, /SGST @ 9%/);
-  assert.match(html, /₹252\.00/);
+  assert.match(html, /Laptop Charges \(GST 18%\)/);
+  assert.match(html, /Labour Charges \(GST 18%\)/);
+  assert.match(html, /GST Amount/);
+  assert.match(html, /₹3,800\.00/);
   assert.match(html, /₹504\.00/);
   assert.match(html, /₹4,304\.00/);
+  assert.match(html, /class="full-panels"/);
+  assert.doesNotMatch(html, /Tax Summary &amp; Total/i);
   assert.doesNotMatch(html, /Amount in Words/i);
   assert.doesNotMatch(html, /RackStock/i);
 
