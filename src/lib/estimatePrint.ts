@@ -140,11 +140,33 @@ export interface EstimatePdfItemRow {
   lineTotal: number;
 }
 
+export interface EstimatePdfChargeRow {
+  label: string;
+  amount: number;
+  gstAmount: number;
+  total: number;
+  amountValue: string;
+  gstValue: string;
+  totalValue: string;
+  bold?: boolean;
+}
+
 export interface EstimatePdfBreakdown {
   isComponentMode: boolean;
   hasAnyPartDiscount: boolean;
   showSummaryGstColumn: boolean;
   items: EstimatePdfItemRow[];
+  chargeRows: EstimatePdfChargeRow[];
+  chargesSubtotal: {
+    amount: number;
+    gstAmount: number;
+    total: number;
+    amountValue: string;
+    gstValue: string;
+    totalValue: string;
+    label: string;
+  };
+  taxRows: EstimatePdfSummaryRow[];
   summaryRows: EstimatePdfSummaryRow[];
   componentBreakdown: ReturnType<typeof getEstimateDisplaySummary>['componentBreakdown'];
   rateBreakdown: ReturnType<typeof getEstimateDisplaySummary>['rateBreakdown'];
@@ -375,19 +397,53 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
       .filter((c) => c.category === 'PART')
       .reduce((acc, c) => acc + c.gstAmount, 0)
   );
-  const laptopGst =
+  const laptopGst = roundCurrency(
     summary.componentBreakdown.find((c) => c.category === 'COMPUTER')?.gstAmount ??
-    estimate.computerGstAmount ??
-    0;
-  const labourGst =
+      estimate.computerGstAmount ??
+      0
+  );
+  const labourGst = roundCurrency(
     summary.componentBreakdown.find((c) => c.category === 'LABOUR')?.gstAmount ??
-    estimate.labourGstAmount ??
-    0;
+      estimate.labourGstAmount ??
+      0
+  );
   const otherGstTotal = roundCurrency(
     summary.componentBreakdown
       .filter((c) => c.category === 'OTHER')
       .reduce((acc, c) => acc + c.gstAmount, 0)
   );
+
+  const chargeTag = (enabled?: boolean, rate?: number): string => {
+    if (!summary.isComponentMode) return '';
+    if (enabled && (rate ?? 0) > 0) return ` (GST ${formatRateLabel(rate ?? 0)})`;
+    return '';
+  };
+
+  const makeChargeRow = (
+    label: string,
+    amount: number,
+    gstAmount: number,
+    bold?: boolean
+  ): EstimatePdfChargeRow => {
+    const safeAmt = roundCurrency(amount);
+    const safeGst = roundCurrency(gstAmount);
+    const safeTotal = roundCurrency(safeAmt + safeGst);
+    return {
+      label,
+      amount: safeAmt,
+      gstAmount: safeGst,
+      total: safeTotal,
+      amountValue: formatPdfInr(safeAmt),
+      gstValue: formatPdfInr(safeGst),
+      totalValue: formatPdfInr(safeTotal),
+      bold,
+    };
+  };
+
+  // Dedicated itemized Charges rows — every cell populated, zero blank boxes
+  const chargeRows: EstimatePdfChargeRow[] = [
+    makeChargeRow('Parts Total', estimate.partsSubtotal, partsGstTotal, true),
+  ];
 
   const summaryRows: EstimatePdfSummaryRow[] = [
     {
@@ -405,22 +461,20 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
     });
   }
 
-  const chargeTag = (enabled?: boolean, rate?: number): string => {
-    if (!summary.isComponentMode) return '';
-    if (enabled && (rate ?? 0) > 0) return ` (GST ${formatRateLabel(rate ?? 0)})`;
-    return '';
-  };
-
   if (estimate.computerCharges > 0) {
+    const label = `Laptop Charges${chargeTag(estimate.computerGstEnabled, estimate.computerGstRate)}`;
+    chargeRows.push(makeChargeRow(label, estimate.computerCharges, laptopGst));
     summaryRows.push({
-      label: `Laptop Charges${chargeTag(estimate.computerGstEnabled, estimate.computerGstRate)}`,
+      label,
       value: formatPdfInr(estimate.computerCharges),
       ...(showSummaryGstColumn ? { gstValue: formatPdfInr(laptopGst) } : {}),
     });
   }
   if (estimate.labourCharges > 0) {
+    const label = `Labour Charges${chargeTag(estimate.labourGstEnabled, estimate.labourGstRate)}`;
+    chargeRows.push(makeChargeRow(label, estimate.labourCharges, labourGst));
     summaryRows.push({
-      label: `Labour Charges${chargeTag(estimate.labourGstEnabled, estimate.labourGstRate)}`,
+      label,
       value: formatPdfInr(estimate.labourCharges),
       ...(showSummaryGstColumn ? { gstValue: formatPdfInr(labourGst) } : {}),
     });
@@ -429,46 +483,82 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
     estimate.manualCharges.forEach((mc, idx) => {
       if (mc.amount > 0 || mc.label.trim()) {
         const mcKey = mc.id || `charge_manual_${idx}`;
-        const mcGst =
+        const mcGst = roundCurrency(
           summary.componentBreakdown.find((c) => c.category === 'OTHER' && c.key === mcKey)
             ?.gstAmount ??
-          mc.gstAmount ??
-          0;
+            mc.gstAmount ??
+            0
+        );
+        const label = `${mc.label.trim() || otherLabel}${chargeTag(mc.gstEnabled, mc.gstRate)}`;
+        chargeRows.push(makeChargeRow(label, mc.amount, mcGst));
         summaryRows.push({
-          label: `${mc.label.trim() || otherLabel}${chargeTag(mc.gstEnabled, mc.gstRate)}`,
+          label,
           value: formatPdfInr(mc.amount),
           ...(showSummaryGstColumn ? { gstValue: formatPdfInr(mcGst) } : {}),
         });
       }
     });
   } else if (estimate.otherCharges > 0) {
+    const gstAmt = roundCurrency(otherGstTotal || estimate.otherGstAmount || 0);
+    const label = `${otherLabel}${chargeTag(estimate.otherGstEnabled, estimate.otherGstRate)}`;
+    chargeRows.push(makeChargeRow(label, estimate.otherCharges, gstAmt));
     summaryRows.push({
-      label: `${otherLabel}${chargeTag(estimate.otherGstEnabled, estimate.otherGstRate)}`,
+      label,
       value: formatPdfInr(estimate.otherCharges),
-      ...(showSummaryGstColumn
-        ? { gstValue: formatPdfInr(otherGstTotal || estimate.otherGstAmount || 0) }
-        : {}),
+      ...(showSummaryGstColumn ? { gstValue: formatPdfInr(gstAmt) } : {}),
+    });
+  }
+
+  const totalChargeBase = roundCurrency(chargeRows.reduce((acc, r) => acc + r.amount, 0));
+  const totalChargeGst = roundCurrency(chargeRows.reduce((acc, r) => acc + r.gstAmount, 0));
+  const totalChargeWithGst = roundCurrency(totalChargeBase + totalChargeGst);
+  const chargesSubtotal = {
+    amount: totalChargeBase,
+    gstAmount: totalChargeGst,
+    total: totalChargeWithGst,
+    amountValue: formatPdfInr(totalChargeBase),
+    gstValue: formatPdfInr(totalChargeGst),
+    totalValue: formatPdfInr(totalChargeWithGst),
+    label: hasAnyDiscount ? 'Subtotal (Before Discount)' : 'Subtotal (Parts & Charges)',
+  };
+
+  // Dedicated 2-column Tax & Final Total rows — zero blank cells
+  const taxRows: EstimatePdfSummaryRow[] = [];
+  if (partsDiscountTotal > 0) {
+    taxRows.push({
+      label: 'Parts Discount',
+      value: `- ${formatPdfInr(partsDiscountTotal)}`,
     });
   }
   if (estimate.discountAmount > 0) {
-    summaryRows.push({
+    const row: EstimatePdfSummaryRow = {
       label: 'Discount',
       value: `- ${formatPdfInr(estimate.discountAmount)}`,
-    });
+    };
+    taxRows.push(row);
+    summaryRows.push(row);
   }
   if (hasAnyDiscount) {
-    summaryRows.push({
+    const row: EstimatePdfSummaryRow = {
       label: 'Net Subtotal',
       value: formatPdfInr(summary.netSubtotal),
       bold: true,
       dividerBefore: true,
-    });
+    };
+    taxRows.push(row);
+    summaryRows.push(row);
   }
 
   if (summary.isComponentMode) {
     const hasAnyTax = summary.gstAmount > 0 || summary.rateBreakdown.length > 0;
     if (hasAnyTax) {
       if (summary.nonTaxableAmount > 0) {
+        taxRows.push({
+          label: 'Non-Taxable Amount',
+          value: formatPdfInr(summary.nonTaxableAmount),
+          muted: true,
+          dividerBefore: hasAnyDiscount,
+        });
         summaryRows.push({
           label: 'Non-Taxable Amount',
           value: formatPdfInr(summary.nonTaxableAmount),
@@ -477,6 +567,12 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
           dividerBefore: !hasAnyDiscount,
         });
       }
+      taxRows.push({
+        label: 'Taxable Amount',
+        value: formatPdfInr(summary.taxableAmount),
+        bold: true,
+        dividerBefore: summary.nonTaxableAmount === 0 && hasAnyDiscount,
+      });
       summaryRows.push({
         label: 'Taxable Amount',
         value: formatPdfInr(summary.taxableAmount),
@@ -487,72 +583,91 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
 
       for (const slab of summary.rateBreakdown) {
         if (estimate.gstType === 'INTER_STATE') {
-          summaryRows.push({
+          const row: EstimatePdfSummaryRow = {
             label: `IGST @ ${formatRateLabel(slab.gstRate)}`,
             value: formatPdfInr(slab.igstAmount),
-          });
+          };
+          taxRows.push(row);
+          summaryRows.push(row);
         } else {
           const half = Number((slab.gstRate / 2).toFixed(2));
-          summaryRows.push({
+          const cgstRow: EstimatePdfSummaryRow = {
             label: `CGST @ ${formatRateLabel(half)}`,
             value: formatPdfInr(slab.cgstAmount),
-          });
-          summaryRows.push({
+          };
+          const sgstRow: EstimatePdfSummaryRow = {
             label: `SGST @ ${formatRateLabel(half)}`,
             value: formatPdfInr(slab.sgstAmount),
-          });
+          };
+          taxRows.push(cgstRow, sgstRow);
+          summaryRows.push(cgstRow, sgstRow);
         }
       }
 
-      summaryRows.push({
+      const totalGstRow: EstimatePdfSummaryRow = {
         label: 'Total GST',
         value: formatPdfInr(summary.gstAmount),
         bold: true,
-      });
+      };
+      taxRows.push(totalGstRow);
+      summaryRows.push(totalGstRow);
     }
   } else if (estimate.gstEnabled && summary.gstAmount > 0) {
     // Legacy saved Estimate — preserve exact stored tax values untouched
-    summaryRows.push({
+    const taxableRow: EstimatePdfSummaryRow = {
       label: 'Taxable Amount',
       value: formatPdfInr(summary.taxableAmount),
       bold: true,
       dividerBefore: !hasAnyDiscount,
-    });
+    };
+    taxRows.push(taxableRow);
+    summaryRows.push(taxableRow);
     if (estimate.gstType === 'INTER_STATE') {
-      summaryRows.push({
+      const igstRow: EstimatePdfSummaryRow = {
         label: `IGST @ ${formatRateLabel(estimate.gstRate)}`,
         value: formatPdfInr(summary.igstAmount),
-      });
+      };
+      taxRows.push(igstRow);
+      summaryRows.push(igstRow);
     } else {
       const half = Number((estimate.gstRate / 2).toFixed(2));
-      summaryRows.push({
+      const cgstRow: EstimatePdfSummaryRow = {
         label: `CGST @ ${formatRateLabel(half)}`,
         value: formatPdfInr(summary.cgstAmount),
-      });
-      summaryRows.push({
+      };
+      const sgstRow: EstimatePdfSummaryRow = {
         label: `SGST @ ${formatRateLabel(half)}`,
         value: formatPdfInr(summary.sgstAmount),
-      });
+      };
+      taxRows.push(cgstRow, sgstRow);
+      summaryRows.push(cgstRow, sgstRow);
     }
-    summaryRows.push({
+    const totalGstRow: EstimatePdfSummaryRow = {
       label: 'Total GST',
       value: formatPdfInr(summary.gstAmount),
       bold: true,
-    });
+    };
+    taxRows.push(totalGstRow);
+    summaryRows.push(totalGstRow);
   }
 
-  summaryRows.push({
+  const grandRow: EstimatePdfSummaryRow = {
     label: 'GRAND TOTAL',
     value: formatPdfInr(summary.grandTotal),
     bold: true,
     grand: true,
-  });
+  };
+  taxRows.push(grandRow);
+  summaryRows.push(grandRow);
 
   return {
     isComponentMode: summary.isComponentMode,
     hasAnyPartDiscount,
     showSummaryGstColumn,
     items,
+    chargeRows,
+    chargesSubtotal,
+    taxRows,
     summaryRows,
     componentBreakdown: summary.componentBreakdown,
     rateBreakdown: summary.rateBreakdown,
@@ -646,19 +761,31 @@ export function buildEstimatePrintableHtml(
 
   const showSummaryGstCol = breakdown.showSummaryGstColumn;
 
-  const summaryRowsHtml = breakdown.summaryRows
+  const localizeSubtotalLabel = (rawLabel: string): string => {
+    if (!isHi) return rawLabel;
+    if (rawLabel === 'Subtotal (Before Discount)') return 'उप-योग (छूट से पहले)';
+    return 'उप-योग (पार्ट्स एवं शुल्क)';
+  };
+
+  const chargeRowsHtml = breakdown.chargeRows
+    .map((row) => {
+      const amtHtml = escapeHtml(row.amountValue.replace(/^Rs\.\s*/, '₹'));
+      const gstHtml = escapeHtml(row.gstValue.replace(/^Rs\.\s*/, '₹'));
+      const totHtml = escapeHtml(row.totalValue.replace(/^Rs\.\s*/, '₹'));
+      const localizedLabel = localizeSummaryLabel(row.label);
+      return `<tr class="${row.bold ? 'bold-row' : ''}"><td>${escapeHtml(localizedLabel)}</td><td class="num mono">${amtHtml}</td>${showSummaryGstCol ? `<td class="num mono">${gstHtml}</td><td class="num mono bold-cell">${totHtml}</td>` : ''}</tr>`;
+    })
+    .join('');
+
+  const chargeSubtotalHtml = showSummaryGstCol
+    ? `<tr class="subtotal-row"><td>${escapeHtml(localizeSubtotalLabel(breakdown.chargesSubtotal.label))}</td><td class="num mono">${escapeHtml(breakdown.chargesSubtotal.amountValue.replace(/^Rs\.\s*/, '₹'))}</td><td class="num mono">${escapeHtml(breakdown.chargesSubtotal.gstValue.replace(/^Rs\.\s*/, '₹'))}</td><td class="num mono">${escapeHtml(breakdown.chargesSubtotal.totalValue.replace(/^Rs\.\s*/, '₹'))}</td></tr>`
+    : `<tr class="subtotal-row"><td>${escapeHtml(localizeSubtotalLabel(breakdown.chargesSubtotal.label))}</td><td class="num mono">${escapeHtml(breakdown.chargesSubtotal.amountValue.replace(/^Rs\.\s*/, '₹'))}</td></tr>`;
+
+  const taxBodyRowsHtml = breakdown.taxRows
+    .filter((row) => !row.grand)
     .map((row) => {
       const valHtml = escapeHtml(row.value.replace(/^Rs\.\s*/, '₹'));
-      const gstCellContent =
-        row.gstValue && row.gstValue !== '-'
-          ? escapeHtml(row.gstValue.replace(/^Rs\.\s*/, '₹'))
-          : row.gstValue === '-'
-            ? '—'
-            : '';
       const localizedLabel = localizeSummaryLabel(row.label);
-      if (row.grand) {
-        return `<tr class="grand"><td>${escapeHtml(localizedLabel)}</td><td class="num mono"${showSummaryGstCol ? ' colspan="2"' : ''}>${valHtml}</td></tr>`;
-      }
       const cls = [
         row.dividerBefore ? 'divider-top' : '',
         row.muted ? 'muted-row' : '',
@@ -666,9 +793,14 @@ export function buildEstimatePrintableHtml(
       ]
         .filter(Boolean)
         .join(' ');
-      return `<tr class="${cls}"><td>${escapeHtml(localizedLabel)}</td><td class="num mono">${valHtml}</td>${showSummaryGstCol ? `<td class="num gst-col mono">${gstCellContent}</td>` : ''}</tr>`;
+      return `<tr class="${cls}"><td>${escapeHtml(localizedLabel)}</td><td class="num mono">${valHtml}</td></tr>`;
     })
     .join('');
+
+  const grandTaxRowObj = breakdown.taxRows.find((row) => row.grand);
+  const taxGrandHtml = grandTaxRowObj
+    ? `<table class="tax-table tax-grand-bar"><tbody><tr class="grand"><td>${escapeHtml(localizeSummaryLabel(grandTaxRowObj.label))}</td><td class="num mono">${escapeHtml(grandTaxRowObj.value.replace(/^Rs\.\s*/, '₹'))}</td></tr></tbody></table>`
+    : '';
 
   const termsLines = effectiveTerms
     .split('\n')
@@ -688,16 +820,20 @@ export function buildEstimatePrintableHtml(
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${pageTitle}</title>
   <style>
-    @page { size: A4 portrait; margin: 12mm; }
-    * { box-sizing: border-box; }
+    @page { size: A4 portrait; margin: 10mm; }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
     body {
       margin: 0;
-      padding: 18px;
+      padding: 14px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       color: #0f172a;
       background: #ffffff;
-      font-size: 11.5px;
-      line-height: 1.45;
+      font-size: 11px;
+      line-height: 1.4;
     }
     .sheet {
       max-width: 794px;
@@ -707,20 +843,20 @@ export function buildEstimatePrintableHtml(
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 18px;
-      padding-bottom: 12px;
+      gap: 16px;
+      padding-bottom: 10px;
       border-bottom: 2px solid #0f172a;
     }
     .brand-wrap {
       display: flex;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
       flex: 1;
       min-width: 0;
     }
     .brand-logo {
-      max-width: 96px;
-      max-height: 52px;
+      max-width: 92px;
+      max-height: 50px;
       width: auto;
       height: auto;
       object-fit: contain;
@@ -729,15 +865,15 @@ export function buildEstimatePrintableHtml(
     }
     .brand-text h1 {
       margin: 0;
-      font-size: 18px;
+      font-size: 17px;
       font-weight: 800;
       color: #0f172a;
       letter-spacing: -0.01em;
       line-height: 1.2;
     }
     .brand-line {
-      margin-top: 3px;
-      font-size: 10.5px;
+      margin-top: 2px;
+      font-size: 10px;
       color: #334155;
       white-space: pre-line;
     }
@@ -747,7 +883,7 @@ export function buildEstimatePrintableHtml(
       min-width: 175px;
     }
     .doc-title {
-      font-size: 17px;
+      font-size: 16px;
       font-weight: 800;
       color: #0f172a;
       letter-spacing: 0.12em;
@@ -755,14 +891,14 @@ export function buildEstimatePrintableHtml(
       line-height: 1.15;
     }
     .meta-table {
-      margin-top: 6px;
+      margin-top: 5px;
       margin-left: auto;
       border-collapse: collapse;
     }
     .meta-table td {
       border: none;
-      padding: 1.5px 0 1.5px 10px;
-      font-size: 10.5px;
+      padding: 1px 0 1px 10px;
+      font-size: 10px;
     }
     .meta-table td:first-child {
       color: #64748b;
@@ -777,53 +913,56 @@ export function buildEstimatePrintableHtml(
     .info-bar {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      border: 1px solid #cbd5e1;
-      margin-top: 12px;
+      border: 1px solid #94a3b8;
+      margin-top: 10px;
       background: #f8fafc;
     }
     .info-cell {
-      padding: 9px 12px;
+      padding: 7px 10px;
     }
     .info-cell + .info-cell {
-      border-left: 1px solid #cbd5e1;
+      border-left: 1px solid #94a3b8;
     }
     .info-label {
-      font-size: 9px;
+      font-size: 8.5px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.08em;
-      color: #64748b;
+      color: #475569;
     }
     .info-val {
-      margin-top: 3px;
-      font-size: 12.5px;
+      margin-top: 2px;
+      font-size: 12px;
       font-weight: 700;
       color: #0f172a;
     }
     .info-sub {
-      margin-top: 2px;
-      font-size: 10.5px;
+      margin-top: 1px;
+      font-size: 10px;
       color: #334155;
     }
     table.parts-table {
       width: 100%;
       border-collapse: collapse;
-      margin-top: 12px;
+      margin-top: 10px;
     }
     table.parts-table th,
     table.parts-table td {
-      border: 1px solid #cbd5e1;
-      padding: 6px 7px;
+      border: 1px solid #94a3b8;
+      padding: 5.5px 7px;
       vertical-align: top;
     }
     table.parts-table th {
-      background: #0f172a;
-      color: #ffffff;
-      font-size: 9.5px;
-      font-weight: 700;
+      background: #f1f5f9;
+      color: #0f172a;
+      font-size: 8.8px;
+      font-weight: 800;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.04em;
       text-align: left;
+      white-space: nowrap;
+      border-top: 1.5px solid #0f172a;
+      border-bottom: 1.5px solid #0f172a;
     }
     table.parts-table tbody tr:nth-child(even) {
       background: #f8fafc;
@@ -833,139 +972,199 @@ export function buildEstimatePrintableHtml(
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     .bold { font-weight: 700; }
     .muted { color: #64748b; }
-    .sub-amt { font-size: 9.5px; color: #475569; margin-top: 1px; }
-    .summary-section {
-      margin-top: 12px;
+    .sub-amt { font-size: 9px; color: #475569; margin-top: 1px; }
+    .section-block {
+      margin-top: 10px;
+      page-break-inside: avoid;
     }
-    .totals-box {
-      width: 100%;
-      border: 1px solid #cbd5e1;
-    }
-    .totals-table {
+    table.charges-table {
       width: 100%;
       border-collapse: collapse;
       margin: 0;
     }
-    .totals-table th {
-      background: #0f172a;
-      color: #ffffff;
-      font-size: 9px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      padding: 5.5px 10px;
-      text-align: left;
-      border-bottom: 1px solid #0f172a;
-    }
-    .totals-table th.num {
-      text-align: right;
-      border-left: 1px solid #334155;
-      white-space: nowrap;
-    }
-    .totals-table td {
-      border: none;
-      border-bottom: 1px solid #e2e8f0;
-      padding: 6.5px 10px;
-      font-size: 11px;
-      color: #334155;
-    }
-    .totals-table td.num {
-      width: 148px;
-      border-left: 1px solid #cbd5e1;
-    }
-    .totals-table td.gst-col {
-      width: 132px;
-      color: #1e293b;
-    }
-    .totals-table tr:nth-child(even):not(.grand) {
-      background: #f8fafc;
-    }
-    .totals-table tr.divider-top td {
-      border-top: 1px solid #94a3b8;
-    }
-    .totals-table tr.bold-row td {
-      font-weight: 700;
-      color: #0f172a;
-    }
-    .totals-table tr.muted-row td {
-      color: #64748b;
+    table.charges-table th,
+    table.charges-table td {
+      border: 1px solid #94a3b8;
+      padding: 5.5px 8px;
       font-size: 10.5px;
+      vertical-align: middle;
     }
-    .totals-table tr.grand td {
-      border-top: 2px solid #0f172a;
-      border-bottom: none;
+    table.charges-table th {
       background: #f1f5f9;
       color: #0f172a;
-      font-size: 13px;
-      font-weight: 800;
-      padding: 8.5px 10px;
-    }
-    .notes-box {
-      margin-top: 12px;
-      padding: 9px 11px;
-      border: 1px solid #cbd5e1;
-      background: #f8fafc;
-      font-size: 10.5px;
-      color: #334155;
-    }
-    .notes-title {
       font-size: 9px;
-      font-weight: 700;
+      font-weight: 800;
       text-transform: uppercase;
-      letter-spacing: 0.07em;
-      color: #64748b;
-      margin-bottom: 3px;
+      letter-spacing: 0.05em;
+      text-align: left;
+      border-top: 1.5px solid #0f172a;
+      border-bottom: 1.5px solid #0f172a;
     }
-    .terms {
-      margin-top: 16px;
-      padding-top: 10px;
-      border-top: 1px solid #cbd5e1;
+    table.charges-table th.num {
+      text-align: right;
+      white-space: nowrap;
     }
-    .terms h3 {
-      margin: 0 0 5px;
-      font-size: 9.5px;
+    table.charges-table td.num {
+      width: 112px;
+      color: #1e293b;
+    }
+    table.charges-table td.bold-cell {
       font-weight: 700;
+      color: #0f172a;
+    }
+    table.charges-table tbody tr:nth-child(even):not(.subtotal-row) {
+      background: #f8fafc;
+    }
+    table.charges-table tr.bold-row td {
+      font-weight: 700;
+      color: #0f172a;
+    }
+    table.charges-table tr.subtotal-row td {
+      background: #f1f5f9;
+      border-top: 1.5px solid #475569;
+      font-weight: 800;
+      color: #0f172a;
+      padding: 6px 8px;
+    }
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(248px, 0.85fr);
+      gap: 12px;
+      margin-top: 10px;
+      align-items: stretch;
+      page-break-inside: avoid;
+    }
+    .bottom-grid.single-col {
+      grid-template-columns: 1fr;
+    }
+    .bottom-left {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .info-panel {
+      border: 1px solid #94a3b8;
+      padding: 8px 10px;
+      background: #f8fafc;
+      flex: 1;
+    }
+    .info-panel h3 {
+      margin: 0 0 4px;
+      font-size: 8.5px;
+      font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.08em;
-      color: #475569;
+      color: #334155;
+      border-bottom: 1px solid #cbd5e1;
+      padding-bottom: 3px;
     }
-    .terms ol {
+    .info-panel p {
       margin: 0;
-      padding-left: 16px;
+      font-size: 10px;
+      color: #334155;
+      white-space: pre-line;
+    }
+    .info-panel ol {
+      margin: 0;
+      padding-left: 15px;
+      font-size: 9.5px;
+      color: #334155;
+      line-height: 1.4;
+    }
+    .info-panel li { margin-bottom: 2px; }
+    .tax-box {
+      border: 1px solid #94a3b8;
+      display: flex;
+      flex-direction: column;
+      background: #ffffff;
+    }
+    .tax-box-body {
+      flex: 1;
+    }
+    .bottom-grid.single-col .tax-box {
+      width: 310px;
+      margin-left: auto;
+    }
+    .tax-box-head {
+      background: #f1f5f9;
+      color: #0f172a;
+      font-size: 9px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 5.5px 9px;
+      border-bottom: 1.5px solid #0f172a;
+    }
+    table.tax-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0;
+    }
+    table.tax-table td {
+      border-bottom: 1px solid #e2e8f0;
+      padding: 5.5px 9px;
       font-size: 10.5px;
       color: #334155;
     }
-    .terms li { margin-bottom: 2.5px; }
+    table.tax-table td.num {
+      width: 112px;
+      border-left: 1px solid #cbd5e1;
+      color: #0f172a;
+    }
+    table.tax-table tr.divider-top td {
+      border-top: 1px solid #94a3b8;
+    }
+    table.tax-table tr.bold-row td {
+      font-weight: 700;
+      color: #0f172a;
+    }
+    table.tax-table tr.muted-row td {
+      color: #64748b;
+      font-size: 10px;
+    }
+    table.tax-table tr.grand td {
+      border-top: 2px solid #0f172a;
+      border-bottom: none;
+      background: #e2e8f0;
+      color: #0f172a;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 7.5px 9px;
+    }
+    table.tax-table tr.grand td.num {
+      border-left: 1px solid #94a3b8;
+      color: #0f172a;
+    }
     .signatures {
-      margin-top: 34px;
+      margin-top: 26px;
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 48px;
+      gap: 44px;
       page-break-inside: avoid;
     }
     .sig-box {
-      padding-top: 28px;
+      padding-top: 22px;
       border-top: 1px solid #475569;
       text-align: center;
     }
     .sig-box strong {
       display: block;
-      font-size: 11px;
+      font-size: 10.5px;
       color: #0f172a;
     }
     .sig-box span {
       display: block;
       margin-top: 2px;
-      font-size: 10px;
+      font-size: 9.5px;
       color: #64748b;
     }
     .doc-footer {
-      margin-top: 18px;
-      padding-top: 7px;
+      margin-top: 14px;
+      padding-top: 6px;
       border-top: 1px solid #cbd5e1;
       display: flex;
       justify-content: space-between;
-      font-size: 9.5px;
+      font-size: 9px;
       color: #64748b;
     }
     @media print {
@@ -1011,7 +1210,7 @@ export function buildEstimatePrintableHtml(
     <table class="parts-table">
       <thead>
         <tr>
-          <th class="center" style="width:38px">${isHi ? 'क्र.' : 'S. No.'}</th>
+          <th class="center" style="width:46px">${isHi ? 'क्र.' : 'S. No.'}</th>
           <th style="width:128px">${isHi ? 'पार्ट नंबर' : 'Part Number'}</th>
           <th>${isHi ? 'विवरण' : 'Description'}</th>
           <th class="num" style="width:48px">${isHi ? 'मात्रा' : 'Qty'}</th>
@@ -1026,34 +1225,61 @@ export function buildEstimatePrintableHtml(
       </tbody>
     </table>
 
-    <div class="summary-section">
-      <div class="totals-box">
-        <table class="totals-table">
-          ${
-            showSummaryGstCol
-              ? `<thead><tr><th>${isHi ? 'विवरण' : 'Description'}</th><th class="num">${isHi ? 'राशि' : 'Amount'}</th><th class="num">${isHi ? 'जीएसटी राशि' : 'GST Amount'}</th></tr></thead>`
-              : ''
-          }
-          <tbody>
-            ${summaryRowsHtml}
-          </tbody>
-        </table>
-      </div>
-      ${
-        estimate.notes
-          ? `<div class="notes-box"><div class="notes-title">${isHi ? 'टिप्पणी / नोट्स' : 'Remarks / Notes'}</div><div>${escapeHtml(estimate.notes)}</div></div>`
-          : ''
-      }
+    <div class="section-block">
+      <table class="charges-table">
+        <thead>
+          <tr>
+            <th>${isHi ? 'पार्ट्स एवं शुल्क विवरण' : 'Parts &amp; Charges Summary'}</th>
+            <th class="num">${isHi ? 'राशि' : 'Amount'}</th>
+            ${
+              showSummaryGstCol
+                ? `<th class="num">${isHi ? 'जीएसटी राशि' : 'GST Amount'}</th><th class="num">${isHi ? 'कुल राशि' : 'Total'}</th>`
+                : ''
+            }
+          </tr>
+        </thead>
+        <tbody>
+          ${chargeRowsHtml}
+          ${chargeSubtotalHtml}
+        </tbody>
+      </table>
     </div>
 
-    ${
-      termsHtml
-        ? `<div class="terms">
-      <h3>${isHi ? 'नियम और शर्तें' : 'Terms &amp; Conditions'}</h3>
-      <ol>${termsHtml}</ol>
-    </div>`
-        : ''
-    }
+    <div class="bottom-grid${estimate.notes || termsHtml ? '' : ' single-col'}">
+      ${
+        estimate.notes || termsHtml
+          ? `<div class="bottom-left">
+        ${
+          estimate.notes
+            ? `<div class="info-panel">
+          <h3>${isHi ? 'टिप्पणी / नोट्स' : 'Remarks / Notes'}</h3>
+          <p>${escapeHtml(estimate.notes)}</p>
+        </div>`
+            : ''
+        }
+        ${
+          termsHtml
+            ? `<div class="info-panel">
+          <h3>${isHi ? 'नियम और शर्तें' : 'Terms &amp; Conditions'}</h3>
+          <ol>${termsHtml}</ol>
+        </div>`
+            : ''
+        }
+      </div>`
+          : ''
+      }
+      <div class="tax-box">
+        <div class="tax-box-head">${isHi ? 'टैक्स सारांश एवं कुल योग' : 'Tax Summary &amp; Total'}</div>
+        <div class="tax-box-body">
+          ${
+            taxBodyRowsHtml
+              ? `<table class="tax-table"><tbody>${taxBodyRowsHtml}</tbody></table>`
+              : ''
+          }
+        </div>
+        ${taxGrandHtml}
+      </div>
+    </div>
 
     <div class="signatures">
       <div class="sig-box">
@@ -1408,14 +1634,18 @@ export function createEstimatePdfDocument(
 
   const drawPartsHeader = () => {
     const h = 7.5;
-    pdf.setFillColor(...INK);
-    pdf.setDrawColor(...INK);
-    pdf.setLineWidth(0.3);
+    pdf.setFillColor(...SUBTLE_FILL);
+    pdf.setDrawColor(...BORDER);
+    pdf.setLineWidth(0.25);
     pdf.rect(margin, y, contentWidth, h, 'FD');
+    pdf.setDrawColor(...INK);
+    pdf.setLineWidth(0.45);
+    pdf.line(margin, y, rightEdge, y);
+    pdf.line(margin, y + h, rightEdge, y + h);
 
     pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(7.5);
-    pdf.setTextColor(255, 255, 255);
+    pdf.setFontSize(7.4);
+    pdf.setTextColor(...INK);
 
     pdf.text('S.No', (col.snoL + col.partL) / 2, y + 5, { align: 'center' });
     pdf.text('PART NUMBER', col.partL + 1.8, y + 5);
@@ -1545,178 +1775,252 @@ export function createEstimatePdfDocument(
 
   y += 5;
 
-  // ==================== D. FULL-WIDTH CHARGES & TAX SUMMARY ====================
-  // When component GST is active, renders 3 columns: DESCRIPTION | AMOUNT | GST AMOUNT
-  // right next to the without-GST amount so every charge's tax is immediately clear.
-  const summaryX = margin;
-  const summaryWidth = contentWidth;
+  // ==================== D. COMPACT CHARGES SUMMARY TABLE (ZERO BLANK CELLS) ====================
   const showSummaryGstCol = breakdown.showSummaryGstColumn;
-  const summaryGstColWidth = 34; // 166mm -> 200mm
-  const summaryAmtColWidth = 36; // 130mm -> 166mm
-  const summaryGstDividerX = showSummaryGstCol ? rightEdge - summaryGstColWidth : rightEdge;
-  const summaryValDividerX = showSummaryGstCol
-    ? summaryGstDividerX - summaryAmtColWidth
-    : col.gstL; // Aligns cleanly with the GST | AMOUNT boundary above when 2-col
+  const chTotalColW = showSummaryGstCol ? 30 : 0;
+  const chGstColW = showSummaryGstCol ? 28 : 0;
+  const chAmtColW = showSummaryGstCol ? 30 : 38;
+  const chTotalDivX = rightEdge - chTotalColW; // 170 when GST col shown
+  const chGstDivX = chTotalDivX - chGstColW; // 142 when GST col shown
+  const chAmtDivX = chGstDivX - chAmtColW; // 112 when GST col shown, else 162
 
-  const summaryHeaderHeight = showSummaryGstCol ? 6.8 : 0;
-  const summaryRowHeight = 7.0;
-  const grandRowHeight = 9.2;
-  const nonGrandCount = breakdown.summaryRows.filter((r) => !r.grand).length;
-  const totalSummaryHeight = summaryHeaderHeight + nonGrandCount * summaryRowHeight + grandRowHeight;
+  const chHeaderH = 6.8;
+  const chRowH = 6.6;
+  const chSubH = 7.2;
+  const chTableH = chHeaderH + breakdown.chargeRows.length * chRowH + chSubH;
+  ensureSpace(chTableH + 4);
 
-  ensureSpace(totalSummaryHeight + 4);
-  const summaryStartY = y;
+  // Header bar (light slate tint + strong dark top/bottom borders — sharp in color and B&W print)
+  pdf.setFillColor(...SUBTLE_FILL);
+  pdf.setDrawColor(...BORDER);
+  pdf.setLineWidth(0.25);
+  pdf.rect(margin, y, contentWidth, chHeaderH, 'FD');
+  pdf.setDrawColor(...INK);
+  pdf.setLineWidth(0.45);
+  pdf.line(margin, y, rightEdge, y);
+  pdf.line(margin, y + chHeaderH, rightEdge, y + chHeaderH);
 
-  let sCursor = summaryStartY;
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(7.2);
+  pdf.setTextColor(...INK);
+  pdf.text('PARTS & CHARGES SUMMARY', margin + 2.8, y + 4.5);
+  pdf.text('AMOUNT', (showSummaryGstCol ? chGstDivX : rightEdge) - 2.6, y + 4.5, { align: 'right' });
   if (showSummaryGstCol) {
-    pdf.setFillColor(...INK);
-    pdf.setDrawColor(...INK);
-    pdf.setLineWidth(0.3);
-    pdf.rect(summaryX, sCursor, summaryWidth, summaryHeaderHeight, 'FD');
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(7.2);
-    pdf.setTextColor(255, 255, 255);
-    pdf.text('DESCRIPTION', summaryX + 3.2, sCursor + 4.6);
-    pdf.text('AMOUNT', summaryGstDividerX - 3.2, sCursor + 4.6, { align: 'right' });
-    pdf.text('GST AMOUNT', rightEdge - 3.2, sCursor + 4.6, { align: 'right' });
-    sCursor += summaryHeaderHeight;
+    pdf.text('GST AMOUNT', chTotalDivX - 2.6, y + 4.5, { align: 'right' });
+    pdf.text('TOTAL', rightEdge - 2.6, y + 4.5, { align: 'right' });
   }
+  y += chHeaderH;
 
-  const rowsStartY = sCursor;
-  let regularRowIdx = 0;
-
-  for (const row of breakdown.summaryRows) {
-    if (row.grand) {
-      pdf.setFillColor(...SUBTLE_FILL);
-      pdf.setDrawColor(...INK);
-      pdf.setLineWidth(0.5);
-      pdf.rect(summaryX, sCursor, summaryWidth, grandRowHeight, 'FD');
-
-      pdf.setDrawColor(...BORDER);
-      pdf.setLineWidth(0.25);
-      pdf.line(summaryValDividerX, sCursor + 0.3, summaryValDividerX, sCursor + grandRowHeight - 0.3);
-
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(10);
-      pdf.setTextColor(...INK);
-      pdf.text(row.label, summaryX + 3.2, sCursor + 6.1);
-      pdf.text(row.value, rightEdge - 3.2, sCursor + 6.1, { align: 'right' });
-      sCursor += grandRowHeight;
-    } else {
-      if (regularRowIdx % 2 === 1) {
-        pdf.setFillColor(...TINT);
-        pdf.rect(summaryX, sCursor, summaryWidth, summaryRowHeight, 'F');
-      }
-
-      if (row.dividerBefore) {
-        pdf.setDrawColor(...MUTED);
-        pdf.setLineWidth(0.3);
-        pdf.line(summaryX, sCursor, rightEdge, sCursor);
-      }
-
-      const rowFontStyle = row.bold ? 'bold' : 'normal';
-      const rowFontSize = row.muted ? 8 : 8.5;
-      if (row.muted) {
-        pdf.setTextColor(...MUTED);
-      } else if (row.bold) {
-        pdf.setTextColor(...INK);
-      } else {
-        pdf.setTextColor(...BODY);
-      }
-
-      drawSingleLineMixed(row.label, summaryX + 3.2, sCursor + 4.8, rowFontStyle, rowFontSize, 'left');
-      pdf.setFont('helvetica', rowFontStyle);
-      pdf.setFontSize(rowFontSize);
-      const valRightX = showSummaryGstCol ? summaryGstDividerX - 3.2 : rightEdge - 3.2;
-      pdf.text(row.value, valRightX, sCursor + 4.8, { align: 'right' });
-
-      if (showSummaryGstCol && row.gstValue) {
-        pdf.text(row.gstValue, rightEdge - 3.2, sCursor + 4.8, { align: 'right' });
-      }
-
-      // Row horizontal hairline & vertical column divider(s)
-      pdf.setDrawColor(...HAIRLINE);
-      pdf.setLineWidth(0.2);
-      pdf.line(summaryX, sCursor + summaryRowHeight, rightEdge, sCursor + summaryRowHeight);
-      pdf.setDrawColor(...BORDER);
-      pdf.setLineWidth(0.22);
-      pdf.line(summaryValDividerX, sCursor, summaryValDividerX, sCursor + summaryRowHeight);
-      if (showSummaryGstCol) {
-        pdf.line(summaryGstDividerX, sCursor, summaryGstDividerX, sCursor + summaryRowHeight);
-      }
-
-      sCursor += summaryRowHeight;
-      regularRowIdx += 1;
-    }
-  }
-
-  // Outer border around non-grand summary rows (grand row already has bold INK border)
-  if (nonGrandCount > 0) {
-    pdf.setDrawColor(...BORDER);
-    pdf.setLineWidth(0.28);
-    pdf.rect(summaryX, rowsStartY, summaryWidth, nonGrandCount * summaryRowHeight, 'S');
-  }
-
-  y = sCursor + 5;
-
-  // Optional full-width Remarks / Notes box below summary (only when notes exist; NO Amount in Words)
-  if (estimate.notes) {
-    const noteLines = splitMixedText(estimate.notes, contentWidth - 7, 'normal', 8);
-    if (noteLines.length > 0) {
-      const notesBoxHeight = Math.max(13, 7.5 + noteLines.length * 3.8);
-      ensureSpace(notesBoxHeight + 4);
-
+  const chRowsStartY = y;
+  breakdown.chargeRows.forEach((row, idx) => {
+    if (idx % 2 === 1) {
       pdf.setFillColor(...TINT);
-      pdf.setDrawColor(...BORDER);
-      pdf.setLineWidth(0.25);
-      pdf.rect(margin, y, contentWidth, notesBoxHeight, 'FD');
-
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(7.2);
-      pdf.setTextColor(...MUTED);
-      pdf.text('REMARKS / NOTES', margin + 3.2, y + 4.5);
-
-      pdf.setTextColor(...BODY);
-      drawMixedLines(noteLines, margin + 3.2, y + 8.8, 'normal', 8, 3.8);
-
-      y += notesBoxHeight + 5;
+      pdf.rect(margin, y, contentWidth, chRowH, 'F');
     }
+    const style = row.bold ? 'bold' : 'normal';
+    pdf.setTextColor(...(row.bold ? INK : BODY));
+    drawSingleLineMixed(row.label, margin + 2.8, y + 4.4, style, 8.2, 'left');
+    pdf.setFont('helvetica', style);
+    pdf.setFontSize(8.2);
+    pdf.text(row.amountValue, (showSummaryGstCol ? chGstDivX : rightEdge) - 2.6, y + 4.4, {
+      align: 'right',
+    });
+    if (showSummaryGstCol) {
+      pdf.text(row.gstValue, chTotalDivX - 2.6, y + 4.4, { align: 'right' });
+      pdf.setFont('helvetica', 'bold');
+      pdf.setTextColor(...INK);
+      pdf.text(row.totalValue, rightEdge - 2.6, y + 4.4, { align: 'right' });
+    }
+    pdf.setDrawColor(...HAIRLINE);
+    pdf.setLineWidth(0.2);
+    pdf.line(margin, y + chRowH, rightEdge, y + chRowH);
+    y += chRowH;
+  });
+
+  // Subtotal row
+  pdf.setFillColor(...SUBTLE_FILL);
+  pdf.rect(margin, y, contentWidth, chSubH, 'F');
+  pdf.setDrawColor(...BODY);
+  pdf.setLineWidth(0.35);
+  pdf.line(margin, y, rightEdge, y);
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8.4);
+  pdf.setTextColor(...INK);
+  pdf.text(breakdown.chargesSubtotal.label, margin + 2.8, y + 4.8);
+  pdf.text(
+    breakdown.chargesSubtotal.amountValue,
+    (showSummaryGstCol ? chGstDivX : rightEdge) - 2.6,
+    y + 4.8,
+    { align: 'right' }
+  );
+  if (showSummaryGstCol) {
+    pdf.text(breakdown.chargesSubtotal.gstValue, chTotalDivX - 2.6, y + 4.8, { align: 'right' });
+    pdf.text(breakdown.chargesSubtotal.totalValue, rightEdge - 2.6, y + 4.8, { align: 'right' });
+  }
+  y += chSubH;
+
+  // Outer border & vertical dividers for charges table
+  pdf.setDrawColor(...BORDER);
+  pdf.setLineWidth(0.26);
+  pdf.rect(margin, chRowsStartY - chHeaderH, contentWidth, chTableH, 'S');
+  pdf.line(chAmtDivX, chRowsStartY - chHeaderH, chAmtDivX, y);
+  if (showSummaryGstCol) {
+    pdf.line(chGstDivX, chRowsStartY - chHeaderH, chGstDivX, y);
+    pdf.line(chTotalDivX, chRowsStartY - chHeaderH, chTotalDivX, y);
   }
 
-  // ==================== E. TERMS & CONDITIONS ====================
+  y += 4.5;
+
+  // ==================== E. SIDE-BY-SIDE: NOTES + TERMS (LEFT) & TAX SUMMARY (RIGHT) ====================
   const termLines = effectiveTerms
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
+  const hasNotes = Boolean(estimate.notes && estimate.notes.trim());
+  const hasLeftPanel = hasNotes || termLines.length > 0;
 
-  if (termLines.length > 0) {
-    const wrappedTerms = termLines.flatMap((line, i) =>
-      splitMixedText(`${i + 1}. ${line}`, contentWidth, 'normal', 8)
-    );
-    const termsHeight = 8 + wrappedTerms.length * 3.8;
-    ensureSpace(termsHeight + 2);
+  const gapMm = 4;
+  const taxBoxW = hasLeftPanel ? 78 : 86;
+  const taxBoxX = rightEdge - taxBoxW;
+  const leftPanelW = contentWidth - taxBoxW - gapMm;
 
+  const noteLines = hasNotes
+    ? splitMixedText(estimate.notes!.trim(), leftPanelW - 6, 'normal', 7.6)
+    : [];
+  const wrappedTerms = termLines.flatMap((line, i) =>
+    splitMixedText(`${i + 1}. ${line}`, leftPanelW - 6, 'normal', 7.5)
+  );
+
+  const notesBoxH = hasNotes ? Math.max(12, 7 + noteLines.length * 3.5) : 0;
+  const termsBoxH = termLines.length > 0 ? Math.max(14, 7.5 + wrappedTerms.length * 3.5) : 0;
+  const leftTotalH =
+    (notesBoxH > 0 ? notesBoxH : 0) +
+    (notesBoxH > 0 && termsBoxH > 0 ? 3 : 0) +
+    (termsBoxH > 0 ? termsBoxH : 0);
+
+  const taxHeaderH = 6.5;
+  const taxRowH = 6.4;
+  const taxGrandH = 8.8;
+  const nonGrandTaxCount = breakdown.taxRows.filter((r) => !r.grand).length;
+  const taxTotalH = taxHeaderH + nonGrandTaxCount * taxRowH + taxGrandH;
+  const blockH = Math.max(leftTotalH, taxTotalH);
+
+  ensureSpace(blockH + 4);
+  const blockTopY = y;
+
+  // Draw Left Panel (Remarks / Notes + Terms & Conditions) aligned cleanly alongside Tax Summary
+  if (hasLeftPanel) {
+    let lCursor = blockTopY;
+    if (notesBoxH > 0) {
+      const drawNotesH = termsBoxH === 0 ? blockH : notesBoxH;
+      pdf.setFillColor(...TINT);
+      pdf.setDrawColor(...BORDER);
+      pdf.setLineWidth(0.26);
+      pdf.rect(margin, lCursor, leftPanelW, drawNotesH, 'FD');
+
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(7);
+      pdf.setTextColor(...BODY);
+      pdf.text('REMARKS / NOTES', margin + 2.8, lCursor + 4.3);
+      pdf.setDrawColor(...BORDER);
+      pdf.setLineWidth(0.2);
+      pdf.line(margin + 2.8, lCursor + 5.5, margin + leftPanelW - 2.8, lCursor + 5.5);
+
+      pdf.setTextColor(...BODY);
+      drawMixedLines(noteLines, margin + 2.8, lCursor + 9, 'normal', 7.6, 3.5);
+      lCursor += drawNotesH + 3;
+    }
+
+    if (termsBoxH > 0) {
+      const drawTermsH = Math.max(termsBoxH, blockTopY + blockH - lCursor);
+      pdf.setFillColor(...TINT);
+      pdf.setDrawColor(...BORDER);
+      pdf.setLineWidth(0.26);
+      pdf.rect(margin, lCursor, leftPanelW, drawTermsH, 'FD');
+
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(7);
+      pdf.setTextColor(...BODY);
+      pdf.text('TERMS & CONDITIONS', margin + 2.8, lCursor + 4.3);
+      pdf.setDrawColor(...BORDER);
+      pdf.setLineWidth(0.2);
+      pdf.line(margin + 2.8, lCursor + 5.5, margin + leftPanelW - 2.8, lCursor + 5.5);
+
+      pdf.setTextColor(...BODY);
+      drawMixedLines(wrappedTerms, margin + 2.8, lCursor + 9, 'normal', 7.5, 3.5);
+    }
+  }
+
+  // Draw Right Panel (Compact 2-col Tax Summary & Grand Total — zero empty cells)
+  pdf.setFillColor(255, 255, 255);
+  pdf.setDrawColor(...BORDER);
+  pdf.setLineWidth(0.26);
+  pdf.rect(taxBoxX, blockTopY, taxBoxW, blockH, 'FD');
+
+  pdf.setFillColor(...SUBTLE_FILL);
+  pdf.rect(taxBoxX, blockTopY, taxBoxW, taxHeaderH, 'F');
+  pdf.setDrawColor(...INK);
+  pdf.setLineWidth(0.45);
+  pdf.line(taxBoxX, blockTopY, rightEdge, blockTopY);
+  pdf.line(taxBoxX, blockTopY + taxHeaderH, rightEdge, blockTopY + taxHeaderH);
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(7.2);
+  pdf.setTextColor(...INK);
+  pdf.text('TAX SUMMARY & TOTAL', taxBoxX + 2.8, blockTopY + 4.4);
+
+  const taxValDivX = rightEdge - 31;
+  let tCursor = blockTopY + taxHeaderH;
+  const nonGrandTaxRows = breakdown.taxRows.filter((r) => !r.grand);
+  const grandTaxRow = breakdown.taxRows.find((r) => r.grand);
+
+  nonGrandTaxRows.forEach((row) => {
+    if (row.dividerBefore) {
+      pdf.setDrawColor(...MUTED);
+      pdf.setLineWidth(0.28);
+      pdf.line(taxBoxX, tCursor, rightEdge, tCursor);
+    }
+    const rowFontStyle = row.bold ? 'bold' : 'normal';
+    const rowFontSize = row.muted ? 7.8 : 8.1;
+    pdf.setTextColor(...(row.muted ? MUTED : row.bold ? INK : BODY));
+    drawSingleLineMixed(row.label, taxBoxX + 2.8, tCursor + 4.3, rowFontStyle, rowFontSize, 'left');
+    pdf.setFont('helvetica', rowFontStyle);
+    pdf.setFontSize(rowFontSize);
+    pdf.text(row.value, rightEdge - 2.6, tCursor + 4.3, { align: 'right' });
+
+    pdf.setDrawColor(...HAIRLINE);
+    pdf.setLineWidth(0.2);
+    pdf.line(taxBoxX, tCursor + taxRowH, rightEdge, tCursor + taxRowH);
     pdf.setDrawColor(...BORDER);
-    pdf.setLineWidth(0.3);
-    pdf.line(margin, y, rightEdge, y);
-    y += 4.5;
+    pdf.setLineWidth(0.2);
+    pdf.line(taxValDivX, tCursor, taxValDivX, tCursor + taxRowH);
+    tCursor += taxRowH;
+  });
+
+  if (grandTaxRow) {
+    // Anchor Grand Total cleanly at the bottom of the Tax Summary box so both panels end perfectly flush
+    const grandTopY = blockTopY + blockH - taxGrandH;
+    pdf.setFillColor(226, 232, 240);
+    pdf.setDrawColor(...INK);
+    pdf.setLineWidth(0.45);
+    pdf.rect(taxBoxX, grandTopY, taxBoxW, taxGrandH, 'FD');
+    pdf.setDrawColor(...BORDER);
+    pdf.setLineWidth(0.22);
+    pdf.line(taxValDivX, grandTopY + 0.3, taxValDivX, grandTopY + taxGrandH - 0.3);
 
     pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(7.6);
-    pdf.setTextColor(...MUTED);
-    pdf.text('TERMS & CONDITIONS', margin, y);
-    y += 4.2;
-
-    pdf.setTextColor(...BODY);
-    drawMixedLines(wrappedTerms, margin, y, 'normal', 8, 3.8);
-    y += wrappedTerms.length * 3.8 + 4;
+    pdf.setFontSize(9.2);
+    pdf.setTextColor(...INK);
+    pdf.text(grandTaxRow.label, taxBoxX + 2.8, grandTopY + 5.8);
+    pdf.text(grandTaxRow.value, rightEdge - 2.6, grandTopY + 5.8, { align: 'right' });
   }
+
+  y = blockTopY + blockH + 6;
 
   // ==================== F. SIGNATURE SECTION ====================
   const sigBlockHeight = 24;
   ensureSpace(sigBlockHeight);
-  // Keep signatures balanced near bottom on single-page estimates without leaving awkward overlap
-  const sigTopY = Math.max(y + 8, pageHeight - footerReserve - sigBlockHeight - 2);
+  // Keep signatures balanced directly beneath content without creating an awkward blank gulf
+  const sigTopY = y + 4;
   const sigW = (contentWidth - 28) / 2;
 
   pdf.setDrawColor(...BODY);
