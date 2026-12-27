@@ -1750,13 +1750,29 @@ export function EstimateView({
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                       {t('estQuotationSummaryTitle')}
                     </h3>
-                    <div className="flex justify-between text-slate-700 dark:text-slate-300">
+                    {liveTotals.anyGstEnabled && (
+                      <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-200/80 dark:border-slate-800 pb-1">
+                        <span>{language === 'hi' ? 'विवरण' : 'Item'}</span>
+                        <span className="text-right min-w-[74px]">{language === 'hi' ? 'राशि' : 'Amount'}</span>
+                        <span className="text-right min-w-[66px]">{language === 'hi' ? 'जीएसटी' : 'GST Amt'}</span>
+                      </div>
+                    )}
+                    <div className={`${liveTotals.anyGstEnabled ? 'grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-baseline' : 'flex justify-between'} text-slate-700 dark:text-slate-300`}>
                       <span>{t('estPartsSubtotal')}</span>
-                      <span className="font-mono font-semibold tabular-nums">
+                      <span className={`font-mono font-semibold tabular-nums text-right ${liveTotals.anyGstEnabled ? 'min-w-[74px]' : ''}`}>
                         {formatInrCurrency(liveTotals.partsSubtotal)}
                       </span>
+                      {liveTotals.anyGstEnabled && (
+                        <span className="font-mono text-xs text-blue-700 dark:text-blue-400 tabular-nums text-right min-w-[66px]">
+                          {formatInrCurrency(
+                            liveTotals.componentBreakdown
+                              .filter((c) => c.category === 'PART')
+                              .reduce((acc, c) => acc + c.gstAmount, 0)
+                          )}
+                        </span>
+                      )}
                     </div>
-                    <div className="flex justify-between text-slate-600 dark:text-slate-400 text-xs">
+                    <div className={`${liveTotals.anyGstEnabled ? 'grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-baseline' : 'flex justify-between'} text-slate-600 dark:text-slate-400 text-xs`}>
                       <span>
                         {t('estComputerCharges')}{' '}
                         <span className="text-[10px] font-mono text-slate-400">
@@ -1765,11 +1781,16 @@ export function EstimateView({
                             : `(${t('estNoGstLabel')})`}
                         </span>
                       </span>
-                      <span className="font-mono tabular-nums">
+                      <span className={`font-mono tabular-nums text-right ${liveTotals.anyGstEnabled ? 'min-w-[74px]' : ''}`}>
                         {formatInrCurrency(sanitizeNonNegativeNumber(computerCharges))}
                       </span>
+                      {liveTotals.anyGstEnabled && (
+                        <span className="font-mono text-blue-700 dark:text-blue-400 tabular-nums text-right min-w-[66px]">
+                          {formatInrCurrency(liveTotals.computerGstAmount)}
+                        </span>
+                      )}
                     </div>
-                    <div className="flex justify-between text-slate-600 dark:text-slate-400 text-xs">
+                    <div className={`${liveTotals.anyGstEnabled ? 'grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-baseline' : 'flex justify-between'} text-slate-600 dark:text-slate-400 text-xs`}>
                       <span>
                         {t('estLabourCharges')}{' '}
                         <span className="text-[10px] font-mono text-slate-400">
@@ -1778,17 +1799,27 @@ export function EstimateView({
                             : `(${t('estNoGstLabel')})`}
                         </span>
                       </span>
-                      <span className="font-mono tabular-nums">
+                      <span className={`font-mono tabular-nums text-right ${liveTotals.anyGstEnabled ? 'min-w-[74px]' : ''}`}>
                         {formatInrCurrency(sanitizeNonNegativeNumber(labourCharges))}
                       </span>
+                      {liveTotals.anyGstEnabled && (
+                        <span className="font-mono text-blue-700 dark:text-blue-400 tabular-nums text-right min-w-[66px]">
+                          {formatInrCurrency(liveTotals.labourGstAmount)}
+                        </span>
+                      )}
                     </div>
                     {manualChargeRows.map((mc, idx) => {
                       const amt = sanitizeNonNegativeNumber(mc.amount);
                       if (amt <= 0 && !mc.label.trim()) return null;
+                      const mcKey = mc.id || `charge_manual_${idx}`;
+                      const mcGst =
+                        liveTotals.componentBreakdown.find(
+                          (c) => c.category === 'OTHER' && c.key === mcKey
+                        )?.gstAmount ?? 0;
                       return (
                         <div
                           key={mc.id}
-                          className="flex justify-between text-slate-600 dark:text-slate-400 text-xs gap-2"
+                          className={`${liveTotals.anyGstEnabled ? 'grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-baseline' : 'flex justify-between gap-2'} text-slate-600 dark:text-slate-400 text-xs`}
                         >
                           <span className="truncate">
                             {mc.label.trim() || `${t('estOtherChargesDefault')} #${idx + 1}`}{' '}
@@ -1798,9 +1829,14 @@ export function EstimateView({
                                 : `(${t('estNoGstLabel')})`}
                             </span>
                           </span>
-                          <span className="font-mono tabular-nums whitespace-nowrap">
+                          <span className={`font-mono tabular-nums whitespace-nowrap text-right ${liveTotals.anyGstEnabled ? 'min-w-[74px]' : ''}`}>
                             {formatInrCurrency(amt)}
                           </span>
+                          {liveTotals.anyGstEnabled && (
+                            <span className="font-mono text-blue-700 dark:text-blue-400 tabular-nums whitespace-nowrap text-right min-w-[66px]">
+                              {formatInrCurrency(mcGst)}
+                            </span>
+                          )}
                         </div>
                       );
                     })}
@@ -2498,87 +2534,164 @@ export function EstimateView({
                 </div>
 
                 <div className="p-4 rounded-xl bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-slate-800 space-y-2 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-slate-600 dark:text-slate-400">{t('estPartsSubtotal')}</span>
-                    <span className="font-mono font-semibold tabular-nums">
-                      {formatInrCurrency(viewingEstimate.partsSubtotal)}
-                    </span>
-                  </div>
-                  {viewingEstimate.computerCharges > 0 && (
-                    <div className="flex justify-between">
-                      <span className="text-slate-600 dark:text-slate-400">
-                        {t('estComputerCharges')}
-                        {viewingSummary?.isComponentMode && (
-                          <span className="ml-1 text-[10px] font-mono text-slate-400">
-                            {viewingEstimate.computerGstEnabled &&
-                            (viewingEstimate.computerGstRate ?? 0) > 0
-                              ? `(${t('estGstLabel')} ${formatRateLabel(viewingEstimate.computerGstRate ?? 0)})`
-                              : `(${t('estNoGstLabel')})`}
+                {(() => {
+                  const showViewGstCol = Boolean(
+                    viewingSummary?.isComponentMode &&
+                      (viewingSummary.gstAmount > 0 || viewingSummary.rateBreakdown.length > 0)
+                  );
+                  const viewPartsGst = showViewGstCol
+                    ? viewingSummary!.componentBreakdown
+                        .filter((c) => c.category === 'PART')
+                        .reduce((acc, c) => acc + c.gstAmount, 0)
+                    : 0;
+                  const viewLaptopGst = showViewGstCol
+                    ? viewingSummary!.componentBreakdown.find((c) => c.category === 'COMPUTER')
+                        ?.gstAmount ??
+                      viewingEstimate.computerGstAmount ??
+                      0
+                    : 0;
+                  const viewLabourGst = showViewGstCol
+                    ? viewingSummary!.componentBreakdown.find((c) => c.category === 'LABOUR')
+                        ?.gstAmount ??
+                      viewingEstimate.labourGstAmount ??
+                      0
+                    : 0;
+                  const viewOtherGst = showViewGstCol
+                    ? viewingSummary!.componentBreakdown
+                        .filter((c) => c.category === 'OTHER')
+                        .reduce((acc, c) => acc + c.gstAmount, 0)
+                    : 0;
+                  return (
+                    <>
+                      {showViewGstCol && (
+                        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-200 dark:border-slate-800 pb-1">
+                          <span>{language === 'hi' ? 'विवरण' : 'Item'}</span>
+                          <span className="text-right min-w-[70px]">{language === 'hi' ? 'राशि' : 'Amount'}</span>
+                          <span className="text-right min-w-[62px]">{language === 'hi' ? 'जीएसटी' : 'GST Amt'}</span>
+                        </div>
+                      )}
+                      <div className={`${showViewGstCol ? 'grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-baseline' : 'flex justify-between'}`}>
+                        <span className="text-slate-600 dark:text-slate-400">{t('estPartsSubtotal')}</span>
+                        <span className={`font-mono font-semibold tabular-nums text-right ${showViewGstCol ? 'min-w-[70px]' : ''}`}>
+                          {formatInrCurrency(viewingEstimate.partsSubtotal)}
+                        </span>
+                        {showViewGstCol && (
+                          <span className="font-mono text-blue-700 dark:text-blue-400 tabular-nums text-right min-w-[62px]">
+                            {formatInrCurrency(viewPartsGst)}
                           </span>
                         )}
-                      </span>
-                      <span className="font-mono tabular-nums">
-                        {formatInrCurrency(viewingEstimate.computerCharges)}
-                      </span>
-                    </div>
-                  )}
-                  {viewingEstimate.labourCharges > 0 && (
-                    <div className="flex justify-between">
-                      <span className="text-slate-600 dark:text-slate-400">
-                        {t('estLabourCharges')}
-                        {viewingSummary?.isComponentMode && (
-                          <span className="ml-1 text-[10px] font-mono text-slate-400">
-                            {viewingEstimate.labourGstEnabled &&
-                            (viewingEstimate.labourGstRate ?? 0) > 0
-                              ? `(${t('estGstLabel')} ${formatRateLabel(viewingEstimate.labourGstRate ?? 0)})`
-                              : `(${t('estNoGstLabel')})`}
+                      </div>
+                      {viewingEstimate.computerCharges > 0 && (
+                        <div className={`${showViewGstCol ? 'grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-baseline' : 'flex justify-between'}`}>
+                          <span className="text-slate-600 dark:text-slate-400">
+                            {t('estComputerCharges')}
+                            {viewingSummary?.isComponentMode && (
+                              <span className="ml-1 text-[10px] font-mono text-slate-400">
+                                {viewingEstimate.computerGstEnabled &&
+                                (viewingEstimate.computerGstRate ?? 0) > 0
+                                  ? `(${t('estGstLabel')} ${formatRateLabel(viewingEstimate.computerGstRate ?? 0)})`
+                                  : `(${t('estNoGstLabel')})`}
+                              </span>
+                            )}
                           </span>
-                        )}
-                      </span>
-                      <span className="font-mono tabular-nums">
-                        {formatInrCurrency(viewingEstimate.labourCharges)}
-                      </span>
-                    </div>
-                  )}
-                  {Array.isArray(viewingEstimate.manualCharges) &&
-                  viewingEstimate.manualCharges.length > 0 ? (
-                    viewingEstimate.manualCharges.map((mc) => (
-                      <div key={mc.id} className="flex justify-between gap-2">
-                        <span className="text-slate-600 dark:text-slate-400">
-                          {mc.label || t('estOtherChargesDefault')}
-                          {viewingSummary?.isComponentMode && (
-                            <span className="ml-1 text-[10px] font-mono text-slate-400">
-                              {mc.gstEnabled && (mc.gstRate ?? 0) > 0
-                                ? `(${t('estGstLabel')} ${formatRateLabel(mc.gstRate ?? 0)})`
-                                : `(${t('estNoGstLabel')})`}
+                          <span className={`font-mono tabular-nums text-right ${showViewGstCol ? 'min-w-[70px]' : ''}`}>
+                            {formatInrCurrency(viewingEstimate.computerCharges)}
+                          </span>
+                          {showViewGstCol && (
+                            <span className="font-mono text-blue-700 dark:text-blue-400 tabular-nums text-right min-w-[62px]">
+                              {formatInrCurrency(viewLaptopGst)}
                             </span>
                           )}
-                        </span>
-                        <span className="font-mono tabular-nums whitespace-nowrap">
-                          {formatInrCurrency(mc.amount)}
-                        </span>
-                      </div>
-                    ))
-                  ) : (
-                    viewingEstimate.otherCharges > 0 && (
-                      <div className="flex justify-between">
-                        <span className="text-slate-600 dark:text-slate-400">
-                          {viewingEstimate.otherChargesLabel || t('estOtherChargesDefault')}
-                          {viewingSummary?.isComponentMode && (
-                            <span className="ml-1 text-[10px] font-mono text-slate-400">
-                              {viewingEstimate.otherGstEnabled &&
-                              (viewingEstimate.otherGstRate ?? 0) > 0
-                                ? `(${t('estGstLabel')} ${formatRateLabel(viewingEstimate.otherGstRate ?? 0)})`
-                                : `(${t('estNoGstLabel')})`}
+                        </div>
+                      )}
+                      {viewingEstimate.labourCharges > 0 && (
+                        <div className={`${showViewGstCol ? 'grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-baseline' : 'flex justify-between'}`}>
+                          <span className="text-slate-600 dark:text-slate-400">
+                            {t('estLabourCharges')}
+                            {viewingSummary?.isComponentMode && (
+                              <span className="ml-1 text-[10px] font-mono text-slate-400">
+                                {viewingEstimate.labourGstEnabled &&
+                                (viewingEstimate.labourGstRate ?? 0) > 0
+                                  ? `(${t('estGstLabel')} ${formatRateLabel(viewingEstimate.labourGstRate ?? 0)})`
+                                  : `(${t('estNoGstLabel')})`}
+                              </span>
+                            )}
+                          </span>
+                          <span className={`font-mono tabular-nums text-right ${showViewGstCol ? 'min-w-[70px]' : ''}`}>
+                            {formatInrCurrency(viewingEstimate.labourCharges)}
+                          </span>
+                          {showViewGstCol && (
+                            <span className="font-mono text-blue-700 dark:text-blue-400 tabular-nums text-right min-w-[62px]">
+                              {formatInrCurrency(viewLabourGst)}
                             </span>
                           )}
-                        </span>
-                        <span className="font-mono tabular-nums">
-                          {formatInrCurrency(viewingEstimate.otherCharges)}
-                        </span>
-                      </div>
-                    )
-                  )}
+                        </div>
+                      )}
+                      {Array.isArray(viewingEstimate.manualCharges) &&
+                      viewingEstimate.manualCharges.length > 0 ? (
+                        viewingEstimate.manualCharges.map((mc, idx) => {
+                          const mcKey = mc.id || `charge_manual_${idx}`;
+                          const mcGst = showViewGstCol
+                            ? viewingSummary!.componentBreakdown.find(
+                                (c) => c.category === 'OTHER' && c.key === mcKey
+                              )?.gstAmount ??
+                              mc.gstAmount ??
+                              0
+                            : 0;
+                          return (
+                            <div
+                              key={mc.id}
+                              className={`${showViewGstCol ? 'grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-baseline' : 'flex justify-between gap-2'}`}
+                            >
+                              <span className="text-slate-600 dark:text-slate-400">
+                                {mc.label || t('estOtherChargesDefault')}
+                                {viewingSummary?.isComponentMode && (
+                                  <span className="ml-1 text-[10px] font-mono text-slate-400">
+                                    {mc.gstEnabled && (mc.gstRate ?? 0) > 0
+                                      ? `(${t('estGstLabel')} ${formatRateLabel(mc.gstRate ?? 0)})`
+                                      : `(${t('estNoGstLabel')})`}
+                                  </span>
+                                )}
+                              </span>
+                              <span className={`font-mono tabular-nums whitespace-nowrap text-right ${showViewGstCol ? 'min-w-[70px]' : ''}`}>
+                                {formatInrCurrency(mc.amount)}
+                              </span>
+                              {showViewGstCol && (
+                                <span className="font-mono text-blue-700 dark:text-blue-400 tabular-nums whitespace-nowrap text-right min-w-[62px]">
+                                  {formatInrCurrency(mcGst)}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })
+                      ) : (
+                        viewingEstimate.otherCharges > 0 && (
+                          <div className={`${showViewGstCol ? 'grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-baseline' : 'flex justify-between'}`}>
+                            <span className="text-slate-600 dark:text-slate-400">
+                              {viewingEstimate.otherChargesLabel || t('estOtherChargesDefault')}
+                              {viewingSummary?.isComponentMode && (
+                                <span className="ml-1 text-[10px] font-mono text-slate-400">
+                                  {viewingEstimate.otherGstEnabled &&
+                                  (viewingEstimate.otherGstRate ?? 0) > 0
+                                    ? `(${t('estGstLabel')} ${formatRateLabel(viewingEstimate.otherGstRate ?? 0)})`
+                                    : `(${t('estNoGstLabel')})`}
+                                </span>
+                              )}
+                            </span>
+                            <span className={`font-mono tabular-nums text-right ${showViewGstCol ? 'min-w-[70px]' : ''}`}>
+                              {formatInrCurrency(viewingEstimate.otherCharges)}
+                            </span>
+                            {showViewGstCol && (
+                              <span className="font-mono text-blue-700 dark:text-blue-400 tabular-nums text-right min-w-[62px]">
+                                {formatInrCurrency(viewOtherGst || viewingEstimate.otherGstAmount || 0)}
+                              </span>
+                            )}
+                          </div>
+                        )
+                      )}
+                    </>
+                  );
+                })()}
                   {(viewingSummary?.partsDiscountTotal ?? 0) > 0 && (
                     <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
                       <span>{t('estPartsDiscount')}</span>

@@ -113,6 +113,7 @@ export async function loadDevanagariPdfFonts(): Promise<EstimatePdfDevanagariFon
 export interface EstimatePdfSummaryRow {
   label: string;
   value: string;
+  gstValue?: string;
   bold?: boolean;
   grand?: boolean;
   muted?: boolean;
@@ -142,6 +143,7 @@ export interface EstimatePdfItemRow {
 export interface EstimatePdfBreakdown {
   isComponentMode: boolean;
   hasAnyPartDiscount: boolean;
+  showSummaryGstColumn: boolean;
   items: EstimatePdfItemRow[];
   summaryRows: EstimatePdfSummaryRow[];
   componentBreakdown: ReturnType<typeof getEstimateDisplaySummary>['componentBreakdown'];
@@ -365,8 +367,35 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
   const partsDiscountTotal = summary.partsDiscountTotal ?? 0;
   const hasAnyDiscount = partsDiscountTotal > 0 || estimate.discountAmount > 0;
 
+  const showSummaryGstColumn =
+    summary.isComponentMode && (summary.gstAmount > 0 || summary.rateBreakdown.length > 0);
+
+  const partsGstTotal = roundCurrency(
+    summary.componentBreakdown
+      .filter((c) => c.category === 'PART')
+      .reduce((acc, c) => acc + c.gstAmount, 0)
+  );
+  const laptopGst =
+    summary.componentBreakdown.find((c) => c.category === 'COMPUTER')?.gstAmount ??
+    estimate.computerGstAmount ??
+    0;
+  const labourGst =
+    summary.componentBreakdown.find((c) => c.category === 'LABOUR')?.gstAmount ??
+    estimate.labourGstAmount ??
+    0;
+  const otherGstTotal = roundCurrency(
+    summary.componentBreakdown
+      .filter((c) => c.category === 'OTHER')
+      .reduce((acc, c) => acc + c.gstAmount, 0)
+  );
+
   const summaryRows: EstimatePdfSummaryRow[] = [
-    { label: 'Parts Total', value: formatPdfInr(estimate.partsSubtotal), bold: true },
+    {
+      label: 'Parts Total',
+      value: formatPdfInr(estimate.partsSubtotal),
+      ...(showSummaryGstColumn ? { gstValue: formatPdfInr(partsGstTotal) } : {}),
+      bold: true,
+    },
   ];
 
   if (partsDiscountTotal > 0) {
@@ -384,29 +413,41 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
 
   if (estimate.computerCharges > 0) {
     summaryRows.push({
-      label: `Computer Charges${chargeTag(estimate.computerGstEnabled, estimate.computerGstRate)}`,
+      label: `Laptop Charges${chargeTag(estimate.computerGstEnabled, estimate.computerGstRate)}`,
       value: formatPdfInr(estimate.computerCharges),
+      ...(showSummaryGstColumn ? { gstValue: formatPdfInr(laptopGst) } : {}),
     });
   }
   if (estimate.labourCharges > 0) {
     summaryRows.push({
       label: `Labour Charges${chargeTag(estimate.labourGstEnabled, estimate.labourGstRate)}`,
       value: formatPdfInr(estimate.labourCharges),
+      ...(showSummaryGstColumn ? { gstValue: formatPdfInr(labourGst) } : {}),
     });
   }
   if (Array.isArray(estimate.manualCharges) && estimate.manualCharges.length > 0) {
-    for (const mc of estimate.manualCharges) {
+    estimate.manualCharges.forEach((mc, idx) => {
       if (mc.amount > 0 || mc.label.trim()) {
+        const mcKey = mc.id || `charge_manual_${idx}`;
+        const mcGst =
+          summary.componentBreakdown.find((c) => c.category === 'OTHER' && c.key === mcKey)
+            ?.gstAmount ??
+          mc.gstAmount ??
+          0;
         summaryRows.push({
           label: `${mc.label.trim() || otherLabel}${chargeTag(mc.gstEnabled, mc.gstRate)}`,
           value: formatPdfInr(mc.amount),
+          ...(showSummaryGstColumn ? { gstValue: formatPdfInr(mcGst) } : {}),
         });
       }
-    }
+    });
   } else if (estimate.otherCharges > 0) {
     summaryRows.push({
       label: `${otherLabel}${chargeTag(estimate.otherGstEnabled, estimate.otherGstRate)}`,
       value: formatPdfInr(estimate.otherCharges),
+      ...(showSummaryGstColumn
+        ? { gstValue: formatPdfInr(otherGstTotal || estimate.otherGstAmount || 0) }
+        : {}),
     });
   }
   if (estimate.discountAmount > 0) {
@@ -431,6 +472,7 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
         summaryRows.push({
           label: 'Non-Taxable Amount',
           value: formatPdfInr(summary.nonTaxableAmount),
+          ...(showSummaryGstColumn ? { gstValue: '-' } : {}),
           muted: true,
           dividerBefore: !hasAnyDiscount,
         });
@@ -438,6 +480,7 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
       summaryRows.push({
         label: 'Taxable Amount',
         value: formatPdfInr(summary.taxableAmount),
+        ...(showSummaryGstColumn ? { gstValue: formatPdfInr(summary.gstAmount) } : {}),
         bold: true,
         dividerBefore: summary.nonTaxableAmount === 0 && !hasAnyDiscount,
       });
@@ -508,6 +551,7 @@ export function buildEstimatePdfBreakdown(estimate: Estimate): EstimatePdfBreakd
   return {
     isComponentMode: summary.isComponentMode,
     hasAnyPartDiscount,
+    showSummaryGstColumn,
     items,
     summaryRows,
     componentBreakdown: summary.componentBreakdown,
@@ -550,8 +594,8 @@ export function buildEstimatePrintableHtml(
   const localizeSummaryLabel = (rawLabel: string): string => {
     if (!isHi) return rawLabel;
     if (rawLabel === 'Parts Total') return 'पार्ट्स कुल';
-    if (rawLabel.startsWith('Computer Charges')) {
-      return rawLabel.replace('Computer Charges', 'कंप्यूटर शुल्क').replace('(GST ', '(जीएसटी ');
+    if (rawLabel.startsWith('Laptop Charges')) {
+      return rawLabel.replace('Laptop Charges', 'लैपटॉप शुल्क').replace('(GST ', '(जीएसटी ');
     }
     if (rawLabel.startsWith('Labour Charges')) {
       return rawLabel.replace('Labour Charges', 'लेबर शुल्क').replace('(GST ', '(जीएसटी ');
@@ -600,12 +644,20 @@ export function buildEstimatePrintableHtml(
     })
     .join('');
 
+  const showSummaryGstCol = breakdown.showSummaryGstColumn;
+
   const summaryRowsHtml = breakdown.summaryRows
     .map((row) => {
       const valHtml = escapeHtml(row.value.replace(/^Rs\.\s*/, '₹'));
+      const gstCellContent =
+        row.gstValue && row.gstValue !== '-'
+          ? escapeHtml(row.gstValue.replace(/^Rs\.\s*/, '₹'))
+          : row.gstValue === '-'
+            ? '—'
+            : '';
       const localizedLabel = localizeSummaryLabel(row.label);
       if (row.grand) {
-        return `<tr class="grand"><td>${escapeHtml(localizedLabel)}</td><td class="num mono">${valHtml}</td></tr>`;
+        return `<tr class="grand"><td>${escapeHtml(localizedLabel)}</td><td class="num mono"${showSummaryGstCol ? ' colspan="2"' : ''}>${valHtml}</td></tr>`;
       }
       const cls = [
         row.dividerBefore ? 'divider-top' : '',
@@ -614,7 +666,7 @@ export function buildEstimatePrintableHtml(
       ]
         .filter(Boolean)
         .join(' ');
-      return `<tr class="${cls}"><td>${escapeHtml(localizedLabel)}</td><td class="num mono">${valHtml}</td></tr>`;
+      return `<tr class="${cls}"><td>${escapeHtml(localizedLabel)}</td><td class="num mono">${valHtml}</td>${showSummaryGstCol ? `<td class="num gst-col mono">${gstCellContent}</td>` : ''}</tr>`;
     })
     .join('');
 
@@ -794,6 +846,22 @@ export function buildEstimatePrintableHtml(
       border-collapse: collapse;
       margin: 0;
     }
+    .totals-table th {
+      background: #0f172a;
+      color: #ffffff;
+      font-size: 9px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 5.5px 10px;
+      text-align: left;
+      border-bottom: 1px solid #0f172a;
+    }
+    .totals-table th.num {
+      text-align: right;
+      border-left: 1px solid #334155;
+      white-space: nowrap;
+    }
     .totals-table td {
       border: none;
       border-bottom: 1px solid #e2e8f0;
@@ -802,8 +870,12 @@ export function buildEstimatePrintableHtml(
       color: #334155;
     }
     .totals-table td.num {
-      width: 184px;
+      width: 148px;
       border-left: 1px solid #cbd5e1;
+    }
+    .totals-table td.gst-col {
+      width: 132px;
+      color: #1e293b;
     }
     .totals-table tr:nth-child(even):not(.grand) {
       background: #f8fafc;
@@ -957,7 +1029,14 @@ export function buildEstimatePrintableHtml(
     <div class="summary-section">
       <div class="totals-box">
         <table class="totals-table">
-          ${summaryRowsHtml}
+          ${
+            showSummaryGstCol
+              ? `<thead><tr><th>${isHi ? 'विवरण' : 'Description'}</th><th class="num">${isHi ? 'राशि' : 'Amount'}</th><th class="num">${isHi ? 'जीएसटी राशि' : 'GST Amount'}</th></tr></thead>`
+              : ''
+          }
+          <tbody>
+            ${summaryRowsHtml}
+          </tbody>
         </table>
       </div>
       ${
@@ -1467,21 +1546,43 @@ export function createEstimatePdfDocument(
   y += 5;
 
   // ==================== D. FULL-WIDTH CHARGES & TAX SUMMARY ====================
-  // Matches the exact width (186mm) and right column alignment (col.gstL = 50mm value col)
-  // of the Parts Details table above so the document feels cohesive with zero wasted left void.
+  // When component GST is active, renders 3 columns: DESCRIPTION | AMOUNT | GST AMOUNT
+  // right next to the without-GST amount so every charge's tax is immediately clear.
   const summaryX = margin;
   const summaryWidth = contentWidth;
-  const summaryValDividerX = col.gstL; // Aligns cleanly with the GST | AMOUNT boundary above
+  const showSummaryGstCol = breakdown.showSummaryGstColumn;
+  const summaryGstColWidth = 34; // 166mm -> 200mm
+  const summaryAmtColWidth = 36; // 130mm -> 166mm
+  const summaryGstDividerX = showSummaryGstCol ? rightEdge - summaryGstColWidth : rightEdge;
+  const summaryValDividerX = showSummaryGstCol
+    ? summaryGstDividerX - summaryAmtColWidth
+    : col.gstL; // Aligns cleanly with the GST | AMOUNT boundary above when 2-col
 
+  const summaryHeaderHeight = showSummaryGstCol ? 6.8 : 0;
   const summaryRowHeight = 7.0;
   const grandRowHeight = 9.2;
   const nonGrandCount = breakdown.summaryRows.filter((r) => !r.grand).length;
-  const totalSummaryHeight = nonGrandCount * summaryRowHeight + grandRowHeight;
+  const totalSummaryHeight = summaryHeaderHeight + nonGrandCount * summaryRowHeight + grandRowHeight;
 
   ensureSpace(totalSummaryHeight + 4);
   const summaryStartY = y;
 
   let sCursor = summaryStartY;
+  if (showSummaryGstCol) {
+    pdf.setFillColor(...INK);
+    pdf.setDrawColor(...INK);
+    pdf.setLineWidth(0.3);
+    pdf.rect(summaryX, sCursor, summaryWidth, summaryHeaderHeight, 'FD');
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.2);
+    pdf.setTextColor(255, 255, 255);
+    pdf.text('DESCRIPTION', summaryX + 3.2, sCursor + 4.6);
+    pdf.text('AMOUNT', summaryGstDividerX - 3.2, sCursor + 4.6, { align: 'right' });
+    pdf.text('GST AMOUNT', rightEdge - 3.2, sCursor + 4.6, { align: 'right' });
+    sCursor += summaryHeaderHeight;
+  }
+
+  const rowsStartY = sCursor;
   let regularRowIdx = 0;
 
   for (const row of breakdown.summaryRows) {
@@ -1526,15 +1627,23 @@ export function createEstimatePdfDocument(
       drawSingleLineMixed(row.label, summaryX + 3.2, sCursor + 4.8, rowFontStyle, rowFontSize, 'left');
       pdf.setFont('helvetica', rowFontStyle);
       pdf.setFontSize(rowFontSize);
-      pdf.text(row.value, rightEdge - 3.2, sCursor + 4.8, { align: 'right' });
+      const valRightX = showSummaryGstCol ? summaryGstDividerX - 3.2 : rightEdge - 3.2;
+      pdf.text(row.value, valRightX, sCursor + 4.8, { align: 'right' });
 
-      // Row horizontal hairline & vertical column divider
+      if (showSummaryGstCol && row.gstValue) {
+        pdf.text(row.gstValue, rightEdge - 3.2, sCursor + 4.8, { align: 'right' });
+      }
+
+      // Row horizontal hairline & vertical column divider(s)
       pdf.setDrawColor(...HAIRLINE);
       pdf.setLineWidth(0.2);
       pdf.line(summaryX, sCursor + summaryRowHeight, rightEdge, sCursor + summaryRowHeight);
       pdf.setDrawColor(...BORDER);
       pdf.setLineWidth(0.22);
       pdf.line(summaryValDividerX, sCursor, summaryValDividerX, sCursor + summaryRowHeight);
+      if (showSummaryGstCol) {
+        pdf.line(summaryGstDividerX, sCursor, summaryGstDividerX, sCursor + summaryRowHeight);
+      }
 
       sCursor += summaryRowHeight;
       regularRowIdx += 1;
@@ -1545,7 +1654,7 @@ export function createEstimatePdfDocument(
   if (nonGrandCount > 0) {
     pdf.setDrawColor(...BORDER);
     pdf.setLineWidth(0.28);
-    pdf.rect(summaryX, summaryStartY, summaryWidth, nonGrandCount * summaryRowHeight, 'S');
+    pdf.rect(summaryX, rowsStartY, summaryWidth, nonGrandCount * summaryRowHeight, 'S');
   }
 
   y = sCursor + 5;

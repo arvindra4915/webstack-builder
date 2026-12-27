@@ -330,7 +330,7 @@ export function calculateEstimateTotals(input: EstimateCalculationInput): Estima
   rawComponents.push({
     key: 'charge_computer',
     category: 'COMPUTER',
-    label: 'Computer Charges',
+    label: 'Laptop Charges',
     baseAmount: computer,
     discountPercent: 0,
     itemDiscountAmount: 0,
