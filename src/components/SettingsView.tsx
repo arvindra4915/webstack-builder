@@ -123,6 +123,12 @@ export function SettingsView({
   const [logoError, setLogoError] = useState<string | null>(null);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const activeScopeKey = storageOrgId || user.organizationId;
+  const isSettingsDirtyRef = useRef(false);
+  const isProfileDirtyRef = useRef(false);
+  const lastScopeKeyRef = useRef(activeScopeKey);
+  const lastSettingsSigRef = useRef('');
+  const lastProfileSigRef = useRef('');
 
   // Session PIN security state (stored strictly as salted SHA-256 hash)
   const [currentPinInput, setCurrentPinInput] = useState('');
@@ -168,21 +174,43 @@ export function SettingsView({
   ]);
 
   useEffect(() => {
+    if (lastScopeKeyRef.current !== activeScopeKey) {
+      lastScopeKeyRef.current = activeScopeKey;
+      isSettingsDirtyRef.current = false;
+      isProfileDirtyRef.current = false;
+      lastSettingsSigRef.current = '';
+      lastProfileSigRef.current = '';
+    }
+  }, [activeScopeKey]);
+
+  const settingsSig = settings
+    ? `${settings.organizationName}|${settings.warehouseCode}|${settings.defaultMinStock}|${settings.lowStockAlertPercent}`
+    : '';
+
+  useEffect(() => {
     if (!settings) return;
+    if (isSettingsDirtyRef.current) return;
+    if (lastSettingsSigRef.current === settingsSig) return;
+    lastSettingsSigRef.current = settingsSig;
     setOrgName(settings.organizationName);
     setWarehouseCode(settings.warehouseCode);
     setDefaultMinStock(String(settings.defaultMinStock));
     setLowStockPercent(String(settings.lowStockAlertPercent));
-  }, [settings]);
+  }, [settings, settingsSig]);
+
+  const companyProfileSig = `${companyProfile.companyName}|${companyProfile.logoDataUrl}|${companyProfile.address}|${companyProfile.phone}|${companyProfile.gstin}|${companyProfile.termsAndConditions}`;
 
   useEffect(() => {
+    if (isProfileDirtyRef.current) return;
+    if (lastProfileSigRef.current === companyProfileSig) return;
+    lastProfileSigRef.current = companyProfileSig;
     setProfileName(companyProfile.companyName);
     setProfileLogo(companyProfile.logoDataUrl);
     setProfileAddress(companyProfile.address);
     setProfilePhone(companyProfile.phone);
     setProfileGstin(companyProfile.gstin);
     setProfileTerms(companyProfile.termsAndConditions);
-  }, [companyProfile]);
+  }, [companyProfile, companyProfileSig]);
 
   const handleLogoFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -192,6 +220,7 @@ export function SettingsView({
     setUploadingLogo(true);
     try {
       const dataUrl = await compressLogoImageFile(file, language);
+      isProfileDirtyRef.current = true;
       setProfileLogo(dataUrl);
     } catch (err) {
       setLogoError(err instanceof Error ? err.message : t('logoProcessFailedErr'));
@@ -211,6 +240,10 @@ export function SettingsView({
       gstin: profileGstin,
       termsAndConditions: profileTerms,
     });
+    if (!isPinLocked) {
+      isProfileDirtyRef.current = false;
+      lastProfileSigRef.current = companyProfileSig;
+    }
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -221,6 +254,10 @@ export function SettingsView({
       defaultMinStock: Number(defaultMinStock) || 0,
       lowStockAlertPercent: Number(lowStockPercent) || 0,
     });
+    if (!isPinLocked) {
+      isSettingsDirtyRef.current = false;
+      lastSettingsSigRef.current = settingsSig;
+    }
   };
 
   const handleSavePin = async (e: FormEvent) => {
@@ -280,14 +317,11 @@ export function SettingsView({
   };
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full space-y-5">
       <div className="rs-reveal">
-        <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
+        <h1 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
           {t('settingsTitle')}
         </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          {t('settingsSubtitle')}
-        </p>
       </div>
 
       {/* Language & Theme */}
@@ -891,7 +925,10 @@ export function SettingsView({
                     <button
                       type="button"
                       disabled={saving}
-                      onClick={() => setProfileLogo('')}
+                      onClick={() => {
+                        isProfileDirtyRef.current = true;
+                        setProfileLogo('');
+                      }}
                       className="min-h-[38px] px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-900/70 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -911,7 +948,10 @@ export function SettingsView({
                     maxLength={120}
                     placeholder={t('companyNamePlaceholder')}
                     value={profileName}
-                    onChange={(e) => setProfileName(e.target.value)}
+                    onChange={(e) => {
+                      isProfileDirtyRef.current = true;
+                      setProfileName(e.target.value);
+                    }}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm"
                   />
                 </div>
@@ -924,7 +964,10 @@ export function SettingsView({
                     maxLength={30}
                     placeholder={t('companyPhonePlaceholder')}
                     value={profilePhone}
-                    onChange={(e) => setProfilePhone(e.target.value)}
+                    onChange={(e) => {
+                      isProfileDirtyRef.current = true;
+                      setProfilePhone(e.target.value);
+                    }}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono"
                   />
                 </div>
@@ -940,7 +983,10 @@ export function SettingsView({
                     maxLength={300}
                     placeholder={t('companyAddressPlaceholder')}
                     value={profileAddress}
-                    onChange={(e) => setProfileAddress(e.target.value)}
+                    onChange={(e) => {
+                      isProfileDirtyRef.current = true;
+                      setProfileAddress(e.target.value);
+                    }}
                     className="rs-input w-full px-3 py-2 rounded-xl text-sm resize-y"
                   />
                 </div>
@@ -953,7 +999,10 @@ export function SettingsView({
                     maxLength={30}
                     placeholder={t('companyGstinPlaceholder')}
                     value={profileGstin}
-                    onChange={(e) => setProfileGstin(e.target.value.toUpperCase())}
+                    onChange={(e) => {
+                      isProfileDirtyRef.current = true;
+                      setProfileGstin(e.target.value.toUpperCase());
+                    }}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono uppercase"
                   />
                   <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
@@ -971,7 +1020,10 @@ export function SettingsView({
                   maxLength={1000}
                   placeholder={t('defaultTermsPlaceholder')}
                   value={profileTerms}
-                  onChange={(e) => setProfileTerms(e.target.value)}
+                  onChange={(e) => {
+                    isProfileDirtyRef.current = true;
+                    setProfileTerms(e.target.value);
+                  }}
                   className="rs-input w-full px-3 py-2 rounded-xl text-sm resize-y"
                 />
               </div>
@@ -1001,7 +1053,10 @@ export function SettingsView({
                     required
                     maxLength={120}
                     value={orgName}
-                    onChange={(e) => setOrgName(e.target.value)}
+                    onChange={(e) => {
+                      isSettingsDirtyRef.current = true;
+                      setOrgName(e.target.value);
+                    }}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm"
                   />
                 </div>
@@ -1014,7 +1069,10 @@ export function SettingsView({
                     required
                     maxLength={40}
                     value={warehouseCode}
-                    onChange={(e) => setWarehouseCode(e.target.value.toUpperCase())}
+                    onChange={(e) => {
+                      isSettingsDirtyRef.current = true;
+                      setWarehouseCode(e.target.value.toUpperCase());
+                    }}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono uppercase"
                   />
                 </div>
@@ -1029,7 +1087,10 @@ export function SettingsView({
                     type="number"
                     min={0}
                     value={defaultMinStock}
-                    onChange={(e) => setDefaultMinStock(e.target.value)}
+                    onChange={(e) => {
+                      isSettingsDirtyRef.current = true;
+                      setDefaultMinStock(e.target.value);
+                    }}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums"
                   />
                 </div>
@@ -1042,7 +1103,10 @@ export function SettingsView({
                     min={0}
                     max={500}
                     value={lowStockPercent}
-                    onChange={(e) => setLowStockPercent(e.target.value)}
+                    onChange={(e) => {
+                      isSettingsDirtyRef.current = true;
+                      setLowStockPercent(e.target.value);
+                    }}
                     className="rs-input w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono tabular-nums"
                   />
                 </div>

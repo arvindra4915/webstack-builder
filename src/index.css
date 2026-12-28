@@ -2,35 +2,48 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: Calibri, "Segoe UI", Arial, sans-serif;
-  --font-sans: Calibri, "Segoe UI", Arial, sans-serif;
-  --font-mono: Calibri, "Segoe UI", Arial, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-sans: "DM Sans", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Noto Sans Devanagari", ui-monospace, monospace;
+  --color-blue-50: #eff5fb;
+  --color-blue-100: #dbe8f6;
+  --color-blue-200: #b9d1ec;
+  --color-blue-600: #1360b5;
+  --color-blue-700: #0b4f9c;
+  --color-blue-800: #093e7a;
+  --color-blue-900: #0a305c;
+  --color-blue-950: #081e3b;
+  --radius-lg: 0.375rem;
+  --radius-xl: 0.5rem;
+  --radius-2xl: 0.625rem;
 }
 
 :root {
   --rs-ease-out: cubic-bezier(0.2, 0, 0, 1);
-  --rs-canvas: #f8fafc;
+  --rs-canvas: #f1f5f9;
   --rs-surface: #ffffff;
   --rs-surface-muted: #f8fafc;
-  --rs-border: #e2e8f0;
-  --rs-border-strong: #cbd5e1;
-  --rs-accent: #1d4ed8;
-  --rs-accent-hover: #1e40af;
+  --rs-border: #cbd5e1;
+  --rs-border-subtle: #e2e8f0;
+  --rs-border-strong: #94a3b8;
+  --rs-accent: #0b4f9c;
+  --rs-accent-hover: #093e7a;
 }
 
 .dark {
-  --rs-canvas: #020617;
-  --rs-surface: #0f172a;
-  --rs-surface-muted: #1e293b;
+  --rs-canvas: #0b1120;
+  --rs-surface: #111827;
+  --rs-surface-muted: #0f172a;
   --rs-border: #1e293b;
+  --rs-border-subtle: #1e293b;
   --rs-border-strong: #334155;
-  --rs-accent: #1d4ed8;
-  --rs-accent-hover: #2563eb;
+  --rs-accent: #2563eb;
+  --rs-accent-hover: #1d4ed8;
 }
 
 @layer base {
   html {
-    font-family: Calibri, "Segoe UI", Arial, sans-serif;
+    font-family: var(--font-sans);
     scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -60,19 +73,19 @@
   select,
   textarea {
     &:focus-visible {
-      outline: 2px solid #1d4ed8;
+      outline: 2px solid var(--rs-accent);
       outline-offset: 2px;
     }
   }
 }
 
-/* Flat Industrial Neutral Canvas (zero decorative radial glows or grid noise) */
+/* Flat Cool-Slate Industrial Canvas */
 .rs-canvas-bg,
 .rs-auth-bg {
   background-color: var(--rs-canvas);
 }
 
-/* Crisp 1px-Border Flat ERP Surface */
+/* Crisp 1px-Border Flat DMS Surface */
 .rs-surface {
   background-color: var(--rs-surface);
   border: 1px solid var(--rs-border);
@@ -90,7 +103,7 @@
   transform: translate3d(0, -1px, 0);
 }
 
-/* Solid Royal Blue (#1d4ed8) Primary Action Button — zero gradients, zero glow */
+/* Solid Corporate Steel Blue (#0B4F9C) Primary Action Button */
 .rs-btn-primary {
   background-color: var(--rs-accent);
   color: #ffffff;
@@ -135,18 +148,23 @@
 }
 
 .rs-input:focus {
-  border-color: #1d4ed8;
-  box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.16);
+  border-color: var(--rs-accent);
+  box-shadow: 0 0 0 2px rgba(11, 79, 156, 0.14);
 }
 
 .dark .rs-input:focus {
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.24);
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.22);
 }
 
-/* Crisp Table Row Hover */
+/* Crisp Ledger Table Header & Row Hover */
+.rs-table-head {
+  background-color: var(--rs-surface-muted);
+  border-bottom: 1px solid var(--rs-border);
+}
+
 .rs-table-row {
-  transition: background-color 150ms ease-out;
+  transition: background-color 120ms ease-out;
 }
 
 .rs-table-row:hover {
@@ -154,7 +172,7 @@
 }
 
 .dark .rs-table-row:hover {
-  background-color: rgba(30, 41, 59, 0.5);
+  background-color: rgba(30, 41, 59, 0.55);
 }
 
 /* Fast, Subtle 150ms GPU-Composited Micro-Interactions (Zero Slowdown) */

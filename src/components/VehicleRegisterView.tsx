@@ -1895,15 +1895,15 @@ export function VehicleRegisterView({
             {onSaveDraft && (
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                  {language === 'hi' ? 'ड्राफ्ट नोट्स (वैकल्पिक — जैसे मैकेनिक का नाम / काम)' : 'Draft Notes (Optional — e.g. mechanic name / pending work)'}
+                  {language === 'hi' ? 'ड्राफ्ट नोट्स' : 'Draft Notes'}
                 </label>
                 <input
                   type="text"
                   maxLength={300}
                   value={draftNotes}
                   onChange={(e) => setDraftNotes(e.target.value)}
-                  placeholder={language === 'hi' ? 'वैकल्पिक टिप्पणी...' : 'Optional note...'}
-                  className="w-full min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  placeholder={language === 'hi' ? 'वैकल्पिक टिप्पणी' : 'Optional note'}
+                  className="w-full min-h-[36px] px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
                 />
               </div>
             )}
@@ -2208,10 +2208,10 @@ export function VehicleRegisterView({
                               ) : (
                                 <input
                                   type="text"
-                                  placeholder="Description (e.g. Bolt, Wire, Tape)"
+                                  placeholder="Description"
                                   value={row.customDescription ?? ''}
                                   onChange={(e) => updateItemRow(idx, { customDescription: e.target.value })}
-                                  className="w-full min-h-[36px] px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/30 text-xs text-slate-900 dark:text-slate-100"
+                                  className="w-full min-h-[36px] px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/30 text-xs text-slate-900 dark:text-slate-100"
                                 />
                               )}
                             </td>
@@ -2236,10 +2236,10 @@ export function VehicleRegisterView({
                               ) : (
                                 <input
                                   type="text"
-                                  placeholder="Rack (e.g. OTC, A1)"
+                                  placeholder="Rack code"
                                   value={row.customRackCode ?? ''}
                                   onChange={(e) => updateItemRow(idx, { customRackCode: e.target.value })}
-                                  className="w-full min-w-[140px] min-h-[36px] px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/30 text-xs text-slate-900 dark:text-slate-100 uppercase font-mono"
+                                  className="w-full min-w-[140px] min-h-[36px] px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/30 text-xs text-slate-900 dark:text-slate-100 uppercase font-mono"
                                 />
                               )}
                             </td>

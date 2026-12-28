@@ -243,18 +243,25 @@ export function DashboardView({
   };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
+    <div className="space-y-4 sm:space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
           {t('dashboardTitle')}
         </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          {t('dashboardSubtitle')}
-        </p>
+        {canOperate && (
+          <button
+            type="button"
+            onClick={() => onNavigate('operations')}
+            className="rs-btn-primary h-9 px-3.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <span>{t('navOperations')}</span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {/* Single-elevation 4-column KPI Strip */}
-      <section className="rs-surface rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200 dark:divide-slate-800">
+      <section className="rs-surface rounded-md overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200 dark:divide-slate-800">
         <button
           type="button"
           onClick={() => onNavigateToInventoryParts?.()}
@@ -323,9 +330,9 @@ export function DashboardView({
       </section>
 
       {/* Smart Part Locator Quick Search Bar */}
-      <section className="rs-surface rounded-xl p-5 sm:p-6 space-y-4">
+      <section className="rs-surface rounded-md p-4 sm:p-5 space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+          <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-slate-100 uppercase tracking-wide">
             {t('quickLocatorTitle')}
           </h2>
           <button
@@ -354,7 +361,7 @@ export function DashboardView({
               onKeyDown={quickSearchInputHandlers.onKeyDown}
               onPaste={quickSearchInputHandlers.onPaste}
               placeholder={t('quickLocatorSearchPlaceholderCross')}
-              className="rs-input w-full min-h-[44px] pl-10 pr-4 py-2 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+              className="rs-input w-full min-h-[40px] pl-10 pr-4 py-1.5 rounded-md text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
             />
           </div>
           <button
@@ -363,7 +370,7 @@ export function DashboardView({
               setScannerOpen(true);
               void onOpenScanner;
             }}
-            className="rs-btn-secondary min-h-[44px] px-4 py-2 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+            className="rs-btn-secondary min-h-[40px] px-3.5 py-1.5 rounded-md text-sm font-medium text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
           >
             <Camera className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
             <span>{t('scanBarcode')}</span>
@@ -432,12 +439,12 @@ export function DashboardView({
                       {part.description}
                     </span>
                     {supersession.isSuperseded && (
-                      <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-semibold">
+                      <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
                         {t('badgeSuperseded')}
                       </span>
                     )}
                     {supersession.hasInStockAlternate && (
-                      <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
+                      <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400">
                         {t('badgeAltAvailable')}
                       </span>
                     )}
@@ -518,13 +525,11 @@ export function DashboardView({
       </section>
 
       {/* Compact Smart Stock Monitoring Widget — single-elevation hairline strip */}
-      <section className="rs-surface rounded-xl overflow-hidden">
-        <div className="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
-              <TrendingUp className="w-4 h-4 text-blue-700 dark:text-blue-400" />
-            </div>
-            <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+      <section className="rs-surface rounded-md overflow-hidden">
+        <div className="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
+            <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-slate-100 uppercase tracking-wide">
               {t('smartMonitoringTitle')}
             </h2>
           </div>
@@ -532,7 +537,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => onNavigate('fsnAgeing')}
-              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-xs font-semibold text-blue-700 dark:text-blue-300 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150"
+              className="text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
             >
               <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>{t('fsnOpenAnalysisBtn')}</span>
@@ -540,7 +545,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => onNavigate('vehicleRegister')}
-              className="group min-h-[36px] text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
+              className="group text-xs font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
             >
               <span>{t('viewSmartAnalytics')}</span>
               <ArrowRight
@@ -604,18 +609,18 @@ export function DashboardView({
       </section>
 
       {/* Two-column Split: Low Stock Alerts + Recent Movements */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
         {/* Minimum Stock Alerts */}
-        <section className="lg:col-span-6 rs-surface rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+        <section className="lg:col-span-6 rs-surface rounded-md overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-slate-100 uppercase tracking-wide">
               {t('lowStockAlertsTitle')}
             </h2>
             <div className="flex items-center gap-3 shrink-0">
               <button
                 type="button"
                 onClick={() => onNavigate('reorderPo')}
-                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-xs font-semibold text-blue-700 dark:text-blue-300 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150"
+                className="text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
               >
                 <ClipboardList className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>{t('openReorderPoBtn')}</span>
@@ -623,7 +628,7 @@ export function DashboardView({
               <button
                 type="button"
                 onClick={() => onNavigate('reports')}
-                className="group min-h-[36px] text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
+                className="group text-xs font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
               >
                 <span>{t('viewAll')}</span>
                 <ArrowRight
@@ -635,7 +640,7 @@ export function DashboardView({
           </div>
 
           {metrics.alerts.length === 0 ? (
-            <p className="p-6 text-sm text-slate-500 dark:text-slate-400">
+            <p className="p-5 text-sm text-slate-500 dark:text-slate-400">
               {t('lowStockEmpty')}
             </p>
           ) : (
@@ -643,21 +648,21 @@ export function DashboardView({
               {metrics.alerts.map((alert) => (
                 <li
                   key={alert.id}
-                  className="rs-table-row px-5 py-3.5 flex items-center justify-between gap-3"
+                  className="rs-table-row px-4 py-2.5 flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                      <span className="font-mono font-semibold">{alert.partNumber}</span> · {alert.description}
+                      <span className="font-mono text-[13px] font-semibold">{alert.partNumber}</span> · {alert.description}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                       {alert.where} · {t('balanceShort')} <strong className="font-mono tabular-nums text-slate-700 dark:text-slate-300">{alert.balance}</strong> ({t('minShort')} <span className="font-mono tabular-nums">{alert.minStock}</span>)
                     </p>
                   </div>
                   <span
-                    className={`inline-flex items-center px-2 py-0.5 rounded-md border text-xs font-semibold whitespace-nowrap shrink-0 ${
+                    className={`text-xs font-semibold whitespace-nowrap shrink-0 ${
                       alert.status === 'out_of_stock'
-                        ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
-                        : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                        ? 'text-rose-700 dark:text-rose-400'
+                        : 'text-amber-700 dark:text-amber-400'
                     }`}
                   >
                     {alert.status === 'out_of_stock' ? t('statusOutOfStock') : t('statusLowStock')}
@@ -669,15 +674,15 @@ export function DashboardView({
         </section>
 
         {/* Recent Stock Movements */}
-        <section className="lg:col-span-6 rs-surface rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-            <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+        <section className="lg:col-span-6 rs-surface rounded-md overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex items-center justify-between gap-3">
+            <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-slate-100 uppercase tracking-wide">
               {t('recentMovementsTitle')}
             </h2>
             <button
               type="button"
               onClick={() => onNavigate('movements')}
-              className="group min-h-[36px] text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
+              className="group text-xs font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
             >
               <span>{t('viewAll')}</span>
               <ArrowRight
@@ -688,16 +693,16 @@ export function DashboardView({
           </div>
 
           {movements.length === 0 ? (
-            <p className="p-6 text-sm text-slate-500 dark:text-slate-400">
+            <p className="p-5 text-sm text-slate-500 dark:text-slate-400">
               {t('recentMovementsEmpty')}
             </p>
           ) : (
             <ul className="divide-y divide-slate-200 dark:divide-slate-800">
               {movements.slice(0, 5).map((m) => (
-                <li key={m.id} className="rs-table-row px-5 py-3.5 flex items-center justify-between gap-3">
+                <li key={m.id} className="rs-table-row px-4 py-2.5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                      <span className="font-mono font-semibold">{m.partNumber}</span> · {m.partDescription}
+                      <span className="font-mono text-[13px] font-semibold">{m.partNumber}</span> · {m.partDescription}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono">
                       {m.rackCode ? `${t('rack')} ${m.rackCode}` : ''} {m.referenceNo ? `· ${t('refShort')} ${m.referenceNo}` : ''}
@@ -705,15 +710,15 @@ export function DashboardView({
                   </div>
                   <div className="text-right shrink-0">
                     <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-md border text-xs font-mono font-semibold tabular-nums ${
+                      className={`text-sm font-mono font-bold tabular-nums ${
                         m.quantity > 0
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
-                          : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-rose-700 dark:text-rose-400'
                       }`}
                     >
                       {m.quantity > 0 ? `+${m.quantity}` : m.quantity}
                     </span>
-                    <p className="mt-1 text-[10px] text-slate-400 uppercase tracking-wider font-mono">
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 uppercase tracking-wider font-mono">
                       {movementTypeLabel(m.type)}
                     </p>
                   </div>

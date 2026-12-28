@@ -405,12 +405,9 @@ export function ReportsView({
                 <Target className="w-5 h-5 text-blue-600 dark:text-blue-400" />
               </div>
               <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   {t('dailySalesTarget')}
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Default daily part sales target (e.g. ₹70,000 / day)
-                </p>
               </div>
             </div>
 
