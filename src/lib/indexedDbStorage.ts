@@ -346,10 +346,14 @@ export async function loadOrgBulkDataFromIdb(
 
   return {
     parts: parts.sort((a, b) => a.partNumber.localeCompare(b.partNumber)),
-    racks: racks.sort((a, b) => a.code.localeCompare(b.code)),
+    racks: racks.sort((a, b) =>
+      a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' })
+    ),
     balances: balances.sort((a, b) => {
       const p = a.partNumber.localeCompare(b.partNumber);
-      return p !== 0 ? p : a.rackCode.localeCompare(b.rackCode);
+      return p !== 0
+        ? p
+        : a.rackCode.localeCompare(b.rackCode, undefined, { numeric: true, sensitivity: 'base' });
     }),
     movements: movements.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? '')),
     vehicleEntries: vehicleEntries.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')),

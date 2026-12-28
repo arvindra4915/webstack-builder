@@ -238,10 +238,13 @@ function mergeById<T extends { id: string }>(
 }
 
 const sortParts = (a: Part, b: Part) => a.partNumber.localeCompare(b.partNumber);
-const sortRacks = (a: Rack, b: Rack) => a.code.localeCompare(b.code);
+const sortRacks = (a: Rack, b: Rack) =>
+  a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' });
 const sortBalances = (a: StockBalance, b: StockBalance) => {
   const p = a.partNumber.localeCompare(b.partNumber);
-  return p !== 0 ? p : a.rackCode.localeCompare(b.rackCode);
+  return p !== 0
+    ? p
+    : a.rackCode.localeCompare(b.rackCode, undefined, { numeric: true, sensitivity: 'base' });
 };
 const sortMovements = (a: Movement, b: Movement) =>
   (b.createdAt ?? '').localeCompare(a.createdAt ?? '');

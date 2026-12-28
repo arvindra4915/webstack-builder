@@ -106,7 +106,10 @@ function getExportableOilDrums(lubricantDrums: readonly LubricantDrum[]): Lubric
     .filter((d) => d.status === 'ACTIVE' || (Number(d.remainingLitres) || 0) > 0)
     .sort((a, b) => {
       if (a.status !== b.status) return a.status === 'ACTIVE' ? -1 : 1;
-      const byRack = (a.rackLocation || '').localeCompare(b.rackLocation || '');
+      const byRack = (a.rackLocation || '').localeCompare(b.rackLocation || '', undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
       if (byRack !== 0) return byRack;
       return (a.containerId || '').localeCompare(b.containerId || '');
     });

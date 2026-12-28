@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -6,7 +6,7 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   BarChart3,
-  ChevronDown,
+  Bell,
   ClipboardCheck,
   ClipboardList,
   Clock,
@@ -26,6 +26,7 @@ import {
   Truck,
   Unlock,
   Users,
+  Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ import { formatRelativeBackupTime } from '../lib/backupTracker.ts';
 import {
   isAdminRole,
   isPlatformOwnerRole,
+  isStoreOperatorRole,
 } from '../lib/inventoryService.ts';
 import type { Language, NavSection, UserProfile, UserRole } from '../types/rackstock.ts';
 import { RS_EASE } from './MotionPrimitives.tsx';
@@ -73,7 +75,7 @@ interface NavItemDef {
   id: NavSection;
   labelKey: TranslationKey;
   icon: typeof LayoutDashboard;
-  primary?: boolean;
+  group: 'platform' | 'core' | 'tools' | 'admin';
   access?: 'platform_owner' | 'store_admin';
 }
 
@@ -82,26 +84,28 @@ const ALL_NAV_ITEMS: NavItemDef[] = [
     id: 'platform',
     labelKey: 'navPlatform',
     icon: ShieldCheck,
+    group: 'platform',
     access: 'platform_owner',
   },
-  { id: 'dashboard', labelKey: 'navDashboard', icon: LayoutDashboard, primary: true },
-  { id: 'inventory', labelKey: 'navInventory', icon: Package, primary: true },
-  { id: 'operations', labelKey: 'navOperations', icon: ArrowLeftRight, primary: true },
-  { id: 'vehicleRegister', labelKey: 'navVehicleRegister', icon: Truck, primary: true },
-  { id: 'reorderPo', labelKey: 'navReorderPo', icon: ClipboardList, primary: true },
-  { id: 'reports', labelKey: 'navReports', icon: BarChart3, primary: true },
-  { id: 'fsnAgeing', labelKey: 'navFsnAgeing', icon: Clock },
-  { id: 'audit', labelKey: 'navAuditTasks', icon: ClipboardCheck },
-  { id: 'movements', labelKey: 'navMovements', icon: History },
-  { id: 'excel', labelKey: 'navExcel', icon: FileSpreadsheet },
-  { id: 'users', labelKey: 'navUsers', icon: Users, access: 'store_admin' },
+  { id: 'dashboard', labelKey: 'navDashboard', icon: LayoutDashboard, group: 'core' },
+  { id: 'inventory', labelKey: 'navInventory', icon: Package, group: 'core' },
+  { id: 'operations', labelKey: 'navOperations', icon: ArrowLeftRight, group: 'core' },
+  { id: 'vehicleRegister', labelKey: 'navVehicleRegister', icon: Truck, group: 'core' },
+  { id: 'reorderPo', labelKey: 'navReorderPo', icon: ClipboardList, group: 'core' },
+  { id: 'fsnAgeing', labelKey: 'navFsnAgeing', icon: Clock, group: 'core' },
+  { id: 'audit', labelKey: 'navAuditTasks', icon: ClipboardCheck, group: 'core' },
+  { id: 'movements', labelKey: 'navMovements', icon: History, group: 'tools' },
+  { id: 'reports', labelKey: 'navReports', icon: BarChart3, group: 'tools' },
+  { id: 'excel', labelKey: 'navExcel', icon: FileSpreadsheet, group: 'tools' },
+  { id: 'users', labelKey: 'navUsers', icon: Users, group: 'admin', access: 'store_admin' },
   {
     id: 'backup',
     labelKey: 'navBackup',
     icon: DatabaseBackup,
+    group: 'admin',
     access: 'store_admin',
   },
-  { id: 'settings', labelKey: 'navSettings', icon: Settings },
+  { id: 'settings', labelKey: 'navSettings', icon: Settings, group: 'admin' },
 ];
 
 const MOBILE_PRIMARY_IDS: NavSection[] = [
@@ -145,35 +149,8 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
-  const [desktopMoreOpen, setDesktopMoreOpen] = useState(false);
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [backupBannerDismissed, setBackupBannerDismissed] = useState(false);
-
-  const moreRef = useRef<HTMLDivElement | null>(null);
-  const userMenuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const handleOutside = (e: MouseEvent) => {
-      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
-        setDesktopMoreOpen(false);
-      }
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
-        setUserMenuOpen(false);
-      }
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setDesktopMoreOpen(false);
-        setUserMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleKey);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleKey);
-    };
-  }, []);
 
   const visibleNav = ALL_NAV_ITEMS.filter((item) => {
     if (!item.access) return true;
@@ -182,11 +159,18 @@ export function AppShell({
     return true;
   });
 
-  const primaryDesktopNav = visibleNav.filter((item) => item.primary);
-  const overflowDesktopNav = visibleNav.filter((item) => !item.primary);
-  const activeInOverflow = overflowDesktopNav.some((item) => item.id === activeSection);
   const activeNavDef =
     ALL_NAV_ITEMS.find((n) => n.id === activeSection) ?? ALL_NAV_ITEMS[1];
+
+  const groups: Array<{
+    id: 'platform' | 'core' | 'tools' | 'admin';
+    titleKey: TranslationKey;
+  }> = [
+    { id: 'platform', titleKey: 'navGroupPlatform' },
+    { id: 'core', titleKey: 'navGroupCore' },
+    { id: 'tools', titleKey: 'navGroupTools' },
+    { id: 'admin', titleKey: 'navGroupAdmin' },
+  ];
 
   const getItemBadge = (id: NavSection): { count: number; danger?: boolean } | null => {
     if (id === 'platform' && pendingStoresCount > 0) return { count: pendingStoresCount };
@@ -196,11 +180,6 @@ export function AppShell({
     if (id === 'fsnAgeing' && deadStockCount > 0) return { count: deadStockCount, danger: true };
     return null;
   };
-
-  const overflowAlertCount = overflowDesktopNav.reduce((sum, item) => {
-    const b = getItemBadge(item.id);
-    return sum + (b ? b.count : 0);
-  }, 0);
 
   const getSectionHref = (section: NavSection): string => {
     if (typeof window === 'undefined') return `#${section}`;
@@ -216,16 +195,15 @@ export function AppShell({
   const handleNavLinkClick = (
     e: ReactMouseEvent<HTMLAnchorElement>,
     section: NavSection,
-    closeOverlays = false
+    closeMobileMore = false
   ) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
       return;
     }
     e.preventDefault();
     onSelectSection(section);
-    if (closeOverlays) {
+    if (closeMobileMore) {
       setMobileMoreOpen(false);
-      setDesktopMoreOpen(false);
     }
   };
 
@@ -237,140 +215,36 @@ export function AppShell({
     .join('');
 
   return (
-    <div className="min-h-screen flex flex-col rs-canvas-bg text-slate-900 dark:text-slate-100">
-      {/* Compact Mobile Sticky Header (48px) */}
-      <header className="lg:hidden sticky top-0 z-30 h-12 px-3 sm:px-5 flex items-center justify-between gap-3 bg-white dark:bg-[#111827] border-b border-slate-300 dark:border-slate-800 print:hidden">
-        <div className="flex items-center gap-2 min-w-0">
-          {activeSection !== 'dashboard' && (
+    <div className="min-h-screen flex flex-col lg:flex-row rs-canvas-bg text-slate-900 dark:text-slate-100">
+      {/* Desktop Left Sidebar — Option 2 OEM DMS steel-blue styling */}
+      {desktopSidebarOpen && (
+        <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen lg:pb-[56px] bg-white dark:bg-[#111827] border-r border-slate-300 dark:border-slate-800 print:hidden">
+          {/* Brand Wordmark */}
+          <div className="h-14 px-4 flex items-center gap-2.5 border-b border-slate-300 dark:border-slate-800 shrink-0">
+            <div className="w-7 h-7 rounded bg-blue-700 dark:bg-blue-600 text-white flex items-center justify-center shrink-0">
+              <Layers className="w-4 h-4" aria-hidden="true" />
+            </div>
             <button
               type="button"
               onClick={() => onSelectSection('dashboard')}
-              className="rs-btn-secondary w-8 h-8 rounded-md flex items-center justify-center text-slate-700 dark:text-slate-300 shrink-0"
-              title={t('navDashboard')}
+              className="font-display text-[15px] font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate text-left hover:text-blue-700 dark:hover:text-blue-400 transition-colors"
             >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          )}
-          <span className="font-display text-[15px] font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">
-            {t(activeNavDef.labelKey)}
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {!isOnline && (
-            <span
-              className="text-xs font-medium text-amber-700 dark:text-amber-400 inline-flex items-center gap-1 mr-1"
-              title={t('offlineLabel')}
-            >
-              <WifiOff className="w-3.5 h-3.5" />
-            </span>
-          )}
-          {isPinLocked && onOpenUnlockModal && (
-            <button
-              type="button"
-              onClick={onOpenUnlockModal}
-              aria-label={t('unlockBtn')}
-              className="rs-btn-primary w-8 h-8 rounded-md flex items-center justify-center shrink-0"
-            >
-              <Unlock className="w-4 h-4" />
-            </button>
-          )}
-          <NotificationCenter
-            t={t}
-            user={user}
-            pendingStoresCount={pendingStoresCount}
-            pendingApprovalsCount={pendingApprovalsCount}
-            lowStockCount={lowStockCount ?? 0}
-            onNavigate={onSelectSection}
-          />
-        </div>
-      </header>
-
-      {/* Desktop Option 2 OEM DMS Top Navigation Bar */}
-      <header className="hidden lg:block sticky top-0 z-30 bg-white dark:bg-[#111827] border-b border-slate-300 dark:border-slate-800 print:hidden">
-        <div className="max-w-[1440px] mx-auto h-14 px-5 flex items-center justify-between gap-4">
-          {/* Left: Wordmark */}
-          <button
-            type="button"
-            onClick={() => onSelectSection('dashboard')}
-            className="flex items-center gap-2 shrink-0 whitespace-nowrap group"
-          >
-            <span className="w-7 h-7 rounded bg-blue-700 dark:bg-blue-600 text-white flex items-center justify-center shrink-0">
-              <Layers className="w-4 h-4" aria-hidden="true" />
-            </span>
-            <span className="font-display text-[15px] font-bold tracking-tight text-slate-900 dark:text-slate-100 group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors">
               {organizationName || t('appName')}
-            </span>
-          </button>
+            </button>
+          </div>
 
-          {/* Center: Single-Line Horizontal Underline Tabs */}
-          <nav
-            aria-label="Primary navigation"
-            className="flex items-stretch h-full gap-1 min-w-0"
-          >
-            {primaryDesktopNav.map((item) => {
-              const active = activeSection === item.id;
-              const badge = getItemBadge(item.id);
+          {/* Navigation Groups */}
+          <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
+            {groups.map((grp) => {
+              const items = visibleNav.filter((n) => n.group === grp.id);
+              if (items.length === 0) return null;
               return (
-                <a
-                  key={item.id}
-                  href={getSectionHref(item.id)}
-                  onClick={(e) => handleNavLinkClick(e, item.id)}
-                  className={`relative px-3 flex items-center gap-1.5 text-[13px] whitespace-nowrap shrink-0 transition-colors no-underline border-b-2 ${
-                    active
-                      ? 'border-blue-700 dark:border-blue-400 text-blue-700 dark:text-blue-400 font-semibold'
-                      : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 font-medium'
-                  }`}
-                >
-                  <span>{t(item.labelKey)}</span>
-                  {badge && (
-                    <span
-                      className={`font-mono text-[10px] font-bold tabular-nums px-1 py-0.5 rounded leading-none ${
-                        badge.danger
-                          ? 'bg-rose-600 text-white'
-                          : 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
-                      }`}
-                    >
-                      {badge.count}
-                    </span>
-                  )}
-                </a>
-              );
-            })}
-
-            {/* Overflow "More" Dropdown */}
-            <div ref={moreRef} className="relative flex items-stretch">
-              <button
-                type="button"
-                onClick={() => {
-                  setDesktopMoreOpen((prev) => !prev);
-                  setUserMenuOpen(false);
-                }}
-                aria-expanded={desktopMoreOpen}
-                className={`px-3 flex items-center gap-1 text-[13px] whitespace-nowrap shrink-0 transition-colors border-b-2 ${
-                  activeInOverflow || desktopMoreOpen
-                    ? 'border-blue-700 dark:border-blue-400 text-blue-700 dark:text-blue-400 font-semibold'
-                    : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 font-medium'
-                }`}
-              >
-                <span>{activeInOverflow ? t(activeNavDef.labelKey) : t('navMore')}</span>
-                {overflowAlertCount > 0 && (
-                  <span className="font-mono text-[10px] font-bold tabular-nums px-1 py-0.5 rounded leading-none bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
-                    {overflowAlertCount}
-                  </span>
-                )}
-                <ChevronDown className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
-              </button>
-
-              <AnimatePresence>
-                {desktopMoreOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: 4 }}
-                    transition={{ duration: 0.12, ease: RS_EASE }}
-                    className="absolute right-0 top-full mt-px w-56 bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 rounded-b-md shadow-sm py-1.5 z-50"
-                  >
-                    {overflowDesktopNav.map((item) => {
+                <div key={grp.id}>
+                  <p className="px-2.5 mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {t(grp.titleKey)}
+                  </p>
+                  <nav className="space-y-0.5">
+                    {items.map((item) => {
                       const Icon = item.icon;
                       const active = activeSection === item.id;
                       const badge = getItemBadge(item.id);
@@ -378,18 +252,25 @@ export function AppShell({
                         <a
                           key={item.id}
                           href={getSectionHref(item.id)}
-                          onClick={(e) => handleNavLinkClick(e, item.id, true)}
-                          className={`px-3.5 py-2 flex items-center gap-2.5 text-[13px] no-underline transition-colors ${
+                          onClick={(e) => handleNavLinkClick(e, item.id)}
+                          className={`relative w-full min-h-[36px] px-2.5 py-1.5 rounded-md flex items-center gap-2.5 text-[13px] transition-colors whitespace-nowrap no-underline border-l-2 ${
                             active
-                              ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
-                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-700 dark:border-blue-400 text-blue-700 dark:text-blue-300 font-semibold'
+                              : 'border-transparent text-slate-700 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-slate-100 dark:hover:bg-slate-800/70 font-medium'
                           }`}
                         >
-                          <Icon className="w-4 h-4 shrink-0 opacity-80" aria-hidden="true" />
-                          <span className="flex-1 truncate">{t(item.labelKey)}</span>
+                          <Icon
+                            className={`w-4 h-4 shrink-0 ${
+                              active ? 'text-blue-700 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate flex-1 text-left">
+                            {t(item.labelKey)}
+                          </span>
                           {badge && (
                             <span
-                              className={`font-mono text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded leading-none ${
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-bold leading-none shrink-0 ${
                                 badge.danger
                                   ? 'bg-rose-600 text-white'
                                   : 'bg-amber-600 text-white'
@@ -401,31 +282,243 @@ export function AppShell({
                         </a>
                       );
                     })}
-                    <div className="mt-1.5 pt-1.5 px-2.5 border-t border-slate-200 dark:border-slate-800">
-                      <PWAInstallButton t={t} compact />
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          </nav>
+                  </nav>
+                </div>
+              );
+            })}
 
-          {/* Right: Minimal Utility Controls */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            {(!isOnline || pendingCount > 0) && (
+            {/* Connectivity & Sync Status */}
+            <div className="px-1 pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="px-2.5 py-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    {isOnline ? (
+                      <>
+                        <Wifi className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span className="text-emerald-700 dark:text-emerald-400">
+                          {t('onlineLabel')}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <WifiOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                        <span className="text-amber-700 dark:text-amber-400">
+                          {t('offlineLabel')}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  {pendingCount > 0 && (
+                    <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400 font-semibold">
+                      {pendingCount}
+                    </span>
+                  )}
+                </div>
+
+                {pendingCount > 0 && isOnline && (
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={onSyncNow}
+                    className="rs-btn-primary w-full h-7 px-2 rounded-md text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${syncing ? 'animate-spin' : ''}`} />
+                    <span>{syncing ? t('syncing') : t('syncNow')}</span>
+                  </button>
+                )}
+
+                {backupStatus && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectSection(isAdminRole(user.role) ? 'backup' : 'excel')
+                    }
+                    className="w-full pt-1.5 border-t border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                    title={t('viewBackupStatus')}
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        backupStatus.hasUnsavedChanges
+                          ? 'bg-amber-500'
+                          : backupStatus.lastBackupAt
+                            ? 'bg-emerald-500'
+                            : 'bg-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">
+                      {t('lastBackupLabel')}{' '}
+                      {formatRelativeBackupTime(backupStatus.lastBackupAt, language)}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              <PWAInstallButton t={t} compact />
+            </div>
+          </div>
+
+          {/* User Footer */}
+          <div className="p-3 border-t border-slate-300 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <div
+                aria-hidden="true"
+                className="w-8 h-8 rounded bg-blue-700/10 dark:bg-blue-500/20 text-xs font-display font-bold text-blue-700 dark:text-blue-300 flex items-center justify-center shrink-0"
+              >
+                {userInitials}
+              </div>
+              <div className="min-w-0">
+                <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {user.displayName}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {roleLabel(user.role, t)}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onSignOut}
+              aria-label={t('signOut')}
+              title={t('signOut')}
+              className="rs-btn-secondary h-8 w-8 rounded-md flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 dark:text-slate-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 shrink-0"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {/* Main Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Compact Mobile Sticky Header (48px) */}
+        <header className="lg:hidden sticky top-0 z-30 h-12 px-3 sm:px-5 flex items-center justify-between gap-3 bg-white dark:bg-[#111827] border-b border-slate-300 dark:border-slate-800 print:hidden">
+          <div className="flex items-center gap-2 min-w-0">
+            {activeSection !== 'dashboard' && (
               <button
                 type="button"
-                disabled={!isOnline || syncing || pendingCount === 0}
-                onClick={onSyncNow}
-                title={isOnline ? `${t('syncNow')} (${pendingCount})` : t('offlineLabel')}
-                className="min-h-[32px] px-2.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-80"
+                onClick={() => onSelectSection('dashboard')}
+                className="rs-btn-secondary w-8 h-8 rounded-md flex items-center justify-center text-slate-700 dark:text-slate-300 shrink-0"
+                title={t('navDashboard')}
               >
-                {!isOnline ? (
-                  <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
-                ) : (
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
-                )}
-                {pendingCount > 0 && <span className="font-mono tabular-nums">{pendingCount}</span>}
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
+            <span className="font-display text-[15px] font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+              {t(activeNavDef.labelKey)}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!isOnline && (
+              <span
+                className="text-xs font-medium text-amber-700 dark:text-amber-400 inline-flex items-center gap-1 mr-1"
+                title={t('offlineLabel')}
+              >
+                <WifiOff className="w-3.5 h-3.5" />
+              </span>
+            )}
+            {isPinLocked && onOpenUnlockModal && (
+              <button
+                type="button"
+                onClick={onOpenUnlockModal}
+                aria-label={t('unlockBtn')}
+                className="rs-btn-primary w-8 h-8 rounded-md flex items-center justify-center shrink-0"
+              >
+                <Unlock className="w-4 h-4" />
+              </button>
+            )}
+            <NotificationCenter
+              t={t}
+              user={user}
+              pendingStoresCount={pendingStoresCount}
+              pendingApprovalsCount={pendingApprovalsCount}
+              lowStockCount={lowStockCount ?? 0}
+              onNavigate={onSelectSection}
+            />
+          </div>
+        </header>
+
+        {/* Desktop Compact Contextual Top Bar (56px) */}
+        <header className="hidden lg:flex h-14 px-4 sm:px-5 items-center justify-between gap-4 bg-white dark:bg-[#111827] border-b border-slate-300 dark:border-slate-800 sticky top-0 z-20 print:hidden">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setDesktopSidebarOpen((prev) => !prev)}
+              aria-label={t('toggleSidebar')}
+              className="rs-btn-secondary w-8 h-8 rounded-md flex items-center justify-center text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 shrink-0"
+              title={t('toggleSidebar')}
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm min-w-0">
+              <button
+                type="button"
+                onClick={() => onSelectSection('dashboard')}
+                className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 whitespace-nowrap shrink-0 transition-colors"
+              >
+                {organizationName || t('appName')}
+              </button>
+              <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                /
+              </span>
+              <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                {t(activeNavDef.labelKey)}
+              </span>
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {isPlatformOwnerRole(user.role) && pendingStoresCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onSelectSection('platform')}
+                className="h-8 px-2.5 rounded-md bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/70 dark:hover:bg-amber-900/70 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+                <span>
+                  {pendingStoresCount} {t('pendingStoresAlert')}
+                </span>
+              </button>
+            )}
+
+            {pendingApprovalsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onSelectSection('users')}
+                className="h-8 px-2.5 rounded-md bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/70 dark:hover:bg-amber-900/70 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Bell className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+                <span>
+                  {pendingApprovalsCount} {t('pendingApprovalsAlert')}
+                </span>
+              </button>
+            )}
+
+            {backupStatus && (
+              <button
+                type="button"
+                onClick={() => onSelectSection(isAdminRole(user.role) ? 'backup' : 'excel')}
+                className="rs-btn-secondary h-8 px-2.5 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                title={
+                  backupStatus.lastBackupAt
+                    ? `${t('lastBackupPrefix')} ${new Date(backupStatus.lastBackupAt).toLocaleString(
+                        language === 'hi' ? 'hi-IN' : undefined
+                      )}`
+                    : t('noBackupDownloaded')
+                }
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    backupStatus.hasUnsavedChanges
+                      ? 'bg-amber-500'
+                      : backupStatus.lastBackupAt
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-400'
+                  }`}
+                />
+                <span>
+                  {t('backupShortPrefix')}{' '}
+                  {formatRelativeBackupTime(backupStatus.lastBackupAt, language)}
+                </span>
               </button>
             )}
 
@@ -434,7 +527,7 @@ export function AppShell({
                 <button
                   type="button"
                   onClick={onOpenUnlockModal}
-                  className="rs-btn-primary h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="rs-btn-primary h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{t('unlockBtn')}</span>
@@ -447,11 +540,22 @@ export function AppShell({
                   onClick={onLockSession}
                   aria-label={t('lockSession')}
                   title={t('lockSessionReadOnly')}
-                  className="w-8 h-8 rounded-md flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  className="rs-btn-secondary w-8 h-8 rounded-md flex items-center justify-center text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 shrink-0"
                 >
                   <Lock className="w-4 h-4" />
                 </button>
               )
+            )}
+
+            {isStoreOperatorRole(user.role) && !isPinLocked && (
+              <button
+                type="button"
+                onClick={() => onSelectSection('operations')}
+                className="rs-btn-primary h-8 px-3 rounded-md text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{t('navOperations')}</span>
+              </button>
             )}
 
             <NotificationCenter
@@ -462,100 +566,12 @@ export function AppShell({
               lowStockCount={lowStockCount ?? 0}
               onNavigate={onSelectSection}
             />
-
-            {/* User Avatar Menu */}
-            <div ref={userMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setUserMenuOpen((prev) => !prev);
-                  setDesktopMoreOpen(false);
-                }}
-                aria-expanded={userMenuOpen}
-                aria-label={user.displayName}
-                className="h-8 pl-1 pr-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 flex items-center gap-1.5 transition-colors"
-              >
-                <span className="w-6 h-6 rounded bg-blue-700/10 dark:bg-blue-500/20 text-[11px] font-display font-bold text-blue-700 dark:text-blue-300 flex items-center justify-center">
-                  {userInitials}
-                </span>
-                <ChevronDown className="w-3 h-3 text-slate-500" aria-hidden="true" />
-              </button>
-
-              <AnimatePresence>
-                {userMenuOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: 4 }}
-                    transition={{ duration: 0.12, ease: RS_EASE }}
-                    className="absolute right-0 top-full mt-1.5 w-60 bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 rounded-md shadow-sm py-2 z-50"
-                  >
-                    <div className="px-3.5 pb-2 border-b border-slate-200 dark:border-slate-800">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {user.displayName}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {roleLabel(user.role, t)}
-                        {user.organizationId ? ` · ${user.organizationId}` : ''}
-                      </p>
-                    </div>
-                    {backupStatus && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectSection(isAdminRole(user.role) ? 'backup' : 'excel');
-                          setUserMenuOpen(false);
-                        }}
-                        className="w-full px-3.5 py-2 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                      >
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            backupStatus.hasUnsavedChanges
-                              ? 'bg-amber-500'
-                              : backupStatus.lastBackupAt
-                                ? 'bg-emerald-500'
-                                : 'bg-slate-400'
-                          }`}
-                        />
-                        <span className="truncate">
-                          {t('lastBackupLabel')}{' '}
-                          {formatRelativeBackupTime(backupStatus.lastBackupAt, language)}
-                        </span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectSection('settings');
-                        setUserMenuOpen(false);
-                      }}
-                      className="w-full px-3.5 py-2 flex items-center gap-2 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                    >
-                      <Settings className="w-4 h-4 opacity-75" aria-hidden="true" />
-                      <span>{t('navSettings')}</span>
-                    </button>
-                    <div className="mt-1 pt-1 border-t border-slate-200 dark:border-slate-800">
-                      <button
-                        type="button"
-                        onClick={onSignOut}
-                        className="w-full px-3.5 py-2 flex items-center gap-2 text-[13px] text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
-                      >
-                        <LogOut className="w-4 h-4" aria-hidden="true" />
-                        <span>{t('signOut')}</span>
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
           </div>
-        </div>
-      </header>
+        </header>
 
-      {/* Live Status Banners */}
-      {!isOnline && (
-        <div className="bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 px-4 sm:px-6 py-2 text-xs text-amber-900 dark:text-amber-200 print:hidden">
-          <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3">
+        {/* Live Status Banners */}
+        {!isOnline && (
+          <div className="bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 px-4 sm:px-5 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 print:hidden">
             <span>{t('offlineBanner')}</span>
             {pendingCount > 0 && (
               <span className="font-mono tabular-nums font-medium whitespace-nowrap shrink-0">
@@ -563,12 +579,10 @@ export function AppShell({
               </span>
             )}
           </div>
-        </div>
-      )}
+        )}
 
-      {quotaExceeded && (
-        <div className="bg-rose-50 dark:bg-rose-950/50 border-b border-rose-200 dark:border-rose-900 px-4 sm:px-6 py-2 text-xs text-rose-950 dark:text-rose-100 print:hidden">
-          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
+        {quotaExceeded && (
+          <div className="bg-rose-50 dark:bg-rose-950/50 border-b border-rose-200 dark:border-rose-900 px-4 sm:px-5 py-2 text-xs text-rose-950 dark:text-rose-100 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
             <div className="flex items-start gap-2 min-w-0 flex-1">
               <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
@@ -607,12 +621,10 @@ export function AppShell({
               )}
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {isPinLocked && (
-        <div className="bg-blue-50 dark:bg-blue-950/60 border-b border-blue-200 dark:border-blue-900 px-4 sm:px-6 py-2 text-xs text-blue-950 dark:text-blue-200 print:hidden">
-          <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3">
+        {isPinLocked && (
+          <div className="bg-blue-50 dark:bg-blue-950/60 border-b border-blue-200 dark:border-blue-900 px-4 sm:px-5 py-2 text-xs text-blue-950 dark:text-blue-200 flex items-center justify-between gap-3 print:hidden">
             <span className="inline-flex items-center gap-2 font-medium">
               <Lock className="w-3.5 h-3.5 shrink-0" />
               <span>{t('sessionLockedBanner')}</span>
@@ -627,12 +639,10 @@ export function AppShell({
               </button>
             )}
           </div>
-        </div>
-      )}
+        )}
 
-      {backupStatus?.hasUnsavedChanges && !backupBannerDismissed && !isPinLocked && (
-        <div className="bg-amber-50/90 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-900/60 px-4 sm:px-6 py-1.5 text-xs text-amber-950 dark:text-amber-200 print:hidden">
-          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
+        {backupStatus?.hasUnsavedChanges && !backupBannerDismissed && !isPinLocked && (
+          <div className="bg-amber-50/90 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-900/60 px-4 sm:px-5 py-1.5 text-xs text-amber-950 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
             <div className="flex items-center gap-2 min-w-0">
               <DatabaseBackup className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
               <span>
@@ -666,19 +676,19 @@ export function AppShell({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {user.role === 'STORE_STAFF' && !isPinLocked && (
-        <div className="bg-slate-200/60 dark:bg-slate-900 border-b border-slate-300 dark:border-slate-800 px-4 sm:px-6 py-1.5 text-xs text-slate-700 dark:text-slate-400 print:hidden">
-          <div className="max-w-[1440px] mx-auto">{t('readOnlyBanner')}</div>
-        </div>
-      )}
+        {user.role === 'STORE_STAFF' && !isPinLocked && (
+          <div className="bg-slate-200/60 dark:bg-slate-900 border-b border-slate-300 dark:border-slate-800 px-4 sm:px-5 py-1.5 text-xs text-slate-700 dark:text-slate-400 print:hidden">
+            {t('readOnlyBanner')}
+          </div>
+        )}
 
-      {/* Main Content Viewport (preserves Adsterra bottom banner clearance) */}
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-5 lg:px-6 py-5 lg:py-6 pb-[calc(128px+env(safe-area-inset-bottom,0px))] lg:pb-[84px] print:p-0 print:max-w-none">
-        {children}
-      </main>
+        {/* Content Viewport (preserves Adsterra bottom banner clearance) */}
+        <main className="flex-1 w-full px-3.5 sm:px-5 py-5 lg:py-6 pb-[calc(128px+env(safe-area-inset-bottom,0px))] lg:pb-[84px] print:p-0">
+          {children}
+        </main>
+      </div>
 
       {/* Mobile Fixed Bottom Navigation (56px, 5 slots) */}
       <nav

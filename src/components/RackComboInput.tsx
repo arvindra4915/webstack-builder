@@ -82,7 +82,7 @@ export function RackComboInput({
       const balB = balanceByRackId.get(b.id) ?? 0;
       if (balA > 0 && balB <= 0) return -1;
       if (balB > 0 && balA <= 0) return 1;
-      return a.code.localeCompare(b.code);
+      return a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' });
     });
   }, [racks, rackText, exactMatched, balanceByRackId]);
 

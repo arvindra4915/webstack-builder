@@ -2,9 +2,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif;
-  --font-sans: "DM Sans", "Noto Sans Devanagari", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", "Noto Sans Devanagari", ui-monospace, monospace;
+  --font-display: Calibri, "Segoe UI", "Noto Sans Devanagari", Arial, sans-serif;
+  --font-sans: Calibri, "Segoe UI", "Noto Sans Devanagari", Arial, sans-serif;
+  --font-mono: Calibri, "Segoe UI", "Noto Sans Devanagari", Arial, sans-serif;
   --color-blue-50: #eff5fb;
   --color-blue-100: #dbe8f6;
   --color-blue-200: #b9d1ec;

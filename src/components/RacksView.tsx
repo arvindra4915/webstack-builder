@@ -182,13 +182,17 @@ export function RacksView({
   // Filtered rack list for grid view
   const filteredRacks = useMemo(() => {
     const q = deferredRackListSearch.trim().toLowerCase();
-    if (!q) return racks;
-    return racks.filter(
-      (r) =>
-        r.code.toLowerCase().includes(q) ||
-        r.name.toLowerCase().includes(q) ||
-        r.zone.toLowerCase().includes(q) ||
-        r.notes.toLowerCase().includes(q)
+    const list = !q
+      ? [...racks]
+      : racks.filter(
+          (r) =>
+            r.code.toLowerCase().includes(q) ||
+            r.name.toLowerCase().includes(q) ||
+            r.zone.toLowerCase().includes(q) ||
+            r.notes.toLowerCase().includes(q)
+        );
+    return list.sort((a, b) =>
+      a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' })
     );
   }, [racks, deferredRackListSearch]);
 

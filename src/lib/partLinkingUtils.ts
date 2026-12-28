@@ -64,7 +64,11 @@ export function getPartStockSummary(
       rackCode: b.rackCode,
       balance: Math.max(0, Number(b.currentBalance) || 0),
     }))
-    .sort((a, b) => b.balance - a.balance || a.rackCode.localeCompare(b.rackCode));
+    .sort(
+      (a, b) =>
+        b.balance - a.balance ||
+        a.rackCode.localeCompare(b.rackCode, undefined, { numeric: true, sensitivity: 'base' })
+    );
 
   const totalStock = rackItems.reduce((sum, item) => sum + item.balance, 0);
   const stocked = rackItems.filter((item) => item.balance > 0);

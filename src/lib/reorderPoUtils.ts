@@ -102,7 +102,9 @@ export function computeReorderCandidates(params: {
       partBalances.length === 0
         ? '—'
         : [...partBalances]
-            .sort((a, b) => a.rackCode.localeCompare(b.rackCode))
+            .sort((a, b) =>
+              a.rackCode.localeCompare(b.rackCode, undefined, { numeric: true, sensitivity: 'base' })
+            )
             .map((b) => `${b.rackCode} (${b.currentBalance})`)
             .join(', ');
 

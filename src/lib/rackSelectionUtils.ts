@@ -129,7 +129,7 @@ export function findBestStockedRackForPart(
       return b.currentBalance - a.currentBalance;
     }
 
-    return a.rackCode.localeCompare(b.rackCode);
+    return a.rackCode.localeCompare(b.rackCode, undefined, { numeric: true, sensitivity: 'base' });
   });
 
   const allRacks: RackStockBalanceSummary[] = sorted.map((b) => ({
