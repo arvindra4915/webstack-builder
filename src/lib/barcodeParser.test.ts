@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  extractCleanPartAndDesc,
   isUnmappedTataDeliveryCode,
   looksLikeStructuredBarcode,
+  lookupMasterPartDescription,
   parseTataBarcode,
   selectBestBarcodeCandidate,
 } from './barcodeParser.ts';
@@ -240,7 +242,107 @@ test('looksLikeStructuredBarcode distinguishes USB barcode payloads from manual 
   assert.equal(looksLikeStructuredBarcode('BOLT #12'), false);
   assert.equal(looksLikeStructuredBarcode('504333900140'), false);
   assert.equal(looksLikeStructuredBarcode('504333900140#'), false);
+  assert.equal(
+    looksLikeStructuredBarcode('EICHER MOTORS LTD | IA123456 | BRAKE SHOE SET | MRP 1450.00'),
+    true
+  );
+  assert.equal(
+    looksLikeStructuredBarcode('P/N: 04511-01020, DESC: OIL FILTER ELEMENT'),
+    true
+  );
+  assert.equal(looksLikeStructuredBarcode('BOLT, NUT'), false);
 });
+
+test('extractCleanPartAndDesc parses all major automobile brands and strips junk noise', () => {
+  // Eicher / VECV
+  const eicher = extractCleanPartAndDesc(
+    'EICHER MOTORS LTD | IA123456 | BRAKE SHOE SET | MRP RS 1450.00 | QTY 2 | 12/2026 | PITHAMPUR'
+  );
+  assert.equal(eicher.partNumber, 'IA123456');
+  assert.equal(eicher.description, 'BRAKE SHOE SET');
+
+  // Explicit prefixes + URL + date + ₹ price
+  const prefixed = parseTataBarcode(
+    'P/N: 04511-01020, DESC: OIL FILTER ELEMENT, MRP: ₹450.00, MFD: 2026-12-29, https://example.com/part?id=9'
+  );
+  assert.equal(prefixed.ok, true);
+  if (prefixed.ok) {
+    assert.equal(prefixed.partNumber, '04511-01020');
+    assert.equal(prefixed.description, 'OIL FILTER ELEMENT');
+  }
+
+  // BharatBenz (A/N + 10 digits) space-separated fallback without delimiters
+  const bharatBenz = extractCleanPartAndDesc(
+    'A4001234567 FUEL FILTER CARTRIDGE QTY 1 NOS PUNE 12-26'
+  );
+  assert.equal(bharatBenz.partNumber, 'A4001234567');
+  assert.equal(bharatBenz.description, 'FUEL FILTER CARTRIDGE');
+
+  // Maruti Suzuki
+  const maruti = parseTataBarcode(
+    'Maruti Suzuki Genuine Parts; 13780M79G00; AIR CLEANER ELEMENT; INR 320.00; MANESAR'
+  );
+  assert.equal(maruti.ok, true);
+  if (maruti.ok) {
+    assert.equal(maruti.partNumber, '13780M79G00');
+    assert.equal(maruti.description, 'AIR CLEANER ELEMENT');
+  }
+
+  // Bajaj (2 letters + 6 digits)
+  const bajaj = parseTataBarcode(
+    'Bajaj Auto Pvt Ltd\nJD581022\nCLUTCH PLATE ASSY\nBATCH 9981\nGURGAON'
+  );
+  assert.equal(bajaj.ok, true);
+  if (bajaj.ok) {
+    assert.equal(bajaj.partNumber, 'JD581022');
+    assert.equal(bajaj.description, 'CLUTCH PLATE ASSY');
+  }
+
+  // Honda / Hero hyphenated format with PART NO / PART NAME prefixes
+  const honda = parseTataBarcode('PART NO: 12345-KWP-900\nPART NAME: DRIVE BELT KIT\nPKD: 12/2026');
+  assert.equal(honda.ok, true);
+  if (honda.ok) {
+    assert.equal(honda.partNumber, '12345-KWP-900');
+    assert.equal(honda.description, 'DRIVE BELT KIT');
+  }
+
+  // Mahindra 12-char alphanumeric with only noise/URL around it -> empty description for master lookup
+  const mahindraOnly = parseTataBarcode('www.mahindra.com\n0305AB12345N\nMRP 999.00\nPUNE\n12/2026');
+  assert.equal(mahindraOnly.ok, true);
+  if (mahindraOnly.ok) {
+    assert.equal(mahindraOnly.partNumber, '0305AB12345N');
+    assert.equal(mahindraOnly.description, '');
+  }
+
+  // Ashok Leyland & Hyundai/Kia candidate ranking beats plain 10-digit Tata delivery code
+  const ranked = selectBestBarcodeCandidate([
+    '8126041650',
+    'HYUNDAI | 26300-35505 | OIL FILTER ASSY | MRP 450.00',
+  ]);
+  assert.ok(ranked.best);
+  assert.equal(ranked.best.rank, 3);
+  assert.equal(ranked.best.parsed.partNumber, '26300-35505');
+  assert.equal(ranked.best.parsed.description, 'OIL FILTER ASSY');
+});
+
+test('lookupMasterPartDescription falls back to exact, barcode, alternate, and compact matches', () => {
+  const catalog = [
+    {
+      partNumber: '04511-01020',
+      description: 'OIL FILTER ELEMENT',
+      barcode: '8901111222233',
+      alternatePartNos: ['ALT-9988'],
+    },
+    { partNumber: 'IA123456', description: 'BRAKE SHOE SET' },
+  ];
+
+  assert.equal(lookupMasterPartDescription('ia123456', catalog), 'BRAKE SHOE SET');
+  assert.equal(lookupMasterPartDescription('8901111222233', catalog), 'OIL FILTER ELEMENT');
+  assert.equal(lookupMasterPartDescription('ALT-9988', catalog), 'OIL FILTER ELEMENT');
+  assert.equal(lookupMasterPartDescription('0451101020', catalog), 'OIL FILTER ELEMENT');
+  assert.equal(lookupMasterPartDescription('UNKNOWN999', catalog), '');
+});
+
 
 
 

@@ -97,9 +97,507 @@ function commonPrefixLength(a: string, b: string): number {
   return i;
 }
 
+const EXPLICIT_PART_PREFIX_RE =
+  /^(?:P\s*\/\s*N|P\.?\s*N\.?|PART\s*(?:NO\.?|NUMBER|#)|PARTNO|ITEM\s*CODE|MATERIAL\s*(?:NO\.?|NUMBER|CODE)?|MAT\s*NO\.?|SKU|CAT\s*NO\.?|REF\s*NO\.?)\s*[:=\-#]?\s*(.+)$/i;
+
+const EXPLICIT_DESC_PREFIX_RE =
+  /^(?:DESC(?:RIPTION)?|PART\s*NAME|ITEM\s*(?:NAME|DESC(?:RIPTION)?)|MATERIAL\s*DESC(?:RIPTION)?|PROD(?:UCT)?\s*NAME|PRODUCT|NAME)\s*[:=\-]\s*(.+)$/i;
+
+const URL_RE = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|org|net|co\.in|io|biz|info)\b(?:\/\S*)?/gi;
+
+const DATE_TOKEN_RE =
+  /^(?:\d{4}[\/.\-]\d{1,2}[\/.\-]\d{1,2}|\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}|\d{1,2}[\/.\-]\d{2,4})$/;
+
+const PRICE_TOKEN_RE =
+  /^(?:₹|rs\.?|inr)?\s*\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})$|^(?:₹|rs\.?|inr)\s*\d[\d,]*(?:\.\d{1,2})?$/i;
+
+const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/i;
+
+const PURE_NUMBER_RE = /^[\d,.\s]+$/;
+
+const NOISE_WORDS = new Set([
+  // Prices / currency
+  'MRP',
+  'RS',
+  'INR',
+  'PRICE',
+  'RATE',
+  'AMT',
+  'AMOUNT',
+  'INCL',
+  'TAX',
+  'TAXES',
+  'ALL',
+  'OF',
+  'MAX',
+  'RETAIL',
+  // Quantities & labels
+  'QTY',
+  'QUANTITY',
+  'NOS',
+  'NO',
+  'PCS',
+  'PC',
+  'SET',
+  'KIT',
+  'PKD',
+  'PACKED',
+  'PACK',
+  'PKG',
+  'MFG',
+  'MFD',
+  'EXP',
+  'DATE',
+  'DT',
+  'MONTH',
+  'YEAR',
+  'BATCH',
+  'BNO',
+  'LOT',
+  'SERIAL',
+  'SR',
+  'SRNO',
+  'SNO',
+  'VENDOR',
+  'SUPPLIER',
+  'PLANT',
+  'CODE',
+  'GST',
+  'GSTIN',
+  'HSN',
+  'EAN',
+  'UPC',
+  'UNIT',
+  'UOM',
+  'BOX',
+  'LTR',
+  'ML',
+  'KG',
+  'GM',
+  'EA',
+  'EACH',
+  'WT',
+  'NET',
+  'GROSS',
+  'PN',
+  'DESC',
+  'DESCRIPTION',
+  'PARTNO',
+  'REF',
+  'ID',
+  'SKU',
+  'SAP',
+  'DO',
+  // Company names, generic terms & locations
+  'INDIA',
+  'IND',
+  'LTD',
+  'PVT',
+  'LIMITED',
+  'PRIVATE',
+  'MOTORS',
+  'MOTOR',
+  'AUTOMOTIVE',
+  'AUTO',
+  'AUTOS',
+  'GENUINE',
+  'PARTS',
+  'PART',
+  'ORIGINAL',
+  'SPARE',
+  'SPARES',
+  'OEM',
+  'OES',
+  'CORPORATION',
+  'CORP',
+  'CO',
+  'COMPANY',
+  'INDUSTRIES',
+  'MANUFACTURED',
+  'MARKETED',
+  'BY',
+  'FOR',
+  'MUMBAI',
+  'PUNE',
+  'DELHI',
+  'PITHAMPUR',
+  'MANESAR',
+  'GURGAON',
+  'GURUGRAM',
+  'CHENNAI',
+  'HOSUR',
+  'JAMSHEDPUR',
+  'LUCKNOW',
+  'NOIDA',
+  'FARIDABAD',
+  'CHAKAN',
+  'PANTNAGAR',
+  'SANAND',
+  'DHARWAD',
+  'BENGALURU',
+  'BANGALORE',
+  'HYDERABAD',
+  'KOLKATA',
+  'AHMEDABAD',
+  'JAIPUR',
+  'INDORE',
+  'NAGPUR',
+  'TATA',
+  'EICHER',
+  'VECV',
+  'VOLVO',
+  'MAHINDRA',
+  'ASHOK',
+  'LEYLAND',
+  'BHARATBENZ',
+  'BHARAT',
+  'BENZ',
+  'DAIMLER',
+  'MARUTI',
+  'SUZUKI',
+  'MSIL',
+  'HYUNDAI',
+  'KIA',
+  'HONDA',
+  'HERO',
+  'BAJAJ',
+  'TVS',
+  'ROYAL',
+  'ENFIELD',
+]);
+
+function normalizeNoiseWord(word: string): string {
+  return word.toUpperCase().replace(/[^A-Z]/g, '');
+}
+
+function isUrlLike(value: string): boolean {
+  if (!value) return false;
+  URL_RE.lastIndex = 0;
+  return URL_RE.test(value);
+}
+
+function stripUrls(value: string): string {
+  return normalizeWhitespace(value.replace(URL_RE, ' '));
+}
+
+function isDateOrPriceOrNumeric(value: string): boolean {
+  const clean = normalizeWhitespace(value);
+  if (!clean) return true;
+  if (PURE_NUMBER_RE.test(clean)) return true;
+  if (DATE_TOKEN_RE.test(clean)) return true;
+  if (PRICE_TOKEN_RE.test(clean)) return true;
+  if (/^₹/.test(clean)) return true;
+  return false;
+}
+
+function isOnlyNoiseWords(value: string): boolean {
+  const cleaned = value
+    .replace(/\b(?:SR|S)\.\s*NO\.?\b/gi, 'SRNO')
+    .replace(/\bP\s*\/\s*N\b/gi, 'PN')
+    .replace(/₹/g, ' RS ');
+  const tokens = cleaned
+    .split(/[\s,;|:/\-_.()]+/)
+    .map((tok) => tok.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  let meaningful = 0;
+  for (const tok of tokens) {
+    if (isDateOrPriceOrNumeric(tok)) continue;
+    const upperAlpha = normalizeNoiseWord(tok);
+    if (!upperAlpha) continue;
+    if (NOISE_WORDS.has(upperAlpha)) continue;
+    if (upperAlpha.length === 1 && !/\d/.test(tok)) continue;
+    meaningful += 1;
+  }
+  return meaningful === 0;
+}
+
+function cleanNoiseFromSegment(segment: string): string {
+  let out = stripUrls(segment);
+  out = out.replace(/^[\s\-_:,;|/]+|[\s\-_:,;|/]+$/g, '');
+  return normalizeWhitespace(out);
+}
+
+function scoreMultiBrandPartCode(rawToken: string): number {
+  const token = rawToken
+    .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '')
+    .toUpperCase();
+  if (!token || token.length < 6 || token.length > 18) return 0;
+  if (/\s/.test(token)) return 0;
+  if (!/^[A-Z0-9][A-Z0-9\-\/]*[A-Z0-9]$/.test(token)) return 0;
+  if (!/\d/.test(token)) return 0;
+  if (isUrlLike(token)) return 0;
+  if (DATE_TOKEN_RE.test(token)) return 0;
+  if (PRICE_TOKEN_RE.test(token)) return 0;
+  if (GSTIN_RE.test(token)) return 0;
+  // Reject glued label+number like MRP450, QTY10, RS1250, LOT99, BATCH123
+  if (/^(?:MRP|RS|INR|QTY|NOS|PCS|PKD|MFG|MFD|EXP|DATE|BATCH|LOT|SERIAL|SRNO|SNO|VENDOR|PLANT|CODE|GST|HSN|EAN|UPC|BOX)\d+$/i.test(token)) {
+    return 0;
+  }
+  // Reject year-like tokens or price decimals
+  if (/^\d+\.\d+$/.test(token)) return 0;
+
+  // Brand-specific high-confidence patterns
+  if (/^(?:IA|IB|IC|ID|IE|IF|MF)\d{6}[A-Z0-9]?$/.test(token)) return 100; // Eicher / VECV
+  if (/^[AN]\d{10}[A-Z0-9]?$/.test(token)) return 100; // BharatBenz / Mercedes
+  if (/^[A-Z]{2}\d{6}$/.test(token)) return 98; // Bajaj
+  if (/^\d{5}-[A-Z0-9]{2,5}-[A-Z0-9]{2,5}$/.test(token)) return 100; // Honda / Hero / Hyundai
+  if (/^[A-Z0-9]{5}-[A-Z0-9]{5}$/.test(token)) return 98; // Maruti / Hyundai / Kia
+  if (/^\d{5}[A-Z][A-Z0-9]{4,7}$/.test(token)) return 98; // Maruti Suzuki (e.g. 13780M79G00)
+  if (/^\d{12}$/.test(token)) return 95; // Tata 12-digit
+  if (/^[A-Z0-9]{10,14}$/.test(token) && /[A-Z]/.test(token) && /\d/.test(token)) return 94; // Mahindra / Ashok Leyland
+  if (/^[A-Z0-9]+[\-\/][A-Z0-9\-\/]+$/.test(token)) return 88;
+  if (/[A-Z]/.test(token) && /\d/.test(token)) return 84;
+  if (/^\d{6,18}$/.test(token)) return 70;
+  return 0;
+}
+
+function isCleanMultiBrandDescription(rawCandidate: string, partNumber: string): boolean {
+  const candidate = cleanNoiseFromSegment(rawCandidate);
+  if (!candidate || candidate.length < 3 || candidate.length > 60) return false;
+  if (partNumber && candidate.toUpperCase() === partNumber.toUpperCase()) return false;
+  if (isUrlLike(candidate)) return false;
+  if (isDateOrPriceOrNumeric(candidate)) return false;
+  if (GSTIN_RE.test(candidate)) return false;
+  // Require at least 3 letters
+  const letterMatches = candidate.match(/[A-Za-z]/g);
+  if (!letterMatches || letterMatches.length < 3) return false;
+  // Reject if candidate itself is just a part code with no spaces
+  if (!/\s/.test(candidate) && scoreMultiBrandPartCode(candidate) >= 84) return false;
+  // Reject pure label-value noise like "QTY 2", "MFG 12/2026", "MRP RS 450", "BATCH AB12"
+  if (/^(?:MRP|RS|INR|QTY|NOS|PCS|PKD|MFG|MFD|EXP|DATE|BATCH|LOT|SERIAL|SR\.?\s*NO|S\.?\s*NO|VENDOR|PLANT|CODE|GST|HSN|EAN|UPC)\b/i.test(candidate)) {
+    return false;
+  }
+  if (isOnlyNoiseWords(candidate)) return false;
+  return true;
+}
+
+function stripEmbeddedNoiseTokens(text: string, partNumber: string): string {
+  const upperPn = partNumber.toUpperCase();
+  const withoutUrls = stripUrls(text)
+    .replace(/\b(?:SR|S)\.\s*NO\.?\b/gi, 'SRNO')
+    .replace(/\bP\s*\/\s*N\b/gi, 'PN');
+  const rawTokens = withoutUrls.split(/\s+/).filter(Boolean);
+  const kept: string[] = [];
+
+  for (let i = 0; i < rawTokens.length; i += 1) {
+    const rawTok = rawTokens[i];
+    const cleanTok = rawTok.replace(/^[^A-Za-z0-9₹]+|[^A-Za-z0-9]+$/g, '');
+    if (!cleanTok) continue;
+    if (upperPn && cleanTok.toUpperCase() === upperPn) continue;
+    if (isUrlLike(rawTok) || isDateOrPriceOrNumeric(cleanTok) || GSTIN_RE.test(cleanTok)) {
+      continue;
+    }
+    if (rawTok.includes(':') && /^(?:MRP|RS|INR|QTY|PKD|MFG|MFD|EXP|DATE|BATCH|LOT|SERIAL|SRNO|SNO|VENDOR|PLANT|CODE|GST|HSN)\s*:/i.test(rawTok)) {
+      continue;
+    }
+    const alphaUpper = normalizeNoiseWord(cleanTok);
+    if (alphaUpper && NOISE_WORDS.has(alphaUpper)) continue;
+    if (/^(?:MRP|RS|INR|QTY|NOS|PCS|PKD|MFG|MFD|EXP|DATE|BATCH|LOT|SERIAL|SRNO|SNO|VENDOR|PLANT|CODE|GST|HSN)\d+$/i.test(cleanTok)) {
+      continue;
+    }
+    kept.push(rawTok.replace(/^[,;|]+|[,;|]+$/g, ''));
+  }
+
+  return cleanNoiseFromSegment(kept.join(' '));
+}
+
+function normalizeDescriptionForOutput(value: string): string {
+  return cleanNoiseFromSegment(value).slice(0, 60);
+}
+
+/**
+ * Universal multi-brand spare-parts barcode / QR parser (fallback after Tata Motors priority parser).
+ * Extracts ONLY two clean fields: `partNumber` and `description`, actively filtering out
+ * MRP/prices, dates, qty/batch/mfg labels, URLs, company names, generic words, and locations.
+ */
+export function extractCleanPartAndDesc(rawScan: string): {
+  partNumber: string;
+  description: string;
+} {
+  const raw = typeof rawScan === 'string' ? stripControlChars(rawScan).trim() : '';
+  if (!raw || !hasAlphanumeric(raw)) {
+    return { partNumber: '', description: '' };
+  }
+
+  // Split by newlines, |, ,, ;, tabs, or 2+ spaces
+  const segments = raw
+    .split(/(?:\r?\n|\t|\||,|;| {2,})+/)
+    .map((s) => cleanNoiseFromSegment(s))
+    .filter(Boolean);
+
+  let partNumber = '';
+  let description = '';
+
+  // Pass 1: Explicit prefixes (P/N:, PART NO:, DESC:, DESCRIPTION:, PART NAME:, etc.)
+  const unclaimedSegments: string[] = [];
+  for (const seg of segments) {
+    if (!seg || isUrlLike(seg)) continue;
+    const partMatch = seg.match(EXPLICIT_PART_PREFIX_RE);
+    if (partMatch && partMatch[1] && !partNumber) {
+      const candidateToken = partMatch[1]
+        .trim()
+        .split(/\s+/)[0]
+        ?.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '') ?? '';
+      if (scoreMultiBrandPartCode(candidateToken) > 0) {
+        partNumber = candidateToken.toUpperCase();
+        continue;
+      }
+      if (candidateToken && candidateToken.length >= 4 && candidateToken.length <= 24 && /\d/.test(candidateToken) && !isDateOrPriceOrNumeric(candidateToken)) {
+        partNumber = candidateToken.toUpperCase();
+        continue;
+      }
+    }
+
+    const descMatch = seg.match(EXPLICIT_DESC_PREFIX_RE);
+    if (descMatch && descMatch[1] && !description) {
+      const cleanedDesc = normalizeDescriptionForOutput(descMatch[1]);
+      if (isCleanMultiBrandDescription(cleanedDesc, partNumber)) {
+        description = cleanedDesc;
+        continue;
+      }
+    }
+
+    unclaimedSegments.push(seg);
+  }
+
+  // Pass 2: Handle inline prefix pairs inside a single segment (e.g. "P/N: IA123456 DESC: OIL FILTER")
+  if (!partNumber || !description) {
+    const inlineCleaned = stripUrls(raw.replace(/[\r\n\t|;,]+/g, ' '));
+    if (!partNumber) {
+      const inlinePart = inlineCleaned.match(
+        /\b(?:P\s*\/\s*N|PART\s*(?:NO\.?|NUMBER|#)|PARTNO|ITEM\s*CODE|SKU)\s*[:=\-#]?\s*([A-Za-z0-9][A-Za-z0-9\-\/]{4,17})\b/i
+      );
+      if (inlinePart && inlinePart[1] && scoreMultiBrandPartCode(inlinePart[1]) > 0) {
+        partNumber = inlinePart[1].toUpperCase();
+      }
+    }
+    if (!description) {
+      const inlineDesc = inlineCleaned.match(
+        /\b(?:DESC(?:RIPTION)?|PART\s*NAME|ITEM\s*NAME)\s*[:=\-]\s*([^:;|,\r\n]{3,60})/i
+      );
+      if (inlineDesc && inlineDesc[1]) {
+        const cleaned = normalizeDescriptionForOutput(
+          stripEmbeddedNoiseTokens(inlineDesc[1], partNumber)
+        );
+        if (isCleanMultiBrandDescription(cleaned, partNumber)) {
+          description = cleaned;
+        }
+      }
+    }
+  }
+
+  // Pass 3: Detect best Part No across delimited segments
+  if (!partNumber) {
+    let bestScore = 0;
+    let bestCandidate = '';
+    for (const seg of unclaimedSegments) {
+      if (isDateOrPriceOrNumeric(seg)) continue;
+      // Exact single-token segment
+      if (!/\s/.test(seg)) {
+        const score = scoreMultiBrandPartCode(seg);
+        if (score > bestScore) {
+          bestScore = score;
+          bestCandidate = seg.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '').toUpperCase();
+        }
+      } else {
+        // Space-separated tokens inside segment
+        const tokens = seg.split(/\s+/);
+        for (const tok of tokens) {
+          const score = scoreMultiBrandPartCode(tok);
+          if (score > bestScore) {
+            bestScore = score;
+            bestCandidate = tok.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '').toUpperCase();
+          }
+        }
+      }
+    }
+    if (bestCandidate) {
+      partNumber = bestCandidate;
+    }
+  }
+
+  // Pass 4: Detect best clean Description across delimited segments
+  if (!description && unclaimedSegments.length >= 2) {
+    const upperPn = partNumber.toUpperCase();
+    for (const seg of unclaimedSegments) {
+      if (upperPn && seg.toUpperCase().includes(upperPn)) continue;
+      if (isCleanMultiBrandDescription(seg, partNumber)) {
+        description = normalizeDescriptionForOutput(seg);
+        break;
+      }
+    }
+  }
+
+  // Pass 5: Fallback for single space-separated string without delimiters
+  if (partNumber && !description) {
+    const cleanedRemaining = normalizeDescriptionForOutput(
+      stripEmbeddedNoiseTokens(
+        segments.length === 1 ? segments[0] : unclaimedSegments.join(' '),
+        partNumber
+      )
+    );
+    if (isCleanMultiBrandDescription(cleanedRemaining, partNumber)) {
+      description = cleanedRemaining;
+    }
+  }
+
+  return { partNumber, description };
+}
+
+/**
+ * Looks up a scanned Part Number in the RackStock master parts list and returns its Description
+ * when the barcode itself only carried a Part Number (common on 1D barcodes).
+ */
+export function lookupMasterPartDescription(
+  partNumber: string,
+  parts: readonly {
+    partNumber: string;
+    description: string;
+    barcode?: string;
+    alternatePartNos?: string[];
+  }[]
+): string {
+  const clean = normalizeWhitespace(String(partNumber ?? '')).toUpperCase();
+  if (!clean || !parts.length) return '';
+  const compact = clean.replace(/[^A-Z0-9]/g, '');
+
+  // 1. Exact partNumber match
+  for (const p of parts) {
+    if (p.partNumber.trim().toUpperCase() === clean && p.description.trim()) {
+      return p.description.trim();
+    }
+  }
+  // 2. Exact barcode or alternatePartNos match
+  for (const p of parts) {
+    if (!p.description.trim()) continue;
+    if (p.barcode && p.barcode.trim().toUpperCase() === clean) {
+      return p.description.trim();
+    }
+    if (
+      Array.isArray(p.alternatePartNos) &&
+      p.alternatePartNos.some((alt) => alt.trim().toUpperCase() === clean)
+    ) {
+      return p.description.trim();
+    }
+  }
+  // 3. Punctuation-insensitive fallback (e.g. 04511-01020 vs 0451101020)
+  if (compact.length >= 6) {
+    for (const p of parts) {
+      if (!p.description.trim()) continue;
+      if (p.partNumber.toUpperCase().replace(/[^A-Z0-9]/g, '') === compact) {
+        return p.description.trim();
+      }
+    }
+  }
+  return '';
+}
+
 /**
  * Returns true when a raw string clearly looks like a structured barcode payload
- * (e.g. Tata '#'-delimited scan, multi-line QR, or explicit mapped delivery code)
+ * (e.g. Tata '#'-delimited scan, multi-line QR, pipe/semicolon multi-brand QR,
+ * explicit P/N:/DESC: labels, or explicit mapped delivery code)
  * rather than ordinary manual typing such as "BOLT #12".
  */
 export function looksLikeStructuredBarcode(rawInput: string): boolean {
@@ -109,14 +607,24 @@ export function looksLikeStructuredBarcode(rawInput: string): boolean {
   if (/[\r\n]/.test(raw) && raw.split(/\r?\n/).filter((l) => l.trim()).length >= 2) {
     return true;
   }
-  if (!raw.includes('#')) return false;
-  const segments = raw.split('#').map((s) => cleanPartSegment(s));
-  // Multiple '#' delimiters (e.g. full Tata payload or leading '#')
-  if (segments.length >= 3) return true;
-  // Exactly one '#': require first segment to look like a Tata/alphanumeric part code with digits
-  const first = segments[0] ?? '';
-  const second = segments[1] ?? '';
-  return looksLikeTataPartCode(first) && second.length >= 2;
+  if (raw.includes('#')) {
+    const segments = raw.split('#').map((s) => cleanPartSegment(s));
+    // Multiple '#' delimiters (e.g. full Tata payload or leading '#')
+    if (segments.length >= 3) return true;
+    // Exactly one '#': require first segment to look like a Tata/alphanumeric part code with digits
+    const first = segments[0] ?? '';
+    const second = segments[1] ?? '';
+    return looksLikeTataPartCode(first) && second.length >= 2;
+  }
+  // Multi-brand structured QR delimiters or explicit labels
+  if (
+    /[|;]/.test(raw) ||
+    /\b(?:P\s*\/\s*N|PART\s*(?:NO\.?|NUMBER)|DESC(?:RIPTION)?|PART\s*NAME)\s*[:=]/i.test(raw)
+  ) {
+    const extracted = extractCleanPartAndDesc(raw);
+    return extracted.partNumber.length >= 6;
+  }
+  return false;
 }
 
 /**
@@ -291,7 +799,18 @@ export function parseTataBarcode(
     };
   }
 
-  // Handle multi-line QR/DataMatrix labels where line 0 is Part Number and line 1 is Description
+  // 2. Non-'#' barcodes: smart universal multi-brand extractor (fallback after Tata Motors priority parser)
+  const extracted = extractCleanPartAndDesc(raw);
+  if (extracted.partNumber) {
+    return {
+      ok: true,
+      partNumber: extracted.partNumber,
+      description: extracted.description,
+      raw,
+    };
+  }
+
+  // Fallback for short/unusual 1D barcodes (< 6 chars or custom SKUs) so existing scans keep working
   const lines = raw
     .split(/\r?\n|\t/)
     .map((line) => normalizeWhitespace(line))

@@ -34,7 +34,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 function shouldHandleTriggerKey(raw: string, mode: BarcodeInputMode): boolean {
   if (!raw) return false;
   if (looksLikeStructuredBarcode(raw)) return true;
-  if (mode !== 'description' && (raw.includes('#') || /[\r\n]/.test(raw))) {
+  if (mode !== 'description' && (raw.includes('#') || /[|;\r\n]/.test(raw))) {
     return true;
   }
   return false;

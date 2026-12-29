@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
+import { lookupMasterPartDescription } from '../lib/barcodeParser.ts';
 import { triggerPrintableIframePrint } from '../lib/dailyReportPrint.ts';
 import { getIstDateIso } from '../lib/dateUtils.ts';
 import { useBarcodeInputHandlers } from '../lib/hidBarcode.ts';
@@ -245,7 +246,9 @@ export function PoReceivePanel({
     } else {
       setShowNewPartForm(true);
       setNewPartNo(cleanPn);
-      setNewPartDesc(scanned.description || '');
+      setNewPartDesc(
+        scanned.description || lookupMasterPartDescription(cleanPn, parts) || ''
+      );
       setNewPartRackId(sortedRacks[0]?.id ?? '');
       setNewPartRack(sortedRacks[0]?.code ?? '');
       onShowToast?.(

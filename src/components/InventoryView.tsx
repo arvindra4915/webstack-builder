@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
+import { lookupMasterPartDescription } from '../lib/barcodeParser.ts';
 import { useBarcodeInputHandlers, useGlobalHidBarcodeScanner } from '../lib/hidBarcode.ts';
 import { computeStockStatus, makeIdempotencyKey } from '../lib/inventoryService.ts';
 import {
@@ -316,8 +317,10 @@ export function InventoryView({
       userEditedRackMinRef.current = false;
     }
     setPartNumber(scanned.partNumber);
-    if (scanned.description) {
-      setDescription(scanned.description);
+    const resolvedDesc =
+      scanned.description || lookupMasterPartDescription(scanned.partNumber, parts);
+    if (resolvedDesc) {
+      setDescription(resolvedDesc);
     } else if (isDifferentFromAutoDetected) {
       setDescription('');
     }
