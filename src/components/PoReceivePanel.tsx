@@ -1,0 +1,1070 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Camera,
+  CheckCircle2,
+  Eye,
+  FileText,
+  PackagePlus,
+  Plus,
+  Printer,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import type { TranslationKey } from '../i18n/translations.ts';
+import { triggerPrintableIframePrint } from '../lib/dailyReportPrint.ts';
+import { getIstDateIso } from '../lib/dateUtils.ts';
+import { useBarcodeInputHandlers } from '../lib/hidBarcode.ts';
+import { makeIdempotencyKey } from '../lib/inventoryService.ts';
+import { partMatchesSearchQuery } from '../lib/partLinkingUtils.ts';
+import {
+  buildGrnPrintableHtml,
+  buildGrnReferenceNote,
+  deletePurchaseReceipt,
+  generateGrnNumber,
+  processBillAttachment,
+  readPurchaseReceipts,
+  savePurchaseReceipt,
+  validateGrnItems,
+} from '../lib/purchaseReceiptStorage.ts';
+import type {
+  PurchaseReceiptItem,
+  PurchaseReceiptRecord,
+} from '../lib/purchaseReceiptStorage.ts';
+import { resolveRackSelection } from '../lib/rackSelectionUtils.ts';
+import { compareNatural } from '../lib/sortUtils.ts';
+import type {
+  CompanyProfile,
+  Language,
+  Part,
+  PoDraftSnapshot,
+  Rack,
+  StockBalance,
+  StockOperationPayload,
+  UserProfile,
+} from '../types/rackstock.ts';
+import { BarcodeScannerModal, type ScannedBarcodePayload } from './BarcodeScannerModal.tsx';
+import { RackComboInput } from './RackComboInput.tsx';
+
+interface PoReceivePanelProps {
+  t: (key: TranslationKey) => string;
+  language: Language;
+  organizationId: string;
+  currentUser: UserProfile;
+  parts: Part[];
+  racks: Rack[];
+  balances: StockBalance[];
+  companyProfile?: CompanyProfile | null;
+  canOperate: boolean;
+  prefillDraft?: PoDraftSnapshot | null;
+  onClearPrefill?: () => void;
+  onExecuteStockOperation: (
+    payload: StockOperationPayload,
+    summaryLabel: string
+  ) => Promise<void>;
+  onSavePart: (input: {
+    partNumber: string;
+    description: string;
+    barcode: string;
+    category: string;
+    unit: string;
+    partMinStock: number;
+    unitPrice?: number;
+    rackCode?: string;
+    openingQuantity?: number;
+    idempotencyKey?: string;
+  }) => Promise<void>;
+  onShowToast?: (message: string, tone?: 'success' | 'error' | 'info') => void;
+}
+
+export function PoReceivePanel({
+  t,
+  language,
+  organizationId,
+  currentUser,
+  parts,
+  racks,
+  balances,
+  companyProfile,
+  canOperate,
+  prefillDraft,
+  onClearPrefill,
+  onExecuteStockOperation,
+  onSavePart,
+  onShowToast,
+}: PoReceivePanelProps) {
+  const isHi = language === 'hi';
+  const sortedRacks = useMemo(
+    () => racks.slice().sort((a, b) => compareNatural(a.code, b.code)),
+    [racks]
+  );
+
+  const [supplierName, setSupplierName] = useState('');
+  const [billNumber, setBillNumber] = useState('');
+  const [billDate, setBillDate] = useState(() => getIstDateIso());
+  const [poNumber, setPoNumber] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const [billFileName, setBillFileName] = useState<string | undefined>();
+  const [billFileType, setBillFileType] = useState<'image' | 'pdf' | undefined>();
+  const [billDataUrl, setBillDataUrl] = useState<string | undefined>();
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [items, setItems] = useState<PurchaseReceiptItem[]>([]);
+  const [partSearch, setPartSearch] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
+
+  // Quick New Part form
+  const [newPartNo, setNewPartNo] = useState('');
+  const [newPartDesc, setNewPartDesc] = useState('');
+  const [newPartUnit, setNewPartUnit] = useState('PCS');
+  const [newPartRackId, setNewPartRackId] = useState('');
+  const [newPartRack, setNewPartRack] = useState('');
+  const [newPartQty, setNewPartQty] = useState('1');
+  const [newPartRate, setNewPartRate] = useState('');
+  const [showNewPartForm, setShowNewPartForm] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [receipts, setReceipts] = useState<PurchaseReceiptRecord[]>([]);
+  const [previewReceipt, setPreviewReceipt] = useState<PurchaseReceiptRecord | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void readPurchaseReceipts(organizationId).then((rows) => {
+      if (!cancelled) setReceipts(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [organizationId]);
+
+  const pickBestRackForPart = (partId: string): { rackId?: string; rackCode: string } => {
+    const partBals = balances
+      .filter((b) => b.partId === partId)
+      .sort((a, b) => b.currentBalance - a.currentBalance);
+    if (partBals.length > 0) {
+      return { rackId: partBals[0].rackId, rackCode: partBals[0].rackCode };
+    }
+    if (sortedRacks.length > 0) {
+      return { rackId: sortedRacks[0].id, rackCode: sortedRacks[0].code };
+    }
+    return { rackCode: '' };
+  };
+
+  // Pre-fill from a saved PO Draft when user clicks "Receive Stock"
+  useEffect(() => {
+    if (!prefillDraft) return;
+    setPoNumber(prefillDraft.poNumber || '');
+    setSupplierName(prefillDraft.supplierNote || '');
+    setItems(
+      prefillDraft.items.map((it) => {
+        const matchPart = parts.find(
+          (p) => p.id === it.partId || p.partNumber.toUpperCase() === it.partNumber.toUpperCase()
+        );
+        const rackPick = matchPart
+          ? pickBestRackForPart(matchPart.id)
+          : { rackCode: sortedRacks[0]?.code ?? '' };
+        return {
+          id: `grn_row_${it.partId}_${Date.now()}`,
+          isNewPart: !matchPart,
+          partId: matchPart?.id,
+          partNumber: it.partNumber,
+          description: it.description,
+          unit: it.unit || matchPart?.unit || 'PCS',
+          rackId: rackPick.rackId,
+          rackCode: rackPick.rackCode,
+          orderedQty: it.orderQty,
+          receivedQty: it.orderQty,
+          unitRate: matchPart?.unitPrice,
+          lineTotal:
+            matchPart?.unitPrice !== undefined ? Math.round(it.orderQty * matchPart.unitPrice * 100) / 100 : 0,
+        };
+      })
+    );
+    setFormError(null);
+    onClearPrefill?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefillDraft]);
+
+  const searchMatches = useMemo(() => {
+    const q = partSearch.trim();
+    if (!q) return [];
+    return parts.filter((p) => partMatchesSearchQuery(p, q)).slice(0, 8);
+  }, [partSearch, parts]);
+
+  const addExistingPart = (part: Part, qtyToAdd = 1) => {
+    setItems((prev) => {
+      const idx = prev.findIndex((r) => r.partId === part.id);
+      if (idx >= 0) {
+        const next = prev.slice();
+        const updatedQty = next[idx].receivedQty + qtyToAdd;
+        next[idx] = {
+          ...next[idx],
+          receivedQty: updatedQty,
+          lineTotal:
+            next[idx].unitRate !== undefined
+              ? Math.round(updatedQty * (next[idx].unitRate || 0) * 100) / 100
+              : 0,
+        };
+        return next;
+      }
+      const rackPick = pickBestRackForPart(part.id);
+      return [
+        ...prev,
+        {
+          id: `grn_row_${part.id}_${Date.now()}`,
+          isNewPart: false,
+          partId: part.id,
+          partNumber: part.partNumber,
+          description: part.description,
+          unit: part.unit || 'PCS',
+          rackId: rackPick.rackId,
+          rackCode: rackPick.rackCode,
+          receivedQty: qtyToAdd,
+          unitRate: part.unitPrice,
+          lineTotal: part.unitPrice ? Math.round(qtyToAdd * part.unitPrice * 100) / 100 : 0,
+        },
+      ];
+    });
+    setPartSearch('');
+    setFormError(null);
+  };
+
+  const handleScanSuccess = (scanned: ScannedBarcodePayload) => {
+    const cleanPn = scanned.partNumber.trim().toUpperCase();
+    const match = parts.find((p) => p.partNumber.toUpperCase() === cleanPn);
+    if (match) {
+      addExistingPart(match, 1);
+      onShowToast?.(
+        isHi ? `${match.partNumber} जोड़ा गया` : `Added ${match.partNumber}`,
+        'success'
+      );
+    } else {
+      setShowNewPartForm(true);
+      setNewPartNo(cleanPn);
+      setNewPartDesc(scanned.description || '');
+      setNewPartRackId(sortedRacks[0]?.id ?? '');
+      setNewPartRack(sortedRacks[0]?.code ?? '');
+      onShowToast?.(
+        isHi ? 'नया पार्ट मिला — विवरण जांच कर जोड़ें' : 'New part detected — confirm details to add',
+        'info'
+      );
+    }
+    setScannerOpen(false);
+  };
+
+  const searchInputHandlers = useBarcodeInputHandlers({
+    value: partSearch,
+    onValueChange: setPartSearch,
+    onParsed: handleScanSuccess,
+    mode: 'search',
+    language,
+  });
+
+  const handleAddNewPartRow = () => {
+    const pn = newPartNo.trim().toUpperCase();
+    const desc = newPartDesc.trim();
+    const qty = Math.round(Number(newPartQty) * 1000) / 1000;
+    const rate = newPartRate.trim() !== '' ? Number(newPartRate) : undefined;
+    const rackCode = newPartRack.trim().toUpperCase() || sortedRacks[0]?.code || '';
+    if (!pn || !desc) {
+      setFormError(isHi ? 'पार्ट नंबर और विवरण आवश्यक हैं।' : 'Part number and description are required.');
+      return;
+    }
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setFormError(isHi ? 'सही प्राप्त मात्रा दर्ज करें।' : 'Enter a valid quantity greater than 0.');
+      return;
+    }
+    const existing = parts.find((p) => p.partNumber.toUpperCase() === pn);
+    if (existing) {
+      addExistingPart(existing, qty);
+    } else {
+      setItems((prev) => [
+        ...prev,
+        {
+          id: `grn_new_${pn}_${Date.now()}`,
+          isNewPart: true,
+          partNumber: pn,
+          description: desc,
+          unit: newPartUnit.trim().toUpperCase() || 'PCS',
+          rackId: newPartRackId || undefined,
+          rackCode,
+          receivedQty: qty,
+          unitRate: rate !== undefined && Number.isFinite(rate) && rate >= 0 ? rate : undefined,
+          lineTotal:
+            rate !== undefined && Number.isFinite(rate) && rate >= 0
+              ? Math.round(qty * rate * 100) / 100
+              : 0,
+        },
+      ]);
+    }
+    setNewPartNo('');
+    setNewPartDesc('');
+    setNewPartRackId('');
+    setNewPartRack('');
+    setNewPartQty('1');
+    setNewPartRate('');
+    setShowNewPartForm(false);
+    setFormError(null);
+  };
+
+  const handleBillFileChange = async (file: File | undefined) => {
+    setUploadError(null);
+    if (!file) return;
+    try {
+      const processed = await processBillAttachment(file);
+      setBillFileName(processed.billFileName);
+      setBillFileType(processed.billFileType);
+      setBillDataUrl(processed.billDataUrl);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Failed to attach bill file.');
+    }
+  };
+
+  const updateRow = (id: string, patch: Partial<PurchaseReceiptItem>) => {
+    setItems((prev) =>
+      prev.map((row) => {
+        if (row.id !== id) return row;
+        const next = { ...row, ...patch };
+        const qty = Number(next.receivedQty) || 0;
+        const rate = next.unitRate !== undefined && Number.isFinite(next.unitRate) ? next.unitRate : 0;
+        next.lineTotal = next.unitRate !== undefined ? Math.round(qty * rate * 100) / 100 : 0;
+        return next;
+      })
+    );
+  };
+
+  const totals = useMemo(() => {
+    let totalQty = 0;
+    let totalAmount = 0;
+    for (const r of items) {
+      const q = Number(r.receivedQty);
+      if (Number.isFinite(q) && q > 0) totalQty += q;
+      if (Number.isFinite(r.lineTotal) && r.lineTotal > 0) totalAmount += r.lineTotal;
+    }
+    return {
+      totalItems: items.length,
+      totalQty: Math.round(totalQty * 1000) / 1000,
+      totalAmount: Math.round(totalAmount * 100) / 100,
+    };
+  }, [items]);
+
+  const handleReceiveSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    const { validItems, error } = validateGrnItems(items);
+    if (error) {
+      setFormError(error);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const receivedDate = getIstDateIso();
+      const grnNumber = generateGrnNumber(receipts, receivedDate);
+      const refNote = buildGrnReferenceNote({
+        grnNumber,
+        billNumber,
+        supplierName,
+        poNumber,
+      });
+
+      for (const item of validItems) {
+        const resolvedRack = resolveRackSelection({
+          inputText: item.rackCode,
+          selectedRackId: item.rackId,
+          racks: sortedRacks,
+          allowCreate: true,
+        });
+        if (!resolvedRack) {
+          throw new Error(
+            isHi
+              ? `पार्ट ${item.partNumber} के लिए सही रैक चुनें या लिखें।`
+              : `Please select or enter a valid rack for part ${item.partNumber}.`
+          );
+        }
+        if (item.isNewPart || !item.partId) {
+          await onSavePart({
+            partNumber: item.partNumber,
+            description: item.description,
+            barcode: '',
+            category: '',
+            unit: item.unit || 'PCS',
+            partMinStock: 1,
+            unitPrice: item.unitRate,
+            rackCode: resolvedRack.rackCode,
+            openingQuantity: item.receivedQty,
+            idempotencyKey: makeIdempotencyKey(`grn_new_${item.partNumber}`),
+          });
+        } else {
+          await onExecuteStockOperation(
+            {
+              idempotencyKey: makeIdempotencyKey(`grn_in_${item.partId}`),
+              operation: 'IN',
+              partId: item.partId,
+              rackId: resolvedRack.rackId,
+              rackCode: resolvedRack.rackCode,
+              quantity: item.receivedQty,
+              referenceNo: billNumber.trim() || grnNumber,
+              remarks: refNote,
+            },
+            `GRN Stock IN ${item.partNumber} (+${item.receivedQty})`
+          );
+        }
+      }
+
+      const record: PurchaseReceiptRecord = {
+        id: `grn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        organizationId,
+        grnNumber,
+        poNumber: poNumber.trim(),
+        supplierName: supplierName.trim(),
+        billNumber: billNumber.trim(),
+        billDate,
+        receivedDate,
+        notes: notes.trim(),
+        totalItems: validItems.length,
+        totalQty: Math.round(validItems.reduce((s, i) => s + i.receivedQty, 0) * 1000) / 1000,
+        totalAmount: Math.round(validItems.reduce((s, i) => s + i.lineTotal, 0) * 100) / 100,
+        billFileName,
+        billFileType,
+        billDataUrl,
+        items: validItems,
+        receivedBy: currentUser.displayName || currentUser.email || 'Staff',
+        createdAtIso: new Date().toISOString(),
+      };
+
+      const updatedReceipts = await savePurchaseReceipt(record);
+      setReceipts(updatedReceipts);
+      setItems([]);
+      setSupplierName('');
+      setBillNumber('');
+      setPoNumber('');
+      setNotes('');
+      setBillFileName(undefined);
+      setBillFileType(undefined);
+      setBillDataUrl(undefined);
+
+      onShowToast?.(
+        isHi
+          ? `${grnNumber} सफलतापूर्वक सेव हुआ और स्टॉक अपडेट हो गया!`
+          : `${grnNumber} received and stock updated!`,
+        'success'
+      );
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t('errorGeneric'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handlePrintGrn = async (receipt: PurchaseReceiptRecord) => {
+    const html = buildGrnPrintableHtml(receipt, companyProfile, language);
+    const printed = await triggerPrintableIframePrint(html);
+    if (!printed) {
+      setPreviewReceipt(receipt);
+      onShowToast?.(
+        isHi
+          ? 'सीधा प्रिंट ब्लॉक हुआ — रसीद प्रीव्यू खोल दिया गया है।'
+          : 'Direct print was blocked — opened receipt preview.',
+        'info'
+      );
+    }
+  };
+
+  const handleDeleteReceipt = async (receiptId: string) => {
+    const updated = await deletePurchaseReceipt(organizationId, receiptId);
+    setReceipts(updated);
+    onShowToast?.(
+      isHi ? 'बिल रिकॉर्ड हटाया गया (स्टॉक नहीं बदलेगा)।' : 'Receipt record removed (stock unchanged).',
+      'info'
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      <form onSubmit={handleReceiveSubmit} className="rs-surface rounded-md p-4 sm:p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+          <div>
+            <h2 className="text-base font-display font-bold text-slate-900 dark:text-slate-100">
+              {isHi ? 'नया माल रिसीव करें और बिल अपलोड करें (GRN)' : 'Receive Purchase Order & Upload Bill (GRN)'}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {isHi
+                ? 'पार्ट्स जोड़ें, बिल फोटो/PDF अटैच करें और एक क्लिक में स्टॉक बढ़ाएं।'
+                : 'Add received items, attach invoice photo/PDF, and update stock automatically.'}
+            </p>
+          </div>
+          {billFileName && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              {billFileName}
+            </span>
+          )}
+        </div>
+
+        {/* Bill & Supplier Metadata */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              {isHi ? 'सप्लायर / कंपनी का नाम' : 'Supplier / Vendor Name'}
+            </label>
+            <input
+              type="text"
+              value={supplierName}
+              onChange={(e) => setSupplierName(e.target.value)}
+              placeholder={isHi ? 'सप्लायर नाम' : 'Supplier name'}
+              className="rs-input w-full h-9 px-3 rounded-md text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              {isHi ? 'बिल / इनवॉइस नंबर' : 'Bill / Invoice No.'}
+            </label>
+            <input
+              type="text"
+              value={billNumber}
+              onChange={(e) => setBillNumber(e.target.value)}
+              placeholder="INV-2026-001"
+              className="rs-input w-full h-9 px-3 rounded-md text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              {isHi ? 'बिल की तारीख' : 'Bill Date'}
+            </label>
+            <input
+              type="date"
+              value={billDate}
+              onChange={(e) => setBillDate(e.target.value)}
+              className="rs-input w-full h-9 px-3 rounded-md text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              {isHi ? 'PO नंबर (वैकल्पिक)' : 'PO Number (Optional)'}
+            </label>
+            <input
+              type="text"
+              value={poNumber}
+              onChange={(e) => setPoNumber(e.target.value)}
+              placeholder="PO-..."
+              className="rs-input w-full h-9 px-3 rounded-md text-sm font-mono"
+            />
+          </div>
+        </div>
+
+        {/* Bill Upload + Notes Row */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              {isHi ? 'बिल फोटो / PDF अपलोड करें (वैकल्पिक)' : 'Upload Bill Photo / PDF (Optional)'}
+            </label>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,application/pdf"
+                className="hidden"
+                onChange={(e) => {
+                  void handleBillFileChange(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="rs-btn-secondary h-9 px-3.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Upload className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
+                <span>{billDataUrl ? (isHi ? 'बिल बदलें' : 'Change Bill') : (isHi ? 'बिल चुनें (फोटो/PDF)' : 'Upload Bill (Photo/PDF)')}</span>
+              </button>
+              {billDataUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBillFileName(undefined);
+                    setBillFileType(undefined);
+                    setBillDataUrl(undefined);
+                  }}
+                  className="h-9 px-2.5 rounded-md text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>{isHi ? 'हटाएं' : 'Remove'}</span>
+                </button>
+              )}
+            </div>
+            {uploadError && (
+              <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{uploadError}</p>
+            )}
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              {isHi
+                ? 'फोटो अपने आप कंप्रेस होती है; PDF अधिकतम 2 MB। बिल इस डिवाइस में सुरक्षित रहते हैं।'
+                : 'Photos auto-compress; PDF up to 2 MB. Bill attachments are stored locally on this device.'}
+            </p>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              {isHi ? 'नोट / टिप्पणी' : 'Notes / Remarks'}
+            </label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder={isHi ? 'ट्रांसपोर्ट / डिलीवरी नोट' : 'Transport or delivery remarks'}
+              className="rs-input w-full h-9 px-3 rounded-md text-sm"
+            />
+          </div>
+        </div>
+
+        {/* Add Part Search / Barcode Scan / New Part */}
+        <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={partSearch}
+                onChange={searchInputHandlers.onChange}
+                onKeyDown={searchInputHandlers.onKeyDown}
+                onPaste={searchInputHandlers.onPaste}
+                placeholder={
+                  isHi
+                    ? 'पार्ट नंबर या नाम से खोजें / बारकोड स्कैन करें...'
+                    : 'Search existing part by number/name or scan barcode...'
+                }
+                className="rs-input w-full h-10 pl-9 pr-3 rounded-md text-sm"
+              />
+              {searchMatches.length > 0 && (
+                <div className="absolute z-30 left-0 right-0 mt-1 bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 rounded-md shadow-lg max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                  {searchMatches.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => addExistingPart(p, 1)}
+                      className="w-full px-3 py-2 text-left hover:bg-blue-50 dark:hover:bg-blue-950/50 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                          {p.partNumber}
+                        </span>
+                        <span className="ml-2 text-slate-500 dark:text-slate-400 truncate">
+                          {p.description}
+                        </span>
+                      </div>
+                      <Plus className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setScannerOpen(true)}
+              className="rs-btn-secondary h-10 px-3.5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Camera className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+              <span>{t('scanBarcode')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowNewPartForm((prev) => !prev)}
+              className="rs-btn-secondary h-10 px-3.5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <PackagePlus className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+              <span>{isHi ? '+ नया पार्ट' : '+ New Part'}</span>
+            </button>
+          </div>
+
+          {showNewPartForm && (
+            <div className="p-3.5 rounded-md bg-slate-50 dark:bg-slate-900/60 border border-slate-300 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end">
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">{isHi ? 'पार्ट नंबर *' : 'Part No. *'}</label>
+                <input
+                  type="text"
+                  value={newPartNo}
+                  onChange={(e) => setNewPartNo(e.target.value)}
+                  className="rs-input w-full h-9 px-2.5 rounded-md text-xs font-mono uppercase"
+                />
+              </div>
+              <div className="lg:col-span-2">
+                <label className="block text-[11px] font-semibold mb-1">{isHi ? 'विवरण *' : 'Description *'}</label>
+                <input
+                  type="text"
+                  value={newPartDesc}
+                  onChange={(e) => setNewPartDesc(e.target.value)}
+                  className="rs-input w-full h-9 px-2.5 rounded-md text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">{isHi ? 'रैक *' : 'Rack *'}</label>
+                <RackComboInput
+                  t={t}
+                  racks={sortedRacks}
+                  selectedRackId={newPartRackId}
+                  rackText={newPartRack}
+                  onChange={({ rackId, rackText }) => {
+                    setNewPartRackId(rackId);
+                    setNewPartRack(rackText);
+                  }}
+                  placeholder="A1"
+                  allowCreate
+                  minHeightClass="min-h-[36px]"
+                  ariaLabel={isHi ? 'रैक' : 'Rack'}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">{isHi ? 'मात्रा' : 'Qty'}</label>
+                  <input
+                    type="number"
+                    min="0.001"
+                    step="any"
+                    value={newPartQty}
+                    onChange={(e) => setNewPartQty(e.target.value)}
+                    className="rs-input w-full h-9 px-2 rounded-md text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">{isHi ? 'दर (₹)' : 'Rate (₹)'}</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={newPartRate}
+                    onChange={(e) => setNewPartRate(e.target.value)}
+                    className="rs-input w-full h-9 px-2 rounded-md text-xs font-mono"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleAddNewPartRow}
+                  className="rs-btn-primary h-9 px-3 rounded-md text-xs font-semibold flex-1"
+                >
+                  {isHi ? 'जोड़ें' : 'Add'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowNewPartForm(false)}
+                  className="rs-btn-secondary h-9 w-9 rounded-md flex items-center justify-center"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Received Line Items Table */}
+        <div className="border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
+          {items.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+              {isHi
+                ? 'अभी कोई पार्ट नहीं जोड़ा गया है। ऊपर से खोजें, स्कैन करें या PO ड्राफ्ट से "Receive Stock" दबाएं।'
+                : 'No items added yet. Search/scan above, add a new part, or click "Receive Stock" on any saved PO draft.'}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="rs-table-head text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    <th className="py-2.5 px-3">{isHi ? 'पार्ट' : 'Part'}</th>
+                    <th className="py-2.5 px-3 min-w-[140px]">{isHi ? 'रैक' : 'Target Rack'}</th>
+                    <th className="py-2.5 px-3 text-right w-24">{isHi ? 'प्राप्त मात्रा' : 'Qty'}</th>
+                    <th className="py-2.5 px-3 text-right w-28">{isHi ? 'खरीद दर (₹)' : 'Rate (₹)'}</th>
+                    <th className="py-2.5 px-3 text-right w-28">{isHi ? 'राशि' : 'Amount'}</th>
+                    <th className="py-2.5 px-2 w-10" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {items.map((row) => (
+                    <tr key={row.id} className="rs-table-row">
+                      <td className="py-2 px-3">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                            {row.partNumber}
+                          </span>
+                          {row.isNewPart && (
+                            <span className="px-1 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              NEW
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[220px]">
+                          {row.description}
+                        </div>
+                      </td>
+                      <td className="py-2 px-3">
+                        <RackComboInput
+                          t={t}
+                          racks={sortedRacks}
+                          selectedRackId={row.rackId ?? ''}
+                          rackText={row.rackCode}
+                          onChange={({ rackId, rackText }) =>
+                            updateRow(row.id, { rackId: rackId || undefined, rackCode: rackText })
+                          }
+                          placeholder="A1"
+                          allowCreate
+                          minHeightClass="min-h-[34px]"
+                          ariaLabel={`${isHi ? 'रैक' : 'Target Rack'} ${row.partNumber}`}
+                        />
+                      </td>
+                      <td className="py-2 px-3 text-right">
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={row.receivedQty}
+                          onChange={(e) =>
+                            updateRow(row.id, { receivedQty: Number(e.target.value) })
+                          }
+                          className="rs-input w-20 h-8 px-2 rounded-md text-right font-mono text-xs"
+                        />
+                      </td>
+                      <td className="py-2 px-3 text-right">
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={row.unitRate ?? ''}
+                          onChange={(e) =>
+                            updateRow(row.id, {
+                              unitRate:
+                                e.target.value.trim() === '' ? undefined : Number(e.target.value),
+                            })
+                          }
+                          placeholder="0"
+                          className="rs-input w-24 h-8 px-2 rounded-md text-right font-mono text-xs"
+                        />
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono font-semibold tabular-nums">
+                        {row.lineTotal > 0 ? `₹${row.lineTotal.toFixed(2)}` : '—'}
+                      </td>
+                      <td className="py-2 px-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setItems((prev) => prev.filter((x) => x.id !== row.id))}
+                          className="p-1 rounded text-slate-400 hover:text-rose-600"
+                          aria-label={t('delete')}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {formError && (
+          <div className="p-3 rounded-md bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+            {formError}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
+            {isHi ? 'कुल आइटम:' : 'Items:'} <strong>{totals.totalItems}</strong> ·{' '}
+            {isHi ? 'कुल मात्रा:' : 'Total Qty:'} <strong>{totals.totalQty}</strong>
+            {totals.totalAmount > 0 && (
+              <>
+                {' '}
+                · {isHi ? 'कुल बिल:' : 'Total:'}{' '}
+                <strong className="text-slate-900 dark:text-slate-100">
+                  ₹{totals.totalAmount.toFixed(2)}
+                </strong>
+              </>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={!canOperate || submitting || items.length === 0}
+            className="rs-btn-primary h-10 px-5 rounded-md text-xs sm:text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>
+              {submitting
+                ? t('saving')
+                : isHi
+                  ? 'स्टॉक अपडेट करें और बिल सेव करें'
+                  : 'Receive Stock & Save Bill'}
+            </span>
+          </button>
+        </div>
+      </form>
+
+      {/* Received Purchase Bills / GRN History */}
+      <section className="rs-surface rounded-md overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <h3 className="text-sm font-display font-bold text-slate-900 dark:text-slate-100">
+            {isHi ? 'रिसीव किए गए बिल / GRN इतिहास' : 'Received Purchase Bills / GRN History'}
+          </h3>
+          <span className="font-mono text-xs text-slate-500">{receipts.length}</span>
+        </div>
+
+        {receipts.length === 0 ? (
+          <p className="p-6 text-xs text-slate-500 dark:text-slate-400">
+            {isHi ? 'अभी कोई रिसीव बिल सेव नहीं है।' : 'No received purchase bills yet.'}
+          </p>
+        ) : (
+          <ul className="divide-y divide-slate-200 dark:divide-slate-800">
+            {receipts.map((rec) => (
+              <li
+                key={rec.id}
+                className="rs-table-row px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-blue-700 dark:text-blue-400">
+                      {rec.grnNumber}
+                    </span>
+                    <span className="font-mono text-slate-500">{rec.receivedDate}</span>
+                    {rec.billNumber && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px]">
+                        Bill #{rec.billNumber}
+                      </span>
+                    )}
+                    {rec.billDataUrl && (
+                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                        <FileText className="w-3 h-3" />
+                        {rec.billFileType === 'pdf' ? 'PDF' : isHi ? 'फोटो' : 'Photo'}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-400 truncate">
+                    {rec.supplierName ? `${rec.supplierName} · ` : ''}
+                    {rec.totalItems} {t('poPartsWord')} · {rec.totalQty} {t('poUnitsWord')}
+                    {rec.totalAmount > 0 ? ` · ₹${rec.totalAmount.toFixed(2)}` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewReceipt(rec)}
+                    className="rs-btn-secondary h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>{isHi ? 'देखें' : 'View'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handlePrintGrn(rec)}
+                    className="rs-btn-secondary h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{isHi ? 'प्रिंट' : 'Print'}</span>
+                  </button>
+                  {canOperate && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteReceipt(rec.id)}
+                      className="h-8 w-8 rounded-md flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      aria-label={t('delete')}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* Receipt / Bill Attachment Preview Modal */}
+      {previewReceipt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPreviewReceipt(null);
+          }}
+        >
+          <div className="rs-surface w-full max-w-3xl rounded-md overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-mono text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {previewReceipt.grnNumber}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {[previewReceipt.supplierName, previewReceipt.billNumber ? `Bill #${previewReceipt.billNumber}` : '', previewReceipt.billDate]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewReceipt(null)}
+                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto space-y-4">
+              {previewReceipt.billDataUrl && (
+                <div className="border border-slate-200 dark:border-slate-700 rounded-md overflow-hidden bg-slate-50 dark:bg-slate-900">
+                  {previewReceipt.billFileType === 'pdf' ? (
+                    <iframe
+                      title={previewReceipt.billFileName || 'Bill PDF'}
+                      src={previewReceipt.billDataUrl}
+                      className="w-full h-[380px] border-0"
+                    />
+                  ) : (
+                    <img
+                      src={previewReceipt.billDataUrl}
+                      alt={previewReceipt.billFileName || 'Bill photo'}
+                      className="w-full max-h-[420px] object-contain"
+                    />
+                  )}
+                </div>
+              )}
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="rs-table-head text-[11px] font-semibold uppercase text-slate-600 dark:text-slate-300">
+                    <th className="py-2 px-2.5">{isHi ? 'पार्ट नंबर' : 'Part No.'}</th>
+                    <th className="py-2 px-2.5">{isHi ? 'विवरण' : 'Description'}</th>
+                    <th className="py-2 px-2.5">{isHi ? 'रैक' : 'Rack'}</th>
+                    <th className="py-2 px-2.5 text-right">{isHi ? 'मात्रा' : 'Qty'}</th>
+                    <th className="py-2 px-2.5 text-right">{isHi ? 'राशि' : 'Amount'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {previewReceipt.items.map((it) => (
+                    <tr key={it.id}>
+                      <td className="py-2 px-2.5 font-mono font-semibold">{it.partNumber}</td>
+                      <td className="py-2 px-2.5">{it.description}</td>
+                      <td className="py-2 px-2.5 font-mono">{it.rackCode}</td>
+                      <td className="py-2 px-2.5 text-right font-mono">{it.receivedQty}</td>
+                      <td className="py-2 px-2.5 text-right font-mono">
+                        {it.lineTotal > 0 ? `₹${it.lineTotal.toFixed(2)}` : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <BarcodeScannerModal
+        isOpen={scannerOpen}
+        t={t}
+        language={language}
+        requireDescription={false}
+        onClose={() => setScannerOpen(false)}
+        onScanSuccess={handleScanSuccess}
+      />
+    </div>
+  );
+}

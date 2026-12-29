@@ -316,7 +316,10 @@ export function computePartFsnAgeing(params: {
   records.sort((a, b) => {
     if (b.daysIdle !== a.daysIdle) return b.daysIdle - a.daysIdle;
     if (b.blockedValue !== a.blockedValue) return b.blockedValue - a.blockedValue;
-    return a.partNumber.localeCompare(b.partNumber);
+    return a.partNumber.localeCompare(b.partNumber, undefined, {
+      numeric: true,
+      sensitivity: 'base',
+    });
   });
 
   return records;

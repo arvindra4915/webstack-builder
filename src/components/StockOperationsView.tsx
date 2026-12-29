@@ -835,7 +835,7 @@ export function StockOperationsView({
 
       {/* Offline Pending Sync Queue */}
       {pendingOps.length > 0 && (
-        <section className="w-full rs-surface border-amber-300/80 dark:border-amber-800/80 rounded-2xl overflow-hidden">
+        <section className="w-full rs-surface border-amber-300/80 dark:border-amber-800/80 rounded-md overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">

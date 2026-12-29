@@ -202,7 +202,7 @@ export function UsersView({
       </div>
 
       {isOwner && pendingUsers.length > 0 && (
-        <section className="rs-reveal rs-stagger-1 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-900/70 rounded-2xl overflow-hidden shadow-xs">
+        <section className="rs-reveal rs-stagger-1 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-900/70 rounded-md overflow-hidden shadow-xs">
           <div className="px-5 py-4 border-b border-amber-200/80 dark:border-amber-900/60 flex items-center justify-between gap-3">
             <div className="flex items-start gap-3">
               <div className="w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
@@ -291,7 +291,7 @@ export function UsersView({
         </section>
       )}
 
-      <div className="rs-reveal rs-stagger-2 rs-surface rounded-2xl overflow-hidden">
+      <div className="rs-reveal rs-stagger-2 rs-surface rounded-md overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>

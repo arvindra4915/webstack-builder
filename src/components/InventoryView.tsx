@@ -942,7 +942,7 @@ export function InventoryView({
       {/* Mode 1: Smart Part Locator (Multi-rack breakdown per Part Number) */}
       {viewMode === 'locator' ? (
         locatorGroups.length === 0 ? (
-          <div className="rs-surface rounded-2xl p-10 text-center space-y-3">
+          <div className="rs-surface rounded-md p-10 text-center space-y-3">
             <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
               {t('noData')}
             </p>
@@ -961,7 +961,7 @@ export function InventoryView({
             )}
           </div>
         ) : (
-          <div className="rs-surface rounded-2xl overflow-hidden">
+          <div className="rs-surface rounded-md overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
@@ -1186,7 +1186,7 @@ export function InventoryView({
         )
       ) : (
         /* Mode 2: 8-Column Flat Rack Stock Table */
-        <div className="rs-surface rounded-2xl overflow-hidden">
+        <div className="rs-surface rounded-md overflow-hidden">
           {filteredBalances.length === 0 ? (
             <p className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
               {t('noData')}

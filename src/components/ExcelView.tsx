@@ -135,7 +135,7 @@ export function ExcelView({
       {/* Export & Import Cards */}
       <div className="rs-reveal rs-stagger-1 grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Export */}
-        <section className="rs-card-interactive rounded-2xl p-6 flex flex-col justify-between gap-5">
+        <section className="rs-card-interactive rounded-md p-6 flex flex-col justify-between gap-5">
           <div className="space-y-2.5">
             <div className="flex items-center gap-2.5 text-blue-700 dark:text-blue-400">
               <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200/60 dark:border-blue-800/50 flex items-center justify-center shrink-0">
@@ -194,7 +194,7 @@ export function ExcelView({
         </section>
 
         {/* Import */}
-        <section className="rs-card-interactive rounded-2xl p-6 flex flex-col justify-between gap-5">
+        <section className="rs-card-interactive rounded-md p-6 flex flex-col justify-between gap-5">
           <div className="space-y-2.5">
             <div className="flex items-center gap-2.5 text-blue-700 dark:text-blue-400">
               <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200/60 dark:border-blue-800/50 flex items-center justify-center shrink-0">
@@ -238,7 +238,7 @@ export function ExcelView({
 
       {/* Reconciliation Preview Table */}
       {preview && summary && (
-        <section className="rs-reveal rs-surface rounded-2xl overflow-hidden">
+        <section className="rs-reveal rs-surface rounded-md overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">

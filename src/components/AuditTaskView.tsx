@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
+import { buildDailyAuditAdjustments } from '../lib/auditSubmissionUtils.ts';
 import { useBarcodeInputHandlers, useGlobalHidBarcodeScanner } from '../lib/hidBarcode.ts';
 import { makeIdempotencyKey } from '../lib/inventoryService.ts';
 import { partMatchesSearchQuery } from '../lib/partLinkingUtils.ts';
@@ -393,18 +394,7 @@ export function AuditTaskView({
       .slice(0, 8);
   }, [auditRows, balances, matchBalanceByQuery, searchQuery, selectedAuditRackId]);
 
-  const modifiedCount = useMemo(() => {
-    let count = 0;
-    for (const row of auditRows) {
-      const raw = row.countedQty.trim();
-      if (raw === '') continue;
-      const counted = Math.round(Number(raw) * 1000) / 1000;
-      if (!Number.isFinite(counted) || counted < 0) continue;
-      const diff = Math.round((counted - row.systemBalance) * 1000) / 1000;
-      if (diff !== 0) count += 1;
-    }
-    return count;
-  }, [auditRows]);
+  const modifiedCount = useMemo(() => buildDailyAuditAdjustments(auditRows).length, [auditRows]);
 
   const handleSubmitDailyAudit = async (e: FormEvent) => {
     e.preventDefault();
@@ -412,33 +402,27 @@ export function AuditTaskView({
     setAuditSuccessMsg(null);
     setScanNotice(null);
 
+    const adjustments = buildDailyAuditAdjustments(auditRows);
     let adjustedCount = 0;
     const updatedBalances = new Map<string, number>();
 
     try {
-      for (const row of auditRows) {
-        const raw = row.countedQty.trim();
-        if (raw === '') continue;
-        const counted = Math.round(Number(raw) * 1000) / 1000;
-        if (!Number.isFinite(counted) || counted < 0) continue;
-        const diff = Math.round((counted - row.systemBalance) * 1000) / 1000;
-        if (diff !== 0) {
-          await onExecuteStockOperation(
-            {
-              idempotencyKey: makeIdempotencyKey(`audit_${row.balanceId}`),
-              type: 'ADJUSTMENT',
-              partId: row.partId,
-              rackId: row.rackId,
-              rackCode: row.rackCode,
-              quantity: Math.abs(diff),
-              targetBalance: counted,
-              notes: `Physical Audit Adjustment (${diff > 0 ? '+' : ''}${diff})`,
-            },
-            `Audit Adjustment ${row.partNumber}`
-          );
-          adjustedCount += 1;
-          updatedBalances.set(row.balanceId, counted);
-        }
+      for (const adj of adjustments) {
+        await onExecuteStockOperation(
+          {
+            idempotencyKey: makeIdempotencyKey(`audit_${adj.balanceId}`),
+            type: 'ADJUSTMENT',
+            partId: adj.partId,
+            rackId: adj.rackId,
+            rackCode: adj.rackCode,
+            quantity: adj.quantity,
+            targetBalance: adj.targetBalance,
+            notes: adj.notes,
+          },
+          `Audit Adjustment ${adj.partNumber}`
+        );
+        adjustedCount += 1;
+        updatedBalances.set(adj.balanceId, adj.targetBalance);
       }
 
       setAuditSuccessMsg(
@@ -497,9 +481,6 @@ export function AuditTaskView({
             <ClipboardCheck className="w-6 h-6 text-blue-700 dark:text-blue-400" />
             <span>{t('auditCenterTitle')}</span>
           </h1>
-          <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-            {t('auditCenterSubtitle')}
-          </p>
         </div>
 
         <div
@@ -845,14 +826,14 @@ export function AuditTaskView({
                   <thead>
                     <tr className="rs-table-head text-[11px] font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                       <th className="py-2.5 px-3 w-10 text-center">#</th>
-                      <th className="py-2.5 px-3">Drum ID / Code</th>
-                      <th className="py-2.5 px-3">Oil Grade</th>
-                      <th className="py-2.5 px-3">Location</th>
-                      <th className="py-2.5 px-3 text-right">System Litres</th>
+                      <th className="py-2.5 px-3">{t('oilAuditDrumIdCol')}</th>
+                      <th className="py-2.5 px-3">{t('oilAuditGradeCol')}</th>
+                      <th className="py-2.5 px-3">{t('oilAuditLocationCol')}</th>
+                      <th className="py-2.5 px-3 text-right">{t('oilAuditSystemLitresCol')}</th>
                       <th className="py-2.5 px-3 text-right min-w-[140px]">
-                        Physical Counted Litres
+                        {t('oilAuditPhysicalLitresCol')}
                       </th>
-                      <th className="py-2.5 px-3 text-right">Variance</th>
+                      <th className="py-2.5 px-3 text-right">{t('varianceCol')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">

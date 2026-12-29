@@ -180,7 +180,7 @@ export function AuthScreen({
     deactivated;
 
   return (
-    <div className="min-h-screen flex flex-col justify-between rs-auth-bg text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex flex-col justify-between rs-auth-bg rs-blueprint-bg text-slate-900 dark:text-slate-100">
       {/* Top Utility Bar */}
       <header className="w-full max-w-5xl mx-auto px-5 py-4 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
@@ -267,7 +267,7 @@ export function AuthScreen({
         >
           {approvalStatus === 'pending' ? (
             <div className="space-y-4 text-center">
-              <div className="w-12 h-12 rounded-2xl bg-amber-100/90 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 flex items-center justify-center mx-auto">
+              <div className="w-12 h-12 rounded-md bg-amber-100/90 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 flex items-center justify-center mx-auto">
                 <Clock className="w-6 h-6" aria-hidden="true" />
               </div>
               <div className="space-y-1.5">

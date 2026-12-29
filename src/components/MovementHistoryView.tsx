@@ -191,7 +191,7 @@ export function MovementHistoryView({
       </div>
 
       {/* Table Surface */}
-      <div className="rs-reveal rs-stagger-2 rs-surface rounded-2xl overflow-hidden">
+      <div className="rs-reveal rs-stagger-2 rs-surface rounded-md overflow-hidden">
         {tab === 'movements' ? (
           filteredMovements.length === 0 ? (
             <p className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">

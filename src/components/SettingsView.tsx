@@ -326,7 +326,7 @@ export function SettingsView({
 
       {/* Language & Theme */}
       <div className="rs-reveal rs-stagger-1 grid grid-cols-1 md:grid-cols-2 gap-5">
-        <section className="rs-surface rounded-2xl p-5 space-y-4">
+        <section className="rs-surface rounded-md p-5 space-y-4">
           <div>
             <h2 className="text-base font-display font-semibold">{t('languageSettingTitle')}</h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -363,7 +363,7 @@ export function SettingsView({
           </div>
         </section>
 
-        <section className="rs-surface rounded-2xl p-5 space-y-4">
+        <section className="rs-surface rounded-md p-5 space-y-4">
           <div>
             <h2 className="text-base font-display font-semibold">{t('themeSettingTitle')}</h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -404,7 +404,7 @@ export function SettingsView({
       </div>
 
       {/* PWA Install & Offline Sync Panel */}
-      <section className="rs-reveal rs-stagger-2 rs-surface rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <section className="rs-reveal rs-stagger-2 rs-surface rounded-md p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1.5">
           <h2 className="text-base font-display font-semibold">{t('pwaCardTitle')}</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">{t('pwaCardDesc')}</p>
@@ -451,7 +451,7 @@ export function SettingsView({
 
       {/* Session Security & Quick-Lock PIN (Web Crypto SHA-256 + 15-min Auto-Lock) */}
       {pinScopeId && (
-        <section className="rs-reveal rs-stagger-2 rs-surface rounded-2xl p-6 space-y-4">
+        <section className="rs-reveal rs-stagger-2 rs-surface rounded-md p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
@@ -574,7 +574,7 @@ export function SettingsView({
       )}
 
       {/* Local Storage (IndexedDB) & Free-Tier Safety */}
-      <section className="rs-reveal rs-stagger-2 rs-surface rounded-2xl p-6 space-y-4">
+      <section className="rs-reveal rs-stagger-2 rs-surface rounded-md p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
@@ -736,7 +736,7 @@ export function SettingsView({
       </section>
 
       {/* Data Privacy & Local-Only Notice */}
-      <section className="rs-reveal rs-stagger-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+      <section className="rs-reveal rs-stagger-2 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
         <div className="flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" aria-hidden="true" />
           <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
@@ -770,7 +770,7 @@ export function SettingsView({
       {isAdminRole(user.role) && !isPinLocked && (
         <div className="rs-reveal rs-stagger-3 space-y-6">
           {/* Store Identity & Data Privacy / Opt-In Support Access */}
-          <section className="rs-surface rounded-2xl p-6 space-y-4">
+          <section className="rs-surface rounded-md p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
@@ -853,7 +853,7 @@ export function SettingsView({
           </section>
 
           {/* Company / Workshop Profile (One-Time Setup for Estimate PDFs) */}
-          <section className="rs-surface rounded-2xl p-6 space-y-5">
+          <section className="rs-surface rounded-md p-6 space-y-5">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <Building2 className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
@@ -1040,7 +1040,7 @@ export function SettingsView({
             </form>
           </section>
 
-          <section className="rs-surface rounded-2xl p-6 space-y-4">
+          <section className="rs-surface rounded-md p-6 space-y-4">
             <h2 className="text-base font-display font-semibold">{t('warehouseSettingsTitle')}</h2>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

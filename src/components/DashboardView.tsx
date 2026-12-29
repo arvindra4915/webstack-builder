@@ -10,6 +10,7 @@ import {
   resolveSupersessionInfo,
 } from '../lib/partLinkingUtils.ts';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
+import { AnimatedCounter } from './MotionPrimitives.tsx';
 import type {
   FsnFilterMode,
   Language,
@@ -271,7 +272,7 @@ export function DashboardView({
             {t('kpiTotalParts')}
           </p>
           <p className="mt-2 text-2xl sm:text-3xl font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-            {parts.length}
+            <AnimatedCounter value={parts.length} />
           </p>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
             {racks.length} {t('kpiRacks')}
@@ -289,7 +290,7 @@ export function DashboardView({
             {t('kpiTotalUnits')}
           </p>
           <p className="mt-2 text-2xl sm:text-3xl font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-            {metrics.totalUnits.toLocaleString()}
+            <AnimatedCounter value={metrics.totalUnits} />
           </p>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
             {balances.length} {t('racksCount')}
@@ -305,7 +306,7 @@ export function DashboardView({
             {t('kpiLowStock')}
           </p>
           <p className="mt-2 text-2xl sm:text-3xl font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
-            {metrics.totalAlerts}
+            <AnimatedCounter value={metrics.totalAlerts} />
           </p>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
             {t('alertScopePart')} · {t('alertScopeRack')}
@@ -321,7 +322,7 @@ export function DashboardView({
             {t('kpiOutOfStock')}
           </p>
           <p className="mt-2 text-2xl sm:text-3xl font-mono font-semibold tabular-nums text-rose-600 dark:text-rose-400">
-            {metrics.outOfStockRacks}
+            <AnimatedCounter value={metrics.outOfStockRacks} />
           </p>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
             {metrics.lowStockRacks} {t('statusLowStock')}

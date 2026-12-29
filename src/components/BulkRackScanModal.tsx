@@ -308,7 +308,7 @@ export function BulkRackScanModal({
         if (e.target === e.currentTarget && !savingBatch) onClose();
       }}
     >
-      <div className="rs-modal-zoom rs-surface w-full sm:max-w-3xl rounded-t-2xl sm:rounded-2xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="rs-modal-zoom rs-surface w-full sm:max-w-3xl rounded-t-2xl sm:rounded-md max-h-[92vh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">

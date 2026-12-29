@@ -324,7 +324,14 @@ export function resolveSupersessionInfo(
         ...summary,
       };
     })
-    .sort((a, b) => b.totalStock - a.totalStock || a.part.partNumber.localeCompare(b.part.partNumber));
+    .sort(
+      (a, b) =>
+        b.totalStock - a.totalStock ||
+        a.part.partNumber.localeCompare(b.part.partNumber, undefined, {
+          numeric: true,
+          sensitivity: 'base',
+        })
+    );
 
   const isSuperseded = Boolean(replacementPart || replacementPartNumber);
   const hasInStockAlternate = alternateParts.some((a) => a.totalStock > 0);

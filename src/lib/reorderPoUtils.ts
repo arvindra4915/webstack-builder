@@ -137,7 +137,10 @@ export function computeReorderCandidates(params: {
     const deficitA = a.minStock - a.currentStock;
     const deficitB = b.minStock - a.currentStock;
     if (deficitB !== deficitA) return deficitB - deficitA;
-    return a.partNumber.localeCompare(b.partNumber);
+    return a.partNumber.localeCompare(b.partNumber, undefined, {
+      numeric: true,
+      sensitivity: 'base',
+    });
   });
 
   return candidates;

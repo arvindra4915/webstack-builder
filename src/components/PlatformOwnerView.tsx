@@ -167,7 +167,7 @@ export function PlatformOwnerView({
 
       {/* KPI Strip */}
       <div className="rs-reveal rs-stagger-1 grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rs-card-interactive rounded-2xl p-4">
+        <div className="rs-card-interactive rounded-md p-4">
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t('platformKpiTotalStores')}
           </p>
@@ -175,7 +175,7 @@ export function PlatformOwnerView({
             {kpis.totalStores}
           </p>
         </div>
-        <div className="rs-card-interactive rounded-2xl p-4">
+        <div className="rs-card-interactive rounded-md p-4">
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t('platformKpiActiveStores')}
           </p>
@@ -184,7 +184,7 @@ export function PlatformOwnerView({
           </p>
         </div>
         <div
-          className={`rs-card-interactive rounded-2xl p-4 ${
+          className={`rs-card-interactive rounded-md p-4 ${
             kpis.pendingRequests > 0
               ? '!bg-amber-50/80 dark:!bg-amber-950/30 !border-amber-200 dark:!border-amber-900'
               : ''
@@ -197,7 +197,7 @@ export function PlatformOwnerView({
             {kpis.pendingRequests}
           </p>
         </div>
-        <div className="rs-card-interactive rounded-2xl p-4">
+        <div className="rs-card-interactive rounded-md p-4">
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t('platformKpiSuspendedStores')}
           </p>
@@ -300,7 +300,7 @@ export function PlatformOwnerView({
           </div>
 
           {filteredRegistrations.length === 0 ? (
-            <div className="rs-surface rounded-2xl p-10 text-center space-y-2">
+            <div className="rs-surface rounded-md p-10 text-center space-y-2">
               <Clock className="w-8 h-8 text-slate-400 mx-auto" />
               <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
                 {regFilter === 'PENDING' ? t('noPendingReqMsg') : t('noAllReqMsg')}
@@ -313,7 +313,7 @@ export function PlatformOwnerView({
                 return (
                   <div
                     key={req.id}
-                    className="rs-card-interactive rounded-2xl p-5 space-y-4"
+                    className="rs-card-interactive rounded-md p-5 space-y-4"
                   >
                     <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                       <div className="space-y-1.5 min-w-0">
@@ -467,7 +467,7 @@ export function PlatformOwnerView({
             </select>
           </div>
 
-          <div className="rs-surface rounded-2xl overflow-hidden">
+          <div className="rs-surface rounded-md overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>

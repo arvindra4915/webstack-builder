@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   FolderOpen,
   History,
+  PackageCheck,
   Printer,
   Save,
   Search,
@@ -37,12 +38,16 @@ import type {
   PoDraftItem,
   PoDraftSnapshot,
   PoOrderType,
+  Rack,
   StockBalance,
+  StockOperationPayload,
   UserProfile,
   VehicleRegisterEntry,
 } from '../types/rackstock.ts';
+import { PoReceivePanel } from './PoReceivePanel.tsx';
 
 type ReorderFilterMode = 'ALL' | 'OUT_OF_STOCK' | 'VOR';
+type PoSectionTab = 'reorder' | 'receive';
 
 interface RowOverride {
   orderQty?: number;
@@ -55,11 +60,28 @@ interface ReorderPoViewProps {
   organizationId: string;
   currentUser: UserProfile;
   parts: Part[];
+  racks: Rack[];
   balances: StockBalance[];
   movements?: Movement[];
   vehicleEntries: VehicleRegisterEntry[];
   companyProfile?: CompanyProfile | null;
   canOperate: boolean;
+  onExecuteStockOperation: (
+    payload: StockOperationPayload,
+    summaryLabel: string
+  ) => Promise<void>;
+  onSavePart: (input: {
+    partNumber: string;
+    description: string;
+    barcode: string;
+    category: string;
+    unit: string;
+    partMinStock: number;
+    unitPrice?: number;
+    rackCode?: string;
+    openingQuantity?: number;
+    idempotencyKey?: string;
+  }) => Promise<void>;
   onShowToast?: (message: string, tone?: 'success' | 'error' | 'info') => void;
   onDraftsChanged?: (count: number) => void;
 }
@@ -74,14 +96,20 @@ export function ReorderPoView({
   organizationId,
   currentUser,
   parts,
+  racks,
   balances,
   movements = [],
   vehicleEntries,
   companyProfile,
   canOperate,
+  onExecuteStockOperation,
+  onSavePart,
   onShowToast,
   onDraftsChanged,
 }: ReorderPoViewProps) {
+  const isHi = language === 'hi';
+  const [activeTab, setActiveTab] = useState<PoSectionTab>('reorder');
+  const [prefillDraft, setPrefillDraft] = useState<PoDraftSnapshot | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<ReorderFilterMode>('ALL');
   const [supplierNote, setSupplierNote] = useState('');
@@ -374,46 +402,95 @@ export function ReorderPoView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            disabled={selectedItems.length === 0}
-            onClick={() => handleExportExcel()}
-            className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
-          >
-            <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
-            <span>{t('poExportExcelBtn')}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={selectedItems.length === 0}
-            onClick={() => void handlePrintPo()}
-            className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
-          >
-            <Printer className="w-4 h-4" aria-hidden="true" />
-            <span>{t('poPrintPdfBtn')}</span>
-          </button>
-
-          {canOperate && (
+        {activeTab === 'reorder' && (
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              disabled={savingDraft || selectedItems.length === 0}
-              onClick={() => void handleSavePoSnapshot()}
-              className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
+              disabled={selectedItems.length === 0}
+              onClick={() => handleExportExcel()}
+              className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-md text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
             >
-              <Save className="w-4 h-4" aria-hidden="true" />
-              <span>{t('poSaveSnapshotBtn')}</span>
+              <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+              <span>{t('poExportExcelBtn')}</span>
             </button>
-          )}
-        </div>
+
+            <button
+              type="button"
+              disabled={selectedItems.length === 0}
+              onClick={() => void handlePrintPo()}
+              className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-md text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
+            >
+              <Printer className="w-4 h-4" aria-hidden="true" />
+              <span>{t('poPrintPdfBtn')}</span>
+            </button>
+
+            {canOperate && (
+              <button
+                type="button"
+                disabled={savingDraft || selectedItems.length === 0}
+                onClick={() => void handleSavePoSnapshot()}
+                className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-md border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
+              >
+                <Save className="w-4 h-4" aria-hidden="true" />
+                <span>{t('poSaveSnapshotBtn')}</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Segmented Tabs: Reorder List vs Receive PO / Bill Upload */}
+      <div className="inline-flex flex-wrap rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-1 gap-1">
+        <button
+          type="button"
+          onClick={() => setActiveTab('reorder')}
+          className={`min-h-[36px] px-3.5 py-1.5 rounded text-xs sm:text-sm font-semibold transition-colors ${
+            activeTab === 'reorder'
+              ? 'bg-white dark:bg-[#111827] text-blue-700 dark:text-blue-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          {isHi ? 'रीऑर्डर लिस्ट और PO ड्राफ्ट' : 'Reorder List & PO Drafts'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('receive')}
+          className={`min-h-[36px] px-3.5 py-1.5 rounded text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors ${
+            activeTab === 'receive'
+              ? 'bg-white dark:bg-[#111827] text-blue-700 dark:text-blue-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          <PackageCheck className="w-4 h-4" aria-hidden="true" />
+          <span>{isHi ? 'PO रिसीव और बिल अपलोड (GRN)' : 'Receive PO & Bill Upload (GRN)'}</span>
+        </button>
       </div>
 
       {!canOperate && (
-        <div className="rs-reveal rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
+        <div className="rs-reveal rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
           {t('poReadOnlyNotice')}
         </div>
       )}
+
+      {activeTab === 'receive' ? (
+        <PoReceivePanel
+          t={t}
+          language={language}
+          organizationId={organizationId}
+          currentUser={currentUser}
+          parts={parts}
+          racks={racks}
+          balances={balances}
+          companyProfile={companyProfile}
+          canOperate={canOperate}
+          prefillDraft={prefillDraft}
+          onClearPrefill={() => setPrefillDraft(null)}
+          onExecuteStockOperation={onExecuteStockOperation}
+          onSavePart={onSavePart}
+          onShowToast={onShowToast}
+        />
+      ) : (
+        <>
 
       {/* 3-Column KPI Strip */}
       <section className="rs-reveal rs-stagger-1 rs-surface rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
@@ -760,10 +837,24 @@ export function ReorderPoView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {canOperate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPrefillDraft(draft);
+                        setActiveTab('receive');
+                      }}
+                      className="rs-btn-primary min-h-[34px] px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <PackageCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{isHi ? 'माल रिसीव करें' : 'Receive Stock'}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => handleLoadSnapshotIntoEditor(draft)}
-                    className="rs-btn-secondary min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="rs-btn-secondary min-h-[34px] px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{t('poLoadDraftBtn')}</span>
@@ -818,6 +909,8 @@ export function ReorderPoView({
           </ul>
         )}
       </section>
+      </>
+      )}
 
       {/* Print Preview Modal (Fallback when iframe blocks window.print()) */}
       {printPreviewHtml && (

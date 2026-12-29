@@ -73,7 +73,7 @@ export function BackupRestoreView({
 
   if (!isAdminRole(currentUser.role)) {
     return (
-      <div className="rs-reveal rs-surface rounded-2xl p-8 text-center max-w-lg mx-auto my-8 space-y-3">
+      <div className="rs-reveal rs-surface rounded-md p-8 text-center max-w-lg mx-auto my-8 space-y-3">
         <ShieldAlert className="w-8 h-8 text-slate-400 mx-auto" />
         <h1 className="text-lg font-display font-semibold">{t('adminOnlyTitle')}</h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">{t('adminOnlyBody')}</p>
@@ -202,7 +202,7 @@ export function BackupRestoreView({
       </div>
 
       {hasRecoverableLocalCache && onSyncCachedDataToCloud && (
-        <section className="rs-reveal rs-surface border-amber-300 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/40 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <section className="rs-reveal rs-surface border-amber-300 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/40 rounded-md p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-sm sm:text-base font-display font-semibold text-amber-950 dark:text-amber-200">
               {language === 'hi'
@@ -236,7 +236,7 @@ export function BackupRestoreView({
       )}
 
       <div className="rs-reveal rs-stagger-1 grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <section className="rs-card-interactive rounded-2xl p-6 flex flex-col justify-between gap-5">
+        <section className="rs-card-interactive rounded-md p-6 flex flex-col justify-between gap-5">
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-display font-semibold">{t('backupExportTitle')}</h2>
@@ -267,7 +267,7 @@ export function BackupRestoreView({
           </div>
         </section>
 
-        <section className="rs-card-interactive rounded-2xl p-6 flex flex-col justify-between gap-5">
+        <section className="rs-card-interactive rounded-md p-6 flex flex-col justify-between gap-5">
           <div className="space-y-2">
             <h2 className="text-base font-display font-semibold">{t('backupRestoreTitle')}</h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -300,7 +300,7 @@ export function BackupRestoreView({
       </div>
 
       {parsedSnapshot && validatedBackup && (
-        <section className="rs-reveal rs-surface border-blue-200/80 dark:border-blue-800/80 rounded-2xl p-6 space-y-4">
+        <section className="rs-reveal rs-surface border-blue-200/80 dark:border-blue-800/80 rounded-md p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
             <div>
               <h2 className="text-base font-display font-semibold">{t('restorePreviewTitle')}</h2>

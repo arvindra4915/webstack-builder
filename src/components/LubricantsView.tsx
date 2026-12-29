@@ -2635,7 +2635,7 @@ export function LubricantsView({
             if (e.target === e.currentTarget) setOilSummaryModalOpen(false);
           }}
         >
-          <div className="rs-modal-zoom rs-surface w-full sm:max-w-3xl rounded-2xl overflow-hidden max-h-[90vh] flex flex-col shadow-xl">
+          <div className="rs-modal-zoom rs-surface w-full sm:max-w-3xl rounded-md overflow-hidden max-h-[90vh] flex flex-col shadow-xl">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-900">
               <div>
                 <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">

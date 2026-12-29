@@ -927,7 +927,7 @@ export function EstimateView({
       </div>
 
       {/* Stock Safety Banner & Store Staff Read-Only Indicator */}
-      <div className="rs-reveal rs-stagger-1 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/25 px-4 py-3 flex items-start gap-3 text-xs text-emerald-900 dark:text-emerald-200">
+      <div className="rs-reveal rs-stagger-1 rounded-md border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/25 px-4 py-3 flex items-start gap-3 text-xs text-emerald-900 dark:text-emerald-200">
         <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
         <p>
           <strong>{t('estStockSafetyTitle')}</strong> {t('estStockSafetyBody')}
@@ -935,7 +935,7 @@ export function EstimateView({
       </div>
 
       {!canOperate && (
-        <div className="rs-reveal rs-stagger-1 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/60 px-4 py-3 flex items-start gap-3 text-xs text-slate-700 dark:text-slate-300">
+        <div className="rs-reveal rs-stagger-1 rounded-md border border-slate-200/90 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/60 px-4 py-3 flex items-start gap-3 text-xs text-slate-700 dark:text-slate-300">
           <Lock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
           <p>
             <strong>{t('estReadOnlyTitle')}</strong> {t('estReadOnlyBody')}
@@ -945,7 +945,7 @@ export function EstimateView({
 
       {/* Inline Estimate Builder / Draft Editor */}
       {canOperate && editorOpen && (
-        <div className="rs-reveal rs-surface border-blue-200/80 dark:border-blue-900/70 rounded-2xl overflow-hidden">
+        <div className="rs-reveal rs-surface border-blue-200/80 dark:border-blue-900/70 rounded-md overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 bg-blue-50/50 dark:bg-blue-950/20 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <FileText className="w-5 h-5 text-blue-700 dark:text-blue-400" />
@@ -1745,7 +1745,7 @@ export function EstimateView({
 
               {/* Right 5 cols: Live Financial Summary */}
               <div className="lg:col-span-5">
-                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-5 space-y-3 h-full flex flex-col justify-between">
+                <div className="rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-5 space-y-3 h-full flex flex-col justify-between">
                   <div className="space-y-2.5 text-sm">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                       {t('estQuotationSummaryTitle')}
@@ -2010,31 +2010,31 @@ export function EstimateView({
 
       {/* KPI Strip */}
       <div className="rs-reveal rs-stagger-2 grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <div className="rs-card-interactive rounded-2xl p-4">
+        <div className="rs-card-interactive rounded-md p-4">
           <p className="text-xs text-slate-500">{t('estKpiTotal')}</p>
           <p className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
             {kpiStats.total}
           </p>
         </div>
-        <div className="rs-card-interactive rounded-2xl p-4">
+        <div className="rs-card-interactive rounded-md p-4">
           <p className="text-xs text-slate-500">{t('estKpiDrafts')}</p>
           <p className="mt-1 text-xl font-mono font-bold tabular-nums text-amber-600 dark:text-amber-400">
             {kpiStats.drafts}
           </p>
         </div>
-        <div className="rs-card-interactive rounded-2xl p-4">
+        <div className="rs-card-interactive rounded-md p-4">
           <p className="text-xs text-slate-500">{t('estKpiFinalAccepted')}</p>
           <p className="mt-1 text-xl font-mono font-bold tabular-nums text-blue-700 dark:text-blue-400">
             {kpiStats.activeQuotes}
           </p>
         </div>
-        <div className="rs-card-interactive rounded-2xl p-4">
+        <div className="rs-card-interactive rounded-md p-4">
           <p className="text-xs text-slate-500">{t('estKpiConverted')}</p>
           <p className="mt-1 text-xl font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
             {kpiStats.converted}
           </p>
         </div>
-        <div className="col-span-2 lg:col-span-1 bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-2xl p-4 shadow-xs">
+        <div className="col-span-2 lg:col-span-1 bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-md p-4 shadow-xs">
           <p className="text-xs text-blue-700 dark:text-blue-400 font-semibold">{t('estKpiQuotedValue')}</p>
           <p className="mt-1 text-xl font-mono font-bold tabular-nums text-blue-900 dark:text-blue-200">
             {formatInrCurrency(kpiStats.totalQuotedValue, false)}
@@ -2043,7 +2043,7 @@ export function EstimateView({
       </div>
 
       {/* Filters & Search Bar */}
-      <div className="rs-reveal rs-stagger-2 rs-surface rounded-2xl p-4 flex flex-wrap items-center gap-3">
+      <div className="rs-reveal rs-stagger-2 rs-surface rounded-md p-4 flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[210px]">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -2100,7 +2100,7 @@ export function EstimateView({
       </div>
 
       {/* Estimate History Table */}
-      <div className="rs-reveal rs-stagger-3 rs-surface rounded-2xl overflow-hidden">
+      <div className="rs-reveal rs-stagger-3 rs-surface rounded-md overflow-hidden">
         {filteredEstimates.length === 0 ? (
           <div className="p-12 text-center space-y-2">
             <FileText className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto" />

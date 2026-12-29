@@ -24,6 +24,12 @@ import {
   resolveActorOrgId,
   sanitizeText,
 } from './d1Helpers.mjs';
+import {
+  RATE_LIMIT_MAX_IP,
+  RATE_LIMIT_MAX_USER,
+  checkRateLimit,
+  getClientIp,
+} from './d1RateLimiter.mjs';
 import { verifyFirebaseIdToken } from './firebaseJwt.mjs';
 import {
   handleClearAllInventoryRpc,
@@ -1581,7 +1587,27 @@ export async function handleD1ApiRequest(request, db, options = {}) {
   const projectId = String(options.projectId || 'instant-badge-94cnq').trim();
 
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+      },
+    });
+  }
+
+  const ipCheck = checkRateLimit(`ip:${getClientIp(request)}`, RATE_LIMIT_MAX_IP);
+  if (!ipCheck.allowed) {
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'RATE_LIMITED',
+        message: 'Too many requests. Please wait a moment and retry.',
+      },
+      429,
+      { 'Retry-After': String(ipCheck.retryAfterSec) }
+    );
   }
 
   if (!db) {
@@ -1614,6 +1640,22 @@ export async function handleD1ApiRequest(request, db, options = {}) {
     } catch (authErr) {
       const msg = authErr instanceof Error ? authErr.message : 'Invalid or expired authentication token.';
       throw new ApiRuleError(401, 'UNAUTHENTICATED', msg);
+    }
+
+    const userUid = String(verifiedToken?.uid ?? '').trim();
+    if (userUid) {
+      const userCheck = checkRateLimit(`uid:${userUid}`, RATE_LIMIT_MAX_USER);
+      if (!userCheck.allowed) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: 'RATE_LIMITED',
+            message: 'Too many requests from your account. Please slow down and retry.',
+          },
+          429,
+          { 'Retry-After': String(userCheck.retryAfterSec) }
+        );
+      }
     }
 
     if (request.method === 'POST' && pathname === '/api/auth/ensure-profile') {

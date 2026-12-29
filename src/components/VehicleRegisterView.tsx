@@ -1743,7 +1743,7 @@ export function VehicleRegisterView({
       {canOperate && entryFormOpen && (
         <div
           ref={entryFormPanelRef}
-          className="rs-reveal rs-surface border-blue-200/80 dark:border-blue-900/70 rounded-2xl overflow-hidden print:hidden scroll-mt-4"
+          className="rs-reveal rs-surface border-blue-200/80 dark:border-blue-900/70 rounded-md overflow-hidden print:hidden scroll-mt-4"
         >
           <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 bg-blue-50/50 dark:bg-blue-950/20 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
@@ -2386,7 +2386,7 @@ export function VehicleRegisterView({
       )}
 
       {/* Reports & Ledger Tabs */}
-      <div className="rs-reveal rs-stagger-1 flex flex-wrap gap-1 p-1.5 bg-slate-200/70 dark:bg-slate-800/80 rounded-2xl text-xs font-medium print:hidden">
+      <div className="rs-reveal rs-stagger-1 flex flex-wrap gap-1 p-1.5 bg-slate-200/70 dark:bg-slate-800/80 rounded-md text-xs font-medium print:hidden">
         {(
           [
             { id: 'ledger', label: t('tabAllRecords') },
@@ -2420,7 +2420,7 @@ export function VehicleRegisterView({
 
       {/* Filters Bar directly below tabs (specifically for All Records tab, or global across records) */}
       {activeTab === 'ledger' && (
-        <div className="rs-reveal rs-stagger-1 rs-surface rounded-2xl p-4 flex flex-wrap items-center gap-3">
+        <div className="rs-reveal rs-stagger-1 rs-surface rounded-md p-4 flex flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -2516,7 +2516,7 @@ export function VehicleRegisterView({
       )}
 
       {activeTab === 'drafts' ? (
-        <div className="rs-reveal rs-surface rounded-2xl overflow-hidden">
+        <div className="rs-reveal rs-surface rounded-md overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
@@ -2718,7 +2718,7 @@ export function VehicleRegisterView({
       ) : activeTab === 'smartMonitoring' ? (
         <div className="space-y-6">
           {/* Smart Monitoring Header & Filters */}
-          <div className="rs-reveal rs-surface rounded-2xl p-5 space-y-4">
+          <div className="rs-reveal rs-surface rounded-md p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
@@ -2846,7 +2846,7 @@ export function VehicleRegisterView({
           </div>
 
           {/* Smart Monitoring Table */}
-          <div className="rs-reveal rs-stagger-1 rs-surface rounded-2xl overflow-hidden">
+          <div className="rs-reveal rs-stagger-1 rs-surface rounded-md overflow-hidden">
             {smartAnalysis.items.length === 0 ? (
               <p className="p-12 text-center text-sm text-slate-500">{t('noData')}</p>
             ) : (
@@ -2924,7 +2924,7 @@ export function VehicleRegisterView({
       ) : activeTab === 'dateWise' ? (
         /* Daily Reports View */
         <div className="space-y-4 sm:space-y-6">
-          <div className="rs-reveal rs-surface rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
+          <div className="rs-reveal rs-surface rounded-md p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
             <div className="flex flex-wrap items-center gap-3">
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
                 {t('selectReportDateLabel')}
@@ -2975,7 +2975,7 @@ export function VehicleRegisterView({
             className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs print:border-0 print:shadow-none print:p-0 ${
               compactDailyView
                 ? 'rounded-xl p-3 sm:p-4 space-y-3'
-                : 'rounded-2xl p-4 sm:p-6 space-y-5'
+                : 'rounded-md p-4 sm:p-6 space-y-5'
             }`}
           >
             <div
@@ -3163,7 +3163,7 @@ export function VehicleRegisterView({
       ) : activeTab === 'monthly' ? (
         /* Monthly Report View */
         <div className="space-y-6">
-          <div className="rs-reveal rs-surface rounded-2xl p-6 space-y-6">
+          <div className="rs-reveal rs-surface rounded-md p-6 space-y-6">
             <div className="text-center border-b border-slate-200 dark:border-slate-800 pb-5 space-y-1">
               <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 font-display">
                 {t('monthlyReportTitle')}
@@ -3245,7 +3245,7 @@ export function VehicleRegisterView({
       ) : activeTab === 'financialSummary' ? (
         /* Financial Summary View */
         <div className="space-y-6">
-          <div className="rs-reveal rs-surface rounded-2xl p-6 space-y-6">
+          <div className="rs-reveal rs-surface rounded-md p-6 space-y-6">
             <div className="text-center border-b border-slate-200 dark:border-slate-800 pb-5 space-y-1">
               <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 font-display">
                 {t('financialSummaryTitle')}
@@ -3300,37 +3300,37 @@ export function VehicleRegisterView({
         <>
           {/* Summary KPI Cards */}
           <div className="rs-reveal rs-stagger-2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-            <div className="rs-card-interactive rounded-2xl p-4 min-w-0 overflow-hidden">
+            <div className="rs-card-interactive rounded-md p-4 min-w-0 overflow-hidden">
               <p className="text-xs text-slate-500 truncate">{t('totalEntriesKpi')}</p>
               <p className="mt-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 truncate" title={String(filteredEntries.length)}>
                 {filteredEntries.length.toLocaleString('en-IN')}
               </p>
             </div>
-            <div className="rs-card-interactive rounded-2xl p-4 min-w-0 overflow-hidden">
+            <div className="rs-card-interactive rounded-md p-4 min-w-0 overflow-hidden">
               <p className="text-xs text-slate-500 truncate">{t('totalQty')}</p>
               <p className="mt-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-blue-700 dark:text-blue-400 truncate" title={formatDisplayQty(totals.qty)}>
                 {formatDisplayQty(totals.qty)}
               </p>
             </div>
-            <div className="rs-card-interactive rounded-2xl p-4 min-w-0 overflow-hidden">
+            <div className="rs-card-interactive rounded-md p-4 min-w-0 overflow-hidden">
               <p className="text-xs text-slate-500 truncate">{t('paidAmountKpi')}</p>
               <p className="mt-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400 truncate" title={formatDisplayMoney(totals.paidAmt)}>
                 {formatDisplayMoney(totals.paidAmt)}
               </p>
             </div>
-            <div className="rs-card-interactive rounded-2xl p-4 min-w-0 overflow-hidden">
+            <div className="rs-card-interactive rounded-md p-4 min-w-0 overflow-hidden">
               <p className="text-xs text-slate-500 truncate">{t('warrantyAmountKpi')}</p>
               <p className="mt-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 truncate" title={formatDisplayMoney(totals.warrantyAmt)}>
                 {formatDisplayMoney(totals.warrantyAmt)}
               </p>
             </div>
-            <div className="rs-card-interactive rounded-2xl p-4 min-w-0 overflow-hidden">
+            <div className="rs-card-interactive rounded-md p-4 min-w-0 overflow-hidden">
               <p className="text-xs text-slate-500 truncate">{t('amcFmsKpi')}</p>
               <p className="mt-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 truncate" title={formatDisplayMoney(totals.amcAmt + totals.fmsAmt)}>
                 {formatDisplayMoney(totals.amcAmt + totals.fmsAmt)}
               </p>
             </div>
-            <div className="bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-2xl p-4 shadow-xs min-w-0 overflow-hidden">
+            <div className="bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-md p-4 shadow-xs min-w-0 overflow-hidden">
               <p className="text-xs text-blue-700 dark:text-blue-400 font-semibold truncate">{t('grandTotal')}</p>
               <p className="mt-1 text-lg sm:text-xl font-mono font-bold tabular-nums text-blue-900 dark:text-blue-200 truncate" title={formatDisplayMoney(totals.grandTotal)}>
                 {formatDisplayMoney(totals.grandTotal)}
@@ -3339,7 +3339,7 @@ export function VehicleRegisterView({
           </div>
 
           {/* Main Table: Exact 10-column structure */}
-          <div className="rs-reveal rs-stagger-3 rs-surface rounded-2xl overflow-hidden">
+          <div className="rs-reveal rs-stagger-3 rs-surface rounded-md overflow-hidden">
             {filteredEntries.length === 0 ? (
               <p className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
                 {t('noData')}

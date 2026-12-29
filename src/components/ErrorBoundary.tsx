@@ -52,7 +52,7 @@ export class ErrorBoundary extends Component<Props, State> {
         path?: string;
       };
       if (parsed.error) {
-        readable = `${parsed.error}${parsed.path ? ` (${parsed.operationType} ${parsed.path})` : ''}`;
+        readable = tr.unexpectedErrorFallback;
       }
     } catch {
       // plain string message
@@ -60,7 +60,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
     return (
       <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-        <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 text-center space-y-4">
+        <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-6 text-center space-y-4">
           <AlertTriangle className="w-9 h-9 text-red-600 dark:text-red-400 mx-auto" />
           <h1 className="text-lg font-semibold">{tr.appName}</h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 break-words">
@@ -69,7 +69,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="min-h-[42px] px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium inline-flex items-center gap-2"
+            className="min-h-[42px] px-4 py-2 rounded-md bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium inline-flex items-center gap-2"
           >
             <RefreshCw className="w-4 h-4" aria-hidden="true" />
             <span>{tr.reloadBtn}</span>

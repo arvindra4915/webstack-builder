@@ -399,7 +399,7 @@ export function ReportsView({
       {reportTab === 'sales' ? (
         <div className="space-y-6">
           {/* Target configuration bar */}
-          <section className="rs-surface rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <section className="rs-surface rounded-md p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 flex items-center justify-center shrink-0">
                 <Target className="w-5 h-5 text-blue-600 dark:text-blue-400" />
@@ -433,7 +433,7 @@ export function ReportsView({
           </section>
 
           {/* Summary KPI Strip */}
-          <section className="rs-surface rounded-2xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200/80 dark:divide-slate-800/80">
+          <section className="rs-surface rounded-md overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200/80 dark:divide-slate-800/80">
             <div className="p-5">
               <p className="text-xs font-medium uppercase tracking-wider text-slate-500">Total Sales (Grand)</p>
               <p className="mt-2 text-2xl font-display font-semibold font-mono tabular-nums text-blue-700 dark:text-blue-400">
@@ -461,7 +461,7 @@ export function ReportsView({
           </section>
 
           {/* Grouped Daily Sales Bar Chart matching Excel clustered column layout */}
-          <section className="rs-surface rounded-2xl p-5 space-y-4">
+          <section className="rs-surface rounded-md p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <BarChart3 className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
@@ -644,7 +644,7 @@ export function ReportsView({
           </section>
 
           {/* Date-wise Sales Table matching user screenshot */}
-          <section className="rs-surface rounded-2xl overflow-hidden">
+          <section className="rs-surface rounded-md overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80">
               <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
                 {t('monthlySalesSummary')} (Date-wise Cumulative)
@@ -715,7 +715,7 @@ export function ReportsView({
       ) : (
         <>
           {/* Valuation & Stock Health Strip */}
-          <section className="rs-reveal rs-surface rounded-2xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200/80 dark:divide-slate-800/80">
+          <section className="rs-reveal rs-surface rounded-md overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200/80 dark:divide-slate-800/80">
             <div className="p-5 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
               <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 {t('totalUnitsLabel')}
@@ -751,7 +751,7 @@ export function ReportsView({
           </section>
 
           {/* Movement Summary Strip */}
-          <section className="rs-reveal rs-stagger-1 rs-surface rounded-2xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200/80 dark:divide-slate-800/80">
+          <section className="rs-reveal rs-stagger-1 rs-surface rounded-md overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200/80 dark:divide-slate-800/80">
             <div className="p-5 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
               <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">{t('moveIn')}</p>
               <p className="mt-2 text-2xl font-display font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
@@ -779,7 +779,7 @@ export function ReportsView({
           </section>
 
           {/* Low Stock & Reorder Report */}
-          <section className="rs-reveal rs-stagger-2 rs-surface rounded-2xl overflow-hidden">
+          <section className="rs-reveal rs-stagger-2 rs-surface rounded-md overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80">
               <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
                 {t('reportLowStock')}
@@ -830,7 +830,7 @@ export function ReportsView({
           </section>
 
           {/* Rack Utilization Summary */}
-          <section className="rs-reveal rs-stagger-3 rs-surface rounded-2xl overflow-hidden">
+          <section className="rs-reveal rs-stagger-3 rs-surface rounded-md overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80">
               <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
                 {t('reportRackSummary')}

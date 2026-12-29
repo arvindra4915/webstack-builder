@@ -285,8 +285,8 @@ export function parseTataBarcode(
     return {
       ok: false,
       error: isHi
-        ? 'अमान्य टाटा बारकोड प्रारूप। "#" विभाजक के साथ पार्ट नंबर और विवरण अपेक्षित है (उदा. 571009770112#FUEL FILTER ASSY BS6)।'
-        : 'Invalid Tata barcode format. Expected "#" delimiter with Part Number and Description (e.g. 571009770112#FUEL FILTER ASSY BS6).',
+        ? 'अमान्य बारकोड प्रारूप। "#" विभाजक के साथ पार्ट नंबर और विवरण अपेक्षित है (उदा. 571009770112#FUEL FILTER ASSY)।'
+        : 'Invalid delimited barcode format. Expected "#" separator with Part Number and Description (e.g. 571009770112#FUEL FILTER ASSY).',
       raw,
     };
   }

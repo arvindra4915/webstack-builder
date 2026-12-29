@@ -228,7 +228,7 @@ export default defineConfig(() => {
             if (id.includes('/firebase/') || id.includes('/@firebase/')) return 'vendor-firebase';
             if (id.includes('/xlsx/')) return 'vendor-xlsx';
             if (id.includes('/jspdf/')) return 'vendor-jspdf';
-            if (id.includes('/html5-qrcode/') || id.includes('/barcode-detector/')) return 'vendor-scanner';
+            if (id.includes('/barcode-detector/')) return 'vendor-scanner';
             if (id.includes('/lucide-react/') || id.includes('/motion/')) return 'vendor-ui';
             return 'vendor-core';
           },

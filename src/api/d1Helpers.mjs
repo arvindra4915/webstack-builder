@@ -1,3 +1,5 @@
+import { API_SECURITY_HEADERS } from './securityHeaders.mjs';
+
 export const OWNER_ORGANIZATION_ID = 'rackstock-main';
 export const PLATFORM_OWNER_EMAILS = [
   'arvindrasolanki4915@gmail.com',
@@ -510,12 +512,14 @@ export function resolveActorOrgId(actor) {
   throw new ApiRuleError(403, 'INVALID_INPUT', 'Your account is not assigned to an active store organization.');
 }
 
-export function jsonResponse(body, status = 200) {
+export function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
+      ...API_SECURITY_HEADERS,
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      ...extraHeaders,
     },
   });
 }

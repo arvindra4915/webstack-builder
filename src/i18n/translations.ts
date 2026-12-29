@@ -349,7 +349,7 @@ const EN_TRANSLATIONS = {
   showAll: 'Show All',
   barcodeScannerTitle: 'Barcode Scanner',
   barcodeScannerHint:
-    'Align the Tata part barcode inside the frame. Extracts only Part Number and Description.',
+    'Align the part barcode or QR code inside the frame. Extracts Part Number and Description automatically.',
   barcodeManualPlaceholder: '',
   barcodeCameraError:
     'Camera unavailable. You can retry camera access or enter/scan the barcode below.',
@@ -370,9 +370,9 @@ const EN_TRANSLATIONS = {
   barcodeRetryCamera: 'Retry Camera',
   barcodeApplyCode: 'Apply',
   barcodeZoomTooltip: 'Toggle camera zoom for small barcodes',
-  barcodeWaitingForQr: '1D code read — checking frame for Tata QR / Description...',
+  barcodeWaitingForQr: '1D code read — checking frame for QR / Description...',
   barcodeTataDeliveryHint:
-    'Tata delivery code detected — align the QR / DataMatrix code inside the frame for Part Number & Description.',
+    'Delivery code detected — align the QR / DataMatrix code inside the frame for Part Number & Description.',
   // Racks
   racksTitle: 'Rack Management',
   racksSubtitle: '',
@@ -1030,7 +1030,7 @@ const EN_TRANSLATIONS = {
   setWorkshopPinLabel: 'Set Workshop PIN (4–8 digits)',
   newPinPlaceholder: '4–8 digits',
   companyProfilePdfDesc: 'Displayed on printed estimates and PDF headers.',
-  companyLogoDesc: 'PNG or JPG',
+  companyLogoDesc: 'PNG or JPG — shown in Dashboard header, sidebar, Estimates, PO & GRN',
   logoProcessFailedErr: 'Failed to process logo image.',
   gstinOmitHint: '',
   defaultTermsLabel: 'Default Estimate Terms & Conditions',
@@ -1386,6 +1386,11 @@ const EN_TRANSLATIONS = {
   auditSuccessNotice: 'Physical audit submitted successfully! System stock balances updated.',
   noActiveRacksForAudit: 'No active racks or parts available for audit.',
   oilAuditInstructions: 'Weekly physical audit of all active Lubricant Drums and Oil Room stock.',
+  oilAuditDrumIdCol: 'Drum ID / Code',
+  oilAuditGradeCol: 'Oil Grade',
+  oilAuditLocationCol: 'Location',
+  oilAuditSystemLitresCol: 'System Litres',
+  oilAuditPhysicalLitresCol: 'Physical Counted Litres',
   submitOilAuditBtn: 'Submit Oil Audit & Update',
   partUnitPriceLabel: 'Unit Price (₹) (Optional)',
   partLastIssuedDateLabel: 'Last Issued Date (Optional DMS)',
@@ -1799,7 +1804,7 @@ const HI_TRANSLATIONS: Record<keyof typeof EN_TRANSLATIONS, string> = {
   showAll: 'सभी दिखाएँ',
   barcodeScannerTitle: 'बारकोड स्कैनर',
   barcodeScannerHint:
-    'टाटा पार्ट बारकोड को फ्रेम के अंदर रखें। केवल पार्ट नंबर और विवरण भरा जाएगा।',
+    'पार्ट बारकोड या QR कोड को फ्रेम के अंदर रखें। पार्ट नंबर और विवरण अपने आप भरा जाएगा।',
   barcodeManualPlaceholder: '',
   barcodeCameraError:
     'कैमरा उपलब्ध नहीं है। पुनः प्रयास करें या नीचे मैन्युअल/हैंडहेल्ड स्कैनर से दर्ज करें।',
@@ -1820,9 +1825,9 @@ const HI_TRANSLATIONS: Record<keyof typeof EN_TRANSLATIONS, string> = {
   barcodeRetryCamera: 'कैमरा पुनः प्रयास करें',
   barcodeApplyCode: 'लागू करें',
   barcodeZoomTooltip: 'छोटे बारकोड के लिए कैमरा ज़ूम टॉगल करें',
-  barcodeWaitingForQr: '1D कोड मिला — टाटा QR / विवरण की जांच हो रही है...',
+  barcodeWaitingForQr: '1D कोड मिला — QR / विवरण की जांच हो रही है...',
   barcodeTataDeliveryHint:
-    'टाटा डिलीवरी कोड मिला — सही पार्ट नंबर और विवरण के लिए फ्रेम के अंदर QR / DataMatrix कोड स्कैन करें।',
+    'डिलीवरी कोड मिला — सही पार्ट नंबर और विवरण के लिए QR / DataMatrix कोड स्कैन करें।',
   // Racks
   racksTitle: 'रैक प्रबंधन',
   racksSubtitle: '',
@@ -2481,7 +2486,7 @@ const HI_TRANSLATIONS: Record<keyof typeof EN_TRANSLATIONS, string> = {
   setWorkshopPinLabel: 'वर्कशॉप पिन सेट करें (4–8 अंक)',
   newPinPlaceholder: '4–8 अंक',
   companyProfilePdfDesc: 'प्रिंट किए गए एस्टिमेट और PDF हेडर पर दिखेगा।',
-  companyLogoDesc: 'PNG या JPG',
+  companyLogoDesc: 'PNG या JPG — डैशबोर्ड हेडर, साइडबार, एस्टिमेट, PO और GRN पर दिखता है',
   logoProcessFailedErr: 'लोगो इमेज प्रोसेस करने में विफल।',
   gstinOmitHint: '',
   defaultTermsLabel: 'डिफ़ॉल्ट एस्टिमेट नियम और शर्तें',
@@ -2837,6 +2842,11 @@ const HI_TRANSLATIONS: Record<keyof typeof EN_TRANSLATIONS, string> = {
   auditSuccessNotice: 'फिजिकल ऑडिट सफलतापूर्वक सबमिट हो गया! सिस्टम स्टॉक बैलेंस अपडेट कर दिए गए हैं।',
   noActiveRacksForAudit: 'ऑडिट के लिए कोई सक्रिय रैक या पार्ट उपलब्ध नहीं है।',
   oilAuditInstructions: 'सभी सक्रिय ल्यूब्रिकेंट ड्रम और ऑयल रूम स्टॉक का साप्ताहिक फिजिकल ऑडिट।',
+  oilAuditDrumIdCol: 'ड्रम आईडी / कोड',
+  oilAuditGradeCol: 'ऑयल ग्रेड',
+  oilAuditLocationCol: 'स्थान',
+  oilAuditSystemLitresCol: 'सिस्टम लीटर',
+  oilAuditPhysicalLitresCol: 'फिजिकल गिने गए लीटर',
   submitOilAuditBtn: 'ऑयल ऑडिट सबमिट करें और अपडेट करें',
   partUnitPriceLabel: 'इकाई मूल्य (₹) (वैकल्पिक)',
   partLastIssuedDateLabel: 'अंतिम जारी तिथि (वैकल्पिक DMS)',

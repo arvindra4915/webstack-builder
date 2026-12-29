@@ -192,7 +192,7 @@ export function resolveEffectiveCompanyProfile(
 
   return {
     companyName: pickString(localName, cloudName, fallbackName),
-    logoDataUrl: preferCloud ? cloudLogo : localLogo || cloudLogo,
+    logoDataUrl: preferCloud ? cloudLogo : localUpdatedAt ? localLogo : cloudLogo,
     address: pickString(localAddress, cloudAddress, fallbackAddress),
     phone: pickString(localPhone, cloudPhone, fallbackPhone),
     gstin: pickString(localGstin, cloudGstin),

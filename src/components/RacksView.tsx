@@ -5,6 +5,8 @@ import {
   ArrowRight,
   Boxes,
   Camera,
+  LayoutGrid,
+  List,
   Minus,
   Pencil,
   Plus,
@@ -95,6 +97,21 @@ export function RacksView({
   const [rackListSearch, setRackListSearch] = useState('');
   const [rackPartsSearch, setRackPartsSearch] = useState('');
   const [rackStatusFilter, setRackStatusFilter] = useState<'all' | StockStatus>('all');
+  const [rackDisplayMode, setRackDisplayMode] = useState<'cards' | 'map'>(() => {
+    try {
+      return window.localStorage.getItem('rackstock_rack_view_mode') === 'map' ? 'map' : 'cards';
+    } catch {
+      return 'cards';
+    }
+  });
+  const toggleRackDisplayMode = (mode: 'cards' | 'map') => {
+    setRackDisplayMode(mode);
+    try {
+      window.localStorage.setItem('rackstock_rack_view_mode', mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const deferredRackListSearch = useDeferredValue(rackListSearch);
   const deferredRackPartsSearch = useDeferredValue(rackPartsSearch);
 
@@ -200,7 +217,7 @@ export function RacksView({
   const selectedRackAllBalances = useMemo(() => {
     if (!selectedRack) return [];
     return (balancesByRackId.get(selectedRack.id) ?? []).slice().sort((a, b) =>
-      a.partNumber.localeCompare(b.partNumber)
+      a.partNumber.localeCompare(b.partNumber, undefined, { numeric: true, sensitivity: 'base' })
     );
   }, [selectedRack, balancesByRackId]);
 
@@ -745,34 +762,130 @@ export function RacksView({
                   );
                 })}
               </select>
+
+              <div
+                role="group"
+                aria-label={language === 'hi' ? 'रैक दृश्य मोड' : 'Rack view mode'}
+                className="inline-flex p-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 shrink-0 self-start sm:self-auto"
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleRackDisplayMode('cards')}
+                  title={language === 'hi' ? 'कार्ड दृश्य' : 'Card view'}
+                  className={`h-9 px-2.5 rounded inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
+                    rackDisplayMode === 'cards'
+                      ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{language === 'hi' ? 'सूची' : 'Cards'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleRackDisplayMode('map')}
+                  title={language === 'hi' ? 'रैक हेल्थ ग्रिड' : 'Rack Health Grid'}
+                  className={`h-9 px-2.5 rounded inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
+                    rackDisplayMode === 'map'
+                      ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{language === 'hi' ? 'ग्रिड' : 'Grid'}</span>
+                </button>
+              </div>
             </div>
           )}
 
           {racks.length === 0 ? (
-            <div className="rs-reveal rs-stagger-1 rs-surface rounded-2xl p-10 text-center space-y-4">
+            <div className="rs-reveal rs-stagger-1 rs-surface rounded-md p-10 text-center space-y-4">
               <p className="text-sm text-slate-600 dark:text-slate-400">{t('noRacksYet')}</p>
               {canOperate && (
                 <button
                   type="button"
                   onClick={openNewRack}
-                  className="rs-btn-primary px-4 py-2.5 rounded-xl text-sm font-semibold"
+                  className="rs-btn-primary px-4 py-2.5 rounded-md text-sm font-semibold"
                 >
                   {t('addRack')}
                 </button>
               )}
             </div>
           ) : filteredRacks.length === 0 ? (
-            <div className="rs-surface rounded-2xl p-10 text-center space-y-3">
+            <div className="rs-surface rounded-md p-10 text-center space-y-3">
               <p className="text-sm text-slate-600 dark:text-slate-400">
                 {t('rackNoMatchingSearch')}
               </p>
               <button
                 type="button"
                 onClick={() => setRackListSearch('')}
-                className="rs-btn-secondary px-4 py-2 rounded-xl text-xs font-medium"
+                className="rs-btn-secondary px-4 py-2 rounded-md text-xs font-medium"
               >
                 {t('clearFilters')}
               </button>
+            </div>
+          ) : rackDisplayMode === 'map' ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-4 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
+                  {language === 'hi' ? 'सामान्य' : 'Healthy'}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" />
+                  {t('statusLowStock')}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" />
+                  {t('statusOutOfStock')}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-slate-300 dark:bg-slate-600" />
+                  {language === 'hi' ? 'खाली' : 'Empty'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
+                {filteredRacks.map((rack) => {
+                  const rackBalances = balancesByRackId.get(rack.id) ?? [];
+                  const totalUnits = rackBalances.reduce((s, b) => s + b.currentBalance, 0);
+                  let hasOut = false;
+                  let hasLow = false;
+                  for (const b of rackBalances) {
+                    const part = partMap.get(b.partId);
+                    const effMin = b.rackMinStock > 0 ? b.rackMinStock : part?.partMinStock ?? 0;
+                    const st = computeStockStatus(b.currentBalance, effMin);
+                    if (st === 'out_of_stock') hasOut = true;
+                    else if (st === 'low_stock') hasLow = true;
+                  }
+                  const edgeClass =
+                    rackBalances.length === 0
+                      ? 'border-l-slate-300 dark:border-l-slate-600'
+                      : hasOut
+                        ? 'border-l-rose-500'
+                        : hasLow
+                          ? 'border-l-amber-500'
+                          : 'border-l-emerald-500';
+                  return (
+                    <button
+                      key={rack.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedRackId(rack.id);
+                        setRackPartsSearch('');
+                        setRackStatusFilter('all');
+                      }}
+                      className={`rs-card-interactive rounded-md border-l-4 ${edgeClass} p-3 text-left flex flex-col gap-1`}
+                    >
+                      <span className="font-mono text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {rack.code}
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                        {rackBalances.length} SKU · {totalUnits.toLocaleString()}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           ) : (
             <StaggerGroup className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
@@ -782,7 +895,7 @@ export function RacksView({
 
                 return (
                   <StaggerItem key={rack.id}>
-                    <section className="rs-card-interactive rounded-2xl overflow-hidden flex flex-col h-full">
+                    <section className="rs-card-interactive rounded-md overflow-hidden flex flex-col h-full">
                       <div
                         role="button"
                         tabIndex={0}
@@ -1030,7 +1143,7 @@ export function RacksView({
           </div>
 
           {/* Selected Rack Header Card */}
-          <div className="rs-surface rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="rs-surface rounded-md p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex items-start gap-3.5 min-w-0">
               <div className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 flex items-center justify-center shrink-0">
                 <Boxes className="w-5 h-5 text-blue-700 dark:text-blue-400" aria-hidden="true" />
@@ -1142,7 +1255,7 @@ export function RacksView({
           </div>
 
           {/* Rack Parts Table */}
-          <div className="rs-surface rounded-2xl overflow-hidden">
+          <div className="rs-surface rounded-md overflow-hidden">
             {filteredSelectedRackBalances.length === 0 ? (
               <div className="p-10 text-center space-y-4">
                 <p className="text-sm text-slate-600 dark:text-slate-400">

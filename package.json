@@ -1,7 +1,7 @@
 {
-  "name": "react-example",
+  "name": "rackstock",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "engines": {
     "node": ">=20.0.0"
@@ -13,29 +13,21 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/lib/barcodeParser.test.ts src/lib/bulkRackScan.test.ts src/lib/cameraCleanup.test.ts src/lib/estimateCalculations.test.ts src/lib/multiTenant.test.ts src/lib/securityHardening.test.ts src/lib/stockLedger.test.ts src/lib/reorderPoUtils.test.ts src/lib/partLinkingUtils.test.ts src/lib/lubricantUtils.test.ts src/lib/fsnAgeingUtils.test.ts src/lib/rackSelectionUtils.test.ts src/lib/auditRegressions.test.ts src/lib/userDeletionSecurity.test.ts",
+    "test": "tsx --test src/lib/barcodeParser.test.ts src/lib/bulkRackScan.test.ts src/lib/cameraCleanup.test.ts src/lib/estimateCalculations.test.ts src/lib/multiTenant.test.ts src/lib/securityHardening.test.ts src/lib/stockLedger.test.ts src/lib/reorderPoUtils.test.ts src/lib/partLinkingUtils.test.ts src/lib/lubricantUtils.test.ts src/lib/fsnAgeingUtils.test.ts src/lib/rackSelectionUtils.test.ts src/lib/auditRegressions.test.ts src/lib/userDeletionSecurity.test.ts src/lib/phase3Stability.test.ts src/lib/purchaseReceiptStorage.test.ts",
     "test:rules": "firebase emulators:exec --only firestore --project rackstock-rules-test \"npx tsx firestore.rules.test.ts\"",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
-    "@firebase/eslint-plugin-security-rules": "^0.0.2",
-    "@firebase/rules-unit-testing": "^6.0.0",
-    "@tailwindcss/vite": "^4.3.3",
-    "@vitejs/plugin-react": "^6.1.1",
     "barcode-detector": "^3.2.5",
     "dotenv": "^17.2.3",
-    "eslint": "^10.16.0",
     "express": "^4.21.2",
     "firebase": "^13.4.0",
-    "html5-qrcode": "^2.3.8",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "read-excel-file": "^9.3.26",
-    "vite": "^8.3.0",
-    "vite-plugin-pwa": "^2.0.0",
     "write-excel-file": "^4.1.13",
     "xls-reader": "^1.0.0"
   },
@@ -44,14 +36,21 @@
     "minimatch": "^11.0.12"
   },
   "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.0",
+    "eslint": "^10.16.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^6.0.3",
-    "@types/express": "^4.17.21"
+    "vite": "^8.3.0",
+    "vite-plugin-pwa": "^2.0.0"
   }
 }

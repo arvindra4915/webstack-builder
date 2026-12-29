@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ComponentType } from 'react';
 import {
   onAuthStateChanged,
   sendPasswordResetEmail,
@@ -20,53 +21,109 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AppShell } from './components/AppShell.tsx';
-import { AdsterraBanner } from './components/AdsterraBanner.jsx';
-import { RS_EASE } from './components/MotionPrimitives.tsx';
+import { CommandPalette } from './components/CommandPalette.tsx';
+import { RS_EASE, ViewSkeletonFallback } from './components/MotionPrimitives.tsx';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import type { RegisterStorePayload } from './components/AuthScreen.tsx';
-import { BarcodeScannerModal } from './components/BarcodeScannerModal.tsx';
-import { DashboardView } from './components/DashboardView.tsx';
-import { InventoryView } from './components/InventoryView.tsx';
 import { SessionPinModal } from './components/SessionPinModal.tsx';
-import { StockOperationsView } from './components/StockOperationsView.tsx';
-import { VehicleRegisterView } from './components/VehicleRegisterView.tsx';
-import { AuditTaskView } from './components/AuditTaskView.tsx';
+
+const LAZY_RETRY_STORAGE_KEY = 'rackstock_lazy_reload_attempted';
+
+function lazyWithRetry<T extends ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      const mod = await factory();
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.removeItem(LAZY_RETRY_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+      }
+      return mod;
+    } catch (firstErr) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      try {
+        return await factory();
+      } catch (secondErr) {
+        if (typeof window !== 'undefined') {
+          let alreadyReloaded = false;
+          try {
+            alreadyReloaded = window.sessionStorage.getItem(LAZY_RETRY_STORAGE_KEY) === '1';
+            if (!alreadyReloaded) {
+              window.sessionStorage.setItem(LAZY_RETRY_STORAGE_KEY, '1');
+            }
+          } catch {
+            alreadyReloaded = true;
+          }
+          if (!alreadyReloaded) {
+            window.location.reload();
+            return new Promise<{ default: T }>(() => {});
+          }
+        }
+        throw secondErr ?? firstErr;
+      }
+    }
+  });
+}
+
+// Route-level code splitting for heavy views & scanner modal
+const AuditTaskView = lazyWithRetry(() =>
+  import('./components/AuditTaskView.tsx').then((m) => ({ default: m.AuditTaskView }))
+);
+const BarcodeScannerModal = lazyWithRetry(() =>
+  import('./components/BarcodeScannerModal.tsx').then((m) => ({ default: m.BarcodeScannerModal }))
+);
+const DashboardView = lazyWithRetry(() =>
+  import('./components/DashboardView.tsx').then((m) => ({ default: m.DashboardView }))
+);
+const InventoryView = lazyWithRetry(() =>
+  import('./components/InventoryView.tsx').then((m) => ({ default: m.InventoryView }))
+);
+const StockOperationsView = lazyWithRetry(() =>
+  import('./components/StockOperationsView.tsx').then((m) => ({ default: m.StockOperationsView }))
+);
+const VehicleRegisterView = lazyWithRetry(() =>
+  import('./components/VehicleRegisterView.tsx').then((m) => ({ default: m.VehicleRegisterView }))
+);
 
 // Route-level code splitting for heavy secondary views (RS-20)
-const BackupRestoreView = lazy(() =>
+const BackupRestoreView = lazyWithRetry(() =>
   import('./components/BackupRestoreView.tsx').then((m) => ({ default: m.BackupRestoreView }))
 );
-const EstimateView = lazy(() =>
+const EstimateView = lazyWithRetry(() =>
   import('./components/EstimateView.tsx').then((m) => ({ default: m.EstimateView }))
 );
-const ExcelView = lazy(() =>
+const ExcelView = lazyWithRetry(() =>
   import('./components/ExcelView.tsx').then((m) => ({ default: m.ExcelView }))
 );
-const FsnAgeingView = lazy(() =>
+const FsnAgeingView = lazyWithRetry(() =>
   import('./components/FsnAgeingView.tsx').then((m) => ({ default: m.FsnAgeingView }))
 );
-const LubricantsView = lazy(() =>
+const LubricantsView = lazyWithRetry(() =>
   import('./components/LubricantsView.tsx').then((m) => ({ default: m.LubricantsView }))
 );
-const MovementHistoryView = lazy(() =>
+const MovementHistoryView = lazyWithRetry(() =>
   import('./components/MovementHistoryView.tsx').then((m) => ({ default: m.MovementHistoryView }))
 );
-const PlatformOwnerView = lazy(() =>
+const PlatformOwnerView = lazyWithRetry(() =>
   import('./components/PlatformOwnerView.tsx').then((m) => ({ default: m.PlatformOwnerView }))
 );
-const RacksView = lazy(() =>
+const RacksView = lazyWithRetry(() =>
   import('./components/RacksView.tsx').then((m) => ({ default: m.RacksView }))
 );
-const ReorderPoView = lazy(() =>
+const ReorderPoView = lazyWithRetry(() =>
   import('./components/ReorderPoView.tsx').then((m) => ({ default: m.ReorderPoView }))
 );
-const ReportsView = lazy(() =>
+const ReportsView = lazyWithRetry(() =>
   import('./components/ReportsView.tsx').then((m) => ({ default: m.ReportsView }))
 );
-const SettingsView = lazy(() =>
+const SettingsView = lazyWithRetry(() =>
   import('./components/SettingsView.tsx').then((m) => ({ default: m.SettingsView }))
 );
-const UsersView = lazy(() =>
+const UsersView = lazyWithRetry(() =>
   import('./components/UsersView.tsx').then((m) => ({ default: m.UsersView }))
 );
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
@@ -237,11 +294,15 @@ function mergeById<T extends { id: string }>(
   return result;
 }
 
-const sortParts = (a: Part, b: Part) => a.partNumber.localeCompare(b.partNumber);
+const sortParts = (a: Part, b: Part) =>
+  a.partNumber.localeCompare(b.partNumber, undefined, { numeric: true, sensitivity: 'base' });
 const sortRacks = (a: Rack, b: Rack) =>
   a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' });
 const sortBalances = (a: StockBalance, b: StockBalance) => {
-  const p = a.partNumber.localeCompare(b.partNumber);
+  const p = a.partNumber.localeCompare(b.partNumber, undefined, {
+    numeric: true,
+    sensitivity: 'base',
+  });
   return p !== 0
     ? p
     : a.rackCode.localeCompare(b.rackCode, undefined, { numeric: true, sensitivity: 'base' });
@@ -738,6 +799,38 @@ export default function App() {
     rackId: string;
     nonce: number;
   } | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [tableDensity, setTableDensity] = useState<'comfortable' | 'compact'>(() => {
+    try {
+      return window.localStorage.getItem('rackstock_density') === 'compact'
+        ? 'compact'
+        : 'comfortable';
+    } catch {
+      return 'comfortable';
+    }
+  });
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.density = tableDensity;
+    }
+    try {
+      window.localStorage.setItem('rackstock_density', tableDensity);
+    } catch {
+      // ignore
+    }
+  }, [tableDensity]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const [vehicleSubTab, setVehicleSubTab] = useState<'register' | 'estimate'>('register');
   const [inventorySearch, setInventorySearch] = useState('');
   const [fsnFilterRequest, setFsnFilterRequest] = useState<FsnFilterMode>('ALL');
@@ -3593,6 +3686,12 @@ export default function App() {
         organizationName={
           settings?.organizationName ?? currentOrganization?.storeName ?? t('appName')
         }
+        organizationLogoUrl={effectiveCompanyProfile?.logoDataUrl}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        tableDensity={tableDensity}
+        onToggleTableDensity={() =>
+          setTableDensity((prev) => (prev === 'compact' ? 'comfortable' : 'compact'))
+        }
         isOnline={isOnline}
         pendingCount={pendingOps.length}
         pendingApprovalsCount={pendingApprovalsCount}
@@ -3694,13 +3793,7 @@ export default function App() {
           </div>
         )}
 
-        <Suspense
-          fallback={
-            <div className="w-full py-16 flex items-center justify-center">
-              <div className="w-6 h-6 border-2 border-blue-700 border-t-transparent rounded-full animate-spin" />
-            </div>
-          }
-        >
+        <Suspense fallback={<ViewSkeletonFallback />}>
         <motion.div
           key={activeSection}
           initial={{ opacity: 0, y: 4 }}
@@ -4041,11 +4134,14 @@ export default function App() {
             organizationId={activeOrgId}
             currentUser={userProfile}
             parts={parts}
+            racks={racks}
             balances={activeBalances}
             movements={movements}
             vehicleEntries={vehicleEntries}
             companyProfile={effectiveCompanyProfile}
             canOperate={effectiveCanOperate}
+            onExecuteStockOperation={handleExecuteStockOperation}
+            onSavePart={handleSavePart}
             onShowToast={showToast}
             onDraftsChanged={setPoDraftsCount}
           />
@@ -4235,14 +4331,18 @@ export default function App() {
       />
 
       {/* Camera & Handheld Barcode Scanner Modal */}
-      <BarcodeScannerModal
-        isOpen={scannerOpen}
-        t={t}
-        language={language}
-        requireDescription={false}
-        onClose={() => setScannerOpen(false)}
-        onScanSuccess={handleBarcodeDetected}
-      />
+      {scannerOpen && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            isOpen={scannerOpen}
+            t={t}
+            language={language}
+            requireDescription={false}
+            onClose={() => setScannerOpen(false)}
+            onScanSuccess={handleBarcodeDetected}
+          />
+        </Suspense>
+      )}
 
       {/* Delete Confirmation Dialog */}
       <AnimatePresence>
@@ -4367,7 +4467,34 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      <AdsterraBanner />
+      <CommandPalette
+        isOpen={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        t={t}
+        language={language}
+        user={userProfile}
+        parts={parts}
+        racks={racks}
+        onNavigate={navigateToSection}
+        onSelectRack={(rackId) => {
+          setInventorySubTab('racks');
+          setFocusedRackRequest((prev) => ({
+            rackId,
+            nonce: (prev?.nonce ?? 0) + 1,
+          }));
+          navigateToSection('inventory');
+        }}
+        onQuickSearchPart={(partNumber) => {
+          setInventorySubTab('parts');
+          setInventorySearch(partNumber);
+          navigateToSection('inventory');
+        }}
+        onJumpOperation={(op, partId) => {
+          setOperationPreset({ operation: op, partId });
+          navigateToSection('operations');
+        }}
+        canOperate={effectiveCanOperate}
+      />
     </>
   );
 }
