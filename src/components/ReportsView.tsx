@@ -3,6 +3,7 @@ import { Download, BarChart3, Target } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
 import { exportReportsWorkbookToExcel } from '../lib/excelUtils.ts';
 import { getIstDateIso } from '../lib/dateUtils.ts';
+import { computeInventoryHealthSummary } from '../lib/inventoryService.ts';
 import type {
   Language,
   LubricantDrum,
@@ -107,9 +108,17 @@ export function ReportsView({
   const partMap = useMemo(() => new Map(parts.map((p) => [p.id, p])), [parts]);
 
   const lowStockRows = useMemo(() => {
+    const health = computeInventoryHealthSummary(parts, balances);
+    const balancesByPart = new Map<string, StockBalance[]>();
+    for (const b of balances) {
+      const existing = balancesByPart.get(b.partId) ?? [];
+      existing.push(b);
+      balancesByPart.set(b.partId, existing);
+    }
+
     const rows: Array<{
       id: string;
-      scope: 'part' | 'rack';
+      scope: 'part';
       partNumber: string;
       description: string;
       rackLabel: string;
@@ -118,52 +127,46 @@ export function ReportsView({
       shortfall: number;
     }> = [];
 
-    const totalsByPart = new Map<string, number>();
-    for (const b of balances) {
-      totalsByPart.set(b.partId, (totalsByPart.get(b.partId) ?? 0) + b.currentBalance);
-      const part = partMap.get(b.partId);
-      const effMin = b.rackMinStock > 0 ? b.rackMinStock : part?.partMinStock ?? 0;
-      if (b.currentBalance <= 0 || (effMin > 0 && b.currentBalance <= effMin)) {
-        rows.push({
-          id: `rack-${b.id}`,
-          scope: 'rack',
-          partNumber: b.partNumber,
-          description: b.partDescription,
-          rackLabel: `${t('rack')} ${b.rackCode}`,
-          balance: b.currentBalance,
-          minStock: effMin,
-          shortfall: Math.max(0, effMin - b.currentBalance),
-        });
-      }
-    }
-
     for (const p of parts) {
-      const total = totalsByPart.get(p.id) ?? 0;
-      if (p.partMinStock > 0 && total <= p.partMinStock) {
-        rows.push({
-          id: `part-${p.id}`,
-          scope: 'part',
-          partNumber: p.partNumber,
-          description: p.description,
-          rackLabel: t('alertScopePart'),
-          balance: total,
-          minStock: p.partMinStock,
-          shortfall: Math.max(0, p.partMinStock - total),
-        });
-      }
+      const status = health.partStatusById.get(p.id);
+      if (status !== 'out_of_stock' && status !== 'low_stock') continue;
+      const total = health.qtyByPartId.get(p.id) ?? 0;
+      const minStock = Math.max(0, Number(p.partMinStock) || 0);
+      const partBals = balancesByPart.get(p.id) ?? [];
+      const rackLabel =
+        partBals.length === 0
+          ? '—'
+          : partBals
+              .map((b) => `${b.rackCode} (${Math.max(0, Number(b.currentBalance) || 0)})`)
+              .join(', ');
+      rows.push({
+        id: `part-${p.id}`,
+        scope: 'part',
+        partNumber: p.partNumber,
+        description: p.description,
+        rackLabel,
+        balance: total,
+        minStock,
+        shortfall: Math.max(0, minStock - total),
+      });
     }
 
-    return rows.sort((a, b) => b.shortfall - a.shortfall);
-  }, [parts, balances, partMap, t]);
+    return rows.sort((a, b) => {
+      if ((a.balance <= 0) !== (b.balance <= 0)) return a.balance <= 0 ? -1 : 1;
+      if (b.shortfall !== a.shortfall) return b.shortfall - a.shortfall;
+      return a.balance - b.balance;
+    });
+  }, [parts, balances]);
 
   const valuationSummary = useMemo(() => {
     let totalUnits = 0;
     let totalPartsValue = 0;
     for (const b of balances) {
-      totalUnits += b.currentBalance;
+      const qty = Math.max(0, Number(b.currentBalance) || 0);
+      totalUnits += qty;
       const part = partMap.get(b.partId);
       const rate = Number(part?.unitPrice ?? part?.sellingRate ?? 0) || 0;
-      totalPartsValue += b.currentBalance * rate;
+      totalPartsValue += qty * rate;
     }
 
     const activeDrums = lubricantDrums.filter((d) => d.status === 'ACTIVE');
@@ -346,17 +349,17 @@ export function ReportsView({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto max-w-full">
           <div
             role="tablist"
-            className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+            className="inline-flex flex-wrap max-w-full p-1 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
           >
             <button
               type="button"
               role="tab"
               aria-selected={reportTab === 'overview'}
               onClick={() => setReportTab('overview')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap transition-colors ${
                 reportTab === 'overview'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -369,13 +372,13 @@ export function ReportsView({
               role="tab"
               aria-selected={reportTab === 'sales'}
               onClick={() => setReportTab('sales')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors inline-flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap transition-colors inline-flex items-center gap-1.5 ${
                 reportTab === 'sales'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <BarChart3 className="w-3.5 h-3.5 text-blue-600" />
+              <BarChart3 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
               <span>{t('salesGraphTab')}</span>
             </button>
           </div>
@@ -388,9 +391,9 @@ export function ReportsView({
                 `rackstock-report-${getIstDateIso()}.xlsx`
               )
             }
-            className="rs-btn-primary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap"
+            className="rs-btn-primary min-h-[40px] px-3.5 py-2 rounded-md text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap max-w-full"
           >
-            <Download className="w-4 h-4" aria-hidden="true" />
+            <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{t('exportReportExcel')}</span>
           </button>
         </div>
@@ -411,8 +414,8 @@ export function ReportsView({
               </div>
             </div>
 
-            <form onSubmit={handleSaveTarget} className="flex items-center gap-2">
-              <div className="relative">
+            <form onSubmit={handleSaveTarget} className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <div className="relative flex-1 min-w-[140px] sm:flex-none">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-mono text-slate-400">₹</span>
                 <input
                   type="number"
@@ -420,12 +423,12 @@ export function ReportsView({
                   step="1000"
                   value={targetInput}
                   onChange={(e) => setTargetInput(e.target.value)}
-                  className="w-36 min-h-[40px] pl-7 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono font-bold text-sm"
+                  className="w-full sm:w-36 min-h-[40px] pl-7 pr-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono font-bold text-sm"
                 />
               </div>
               <button
                 type="submit"
-                className="rs-btn-primary min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap"
+                className="rs-btn-primary min-h-[40px] px-4 py-2 rounded-md text-xs font-semibold whitespace-nowrap shrink-0"
               >
                 {t('setDailyTargetBtn')}
               </button>

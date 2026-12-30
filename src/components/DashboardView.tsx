@@ -4,7 +4,7 @@ import type { TranslationKey } from '../i18n/translations.ts';
 import { getIstDateOffsetIso } from '../lib/dateUtils.ts';
 import { buildFsnSummaryMetrics, computePartFsnAgeing } from '../lib/fsnAgeingUtils.ts';
 import { useBarcodeInputHandlers, useGlobalHidBarcodeScanner } from '../lib/hidBarcode.ts';
-import { computeStockStatus } from '../lib/inventoryService.ts';
+import { computeInventoryHealthSummary } from '../lib/inventoryService.ts';
 import {
   partMatchesSearchQuery,
   resolveSupersessionInfo,
@@ -75,27 +75,18 @@ export function DashboardView({
   });
 
   const metrics = useMemo(() => {
-    const partMap = new Map(parts.map((p) => [p.id, p]));
-    let totalUnits = 0;
-    let outOfStockRacks = 0;
-    let lowStockRacks = 0;
-
-    const totalByPart = new Map<string, number>();
+    const health = computeInventoryHealthSummary(parts, balances);
+    const balancesByPart = new Map<string, StockBalance[]>();
 
     for (const b of balances) {
-      totalUnits += b.currentBalance;
-      totalByPart.set(b.partId, (totalByPart.get(b.partId) ?? 0) + b.currentBalance);
-      const part = partMap.get(b.partId);
-      const effectiveMin =
-        b.rackMinStock > 0 ? b.rackMinStock : part?.partMinStock ?? 0;
-      const st = computeStockStatus(b.currentBalance, effectiveMin);
-      if (st === 'out_of_stock') outOfStockRacks += 1;
-      else if (st === 'low_stock') lowStockRacks += 1;
+      const existing = balancesByPart.get(b.partId) ?? [];
+      existing.push(b);
+      balancesByPart.set(b.partId, existing);
     }
 
     const alerts: Array<{
       id: string;
-      scope: 'part' | 'rack';
+      scope: 'part';
       partId: string;
       partNumber: string;
       description: string;
@@ -107,47 +98,45 @@ export function DashboardView({
     }> = [];
 
     for (const p of parts) {
-      const partTotal = totalByPart.get(p.id) ?? 0;
-      if (p.partMinStock > 0 && partTotal <= p.partMinStock) {
-        alerts.push({
-          id: `part-${p.id}`,
-          scope: 'part',
-          partId: p.id,
-          partNumber: p.partNumber,
-          description: p.description,
-          where: t('alertScopePart'),
-          balance: partTotal,
-          minStock: p.partMinStock,
-          status: partTotal <= 0 ? 'out_of_stock' : 'low_stock',
-        });
-      }
+      const status = health.partStatusById.get(p.id);
+      if (status !== 'out_of_stock' && status !== 'low_stock') continue;
+      const partTotal = health.qtyByPartId.get(p.id) ?? 0;
+      const partBals = balancesByPart.get(p.id) ?? [];
+      const where =
+        partBals.length === 0
+          ? t('alertScopePart')
+          : partBals
+              .slice(0, 3)
+              .map((b) => `${b.rackCode} (${Math.max(0, Number(b.currentBalance) || 0)})`)
+              .join(', ');
+      alerts.push({
+        id: `part-${p.id}`,
+        scope: 'part',
+        partId: p.id,
+        partNumber: p.partNumber,
+        description: p.description,
+        rackId: partBals[0]?.rackId,
+        where,
+        balance: partTotal,
+        minStock: Math.max(0, Number(p.partMinStock) || 0),
+        status,
+      });
     }
 
-    for (const b of balances) {
-      if (b.rackMinStock > 0 && b.currentBalance <= b.rackMinStock) {
-        alerts.push({
-          id: `rack-${b.id}`,
-          scope: 'rack',
-          partId: b.partId,
-          partNumber: b.partNumber,
-          description: b.partDescription,
-          rackId: b.rackId,
-          where: `${t('rack')} ${b.rackCode}`,
-          balance: b.currentBalance,
-          minStock: b.rackMinStock,
-          status: b.currentBalance <= 0 ? 'out_of_stock' : 'low_stock',
-        });
-      }
-    }
-
-    alerts.sort((a, b) => a.balance - b.balance);
+    alerts.sort((a, b) => {
+      if (a.status !== b.status) return a.status === 'out_of_stock' ? -1 : 1;
+      const deficitA = a.minStock - a.balance;
+      const deficitB = b.minStock - b.balance;
+      if (deficitB !== deficitA) return deficitB - deficitA;
+      return a.balance - b.balance;
+    });
 
     return {
-      totalUnits,
-      outOfStockRacks,
-      lowStockRacks,
+      totalUnits: health.totalUnits,
+      outOfStockCount: health.outOfStockCount,
+      lowStockCount: health.lowStockCount,
+      totalAlerts: health.totalAlertCount,
       alerts: alerts.slice(0, 8),
-      totalAlerts: alerts.length,
     };
   }, [parts, balances, t]);
 
@@ -308,8 +297,8 @@ export function DashboardView({
           <p className="mt-2 text-2xl sm:text-3xl font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
             <AnimatedCounter value={metrics.totalAlerts} />
           </p>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            {t('alertScopePart')} · {t('alertScopeRack')}
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            {metrics.outOfStockCount} {t('statusOutOfStock')} · {metrics.lowStockCount} {t('statusLowStock')}
           </p>
         </button>
 
@@ -322,10 +311,10 @@ export function DashboardView({
             {t('kpiOutOfStock')}
           </p>
           <p className="mt-2 text-2xl sm:text-3xl font-mono font-semibold tabular-nums text-rose-600 dark:text-rose-400">
-            <AnimatedCounter value={metrics.outOfStockRacks} />
+            <AnimatedCounter value={metrics.outOfStockCount} />
           </p>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            {metrics.lowStockRacks} {t('statusLowStock')}
+            {metrics.lowStockCount} {t('statusLowStock')}
           </p>
         </button>
       </section>

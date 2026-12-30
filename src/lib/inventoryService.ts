@@ -157,6 +157,54 @@ export function computeStockStatus(
   return 'in_stock';
 }
 
+export interface InventoryHealthSummary {
+  totalUnits: number;
+  outOfStockCount: number;
+  lowStockCount: number;
+  totalAlertCount: number;
+  qtyByPartId: Map<string, number>;
+  partStatusById: Map<string, StockStatus>;
+}
+
+/**
+ * Single source of truth for distinct-part stock health counts used by Dashboard,
+ * Reorder/PO, Inventory, Reports, Sidebar, and Notification Center.
+ */
+export function computeInventoryHealthSummary(
+  parts: readonly Part[],
+  balances: readonly StockBalance[]
+): InventoryHealthSummary {
+  const qtyByPartId = new Map<string, number>();
+  let totalUnits = 0;
+
+  for (const b of balances) {
+    const qty = Math.max(0, Number(b.currentBalance) || 0);
+    totalUnits += qty;
+    qtyByPartId.set(b.partId, (qtyByPartId.get(b.partId) ?? 0) + qty);
+  }
+
+  const partStatusById = new Map<string, StockStatus>();
+  let outOfStockCount = 0;
+  let lowStockCount = 0;
+
+  for (const part of parts) {
+    const totalQty = qtyByPartId.get(part.id) ?? 0;
+    const status = computeStockStatus(totalQty, Number(part.partMinStock) || 0);
+    partStatusById.set(part.id, status);
+    if (status === 'out_of_stock') outOfStockCount += 1;
+    else if (status === 'low_stock') lowStockCount += 1;
+  }
+
+  return {
+    totalUnits,
+    outOfStockCount,
+    lowStockCount,
+    totalAlertCount: outOfStockCount + lowStockCount,
+    qtyByPartId,
+    partStatusById,
+  };
+}
+
 export function isPlatformOwnerRole(role: UserRole | undefined): boolean {
   return role === 'PLATFORM_OWNER';
 }

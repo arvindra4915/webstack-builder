@@ -525,7 +525,7 @@ export function InventoryView({
 
       let totalQty = 0;
       for (const b of partBalances) {
-        totalQty += b.currentBalance;
+        totalQty += Math.max(0, Number(b.currentBalance) || 0);
       }
       const overallStatus = computeStockStatus(totalQty, part.partMinStock);
       if (statusFilter !== 'all' && overallStatus !== statusFilter) continue;

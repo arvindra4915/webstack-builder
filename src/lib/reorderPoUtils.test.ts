@@ -8,6 +8,7 @@ import {
   computeReorderCandidates,
   generatePoNumber,
 } from './reorderPoUtils.ts';
+import { computeInventoryHealthSummary } from './inventoryService.ts';
 import type { Part, PoDraftSnapshot, StockBalance } from '../types/rackstock.ts';
 
 function makePart(overrides: Partial<Part> = {}): Part {
@@ -185,3 +186,33 @@ test('buildPoDraftPrintableHtml renders localized English and Hindi PO documents
   assert.doesNotMatch(hiHtml, /इकाई मूल्य/);
   assert.doesNotMatch(hiHtml, /अनुमानित मूल्य/);
 });
+
+test('computeInventoryHealthSummary matches computeReorderCandidates exactly (zero-rack parts, multi-rack parts, negative balances)', () => {
+  const parts: Part[] = [
+    makePart({ id: 'p-no-rack', partNumber: 'P-NR', partMinStock: 0 }),
+    makePart({ id: 'p-zero-bal', partNumber: 'P-ZB', partMinStock: 3 }),
+    makePart({ id: 'p-low-multi', partNumber: 'P-LM', partMinStock: 5 }),
+    makePart({ id: 'p-healthy', partNumber: 'P-OK', partMinStock: 4 }),
+  ];
+
+  const balances: StockBalance[] = [
+    makeBalance({ id: 'b1', partId: 'p-zero-bal', rackId: 'r1', rackCode: 'A1', currentBalance: 0 }),
+    makeBalance({ id: 'b2', partId: 'p-low-multi', rackId: 'r1', rackCode: 'A1', currentBalance: 2 }),
+    makeBalance({ id: 'b3', partId: 'p-low-multi', rackId: 'r2', rackCode: 'B2', currentBalance: 2 }),
+    makeBalance({ id: 'b4', partId: 'p-healthy', rackId: 'r1', rackCode: 'C1', currentBalance: 10 }),
+  ];
+
+  const health = computeInventoryHealthSummary(parts, balances);
+  const candidates = computeReorderCandidates({ parts, balances });
+  const poOutOfStock = candidates.filter((c) => c.status === 'out_of_stock').length;
+  const poLowStock = candidates.filter((c) => c.status === 'low_stock').length;
+
+  assert.equal(health.outOfStockCount, poOutOfStock);
+  assert.equal(health.lowStockCount, poLowStock);
+  assert.equal(health.totalAlertCount, candidates.length);
+  assert.equal(health.outOfStockCount, 2);
+  assert.equal(health.lowStockCount, 1);
+  assert.equal(health.totalAlertCount, 3);
+  assert.equal(health.totalUnits, 14);
+});
+

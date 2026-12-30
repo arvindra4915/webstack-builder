@@ -164,6 +164,7 @@ import {
   applyExcelReconciliation,
   approveUserAccount,
   clearAllInventoryData,
+  computeInventoryHealthSummary,
   computeStockStatus,
   deletePartRecord,
   deleteRackRecord,
@@ -938,20 +939,11 @@ export default function App() {
     [parts, racks, balances, partsLoaded, racksLoaded]
   );
 
-  // O(N + M) memoized low-stock count aligned with computeStockStatus across all views (RS-02)
-  const lowStockCount = useMemo(() => {
-    const qtyByPartId = new Map<string, number>();
-    for (const b of activeBalances) {
-      qtyByPartId.set(b.partId, (qtyByPartId.get(b.partId) ?? 0) + b.currentBalance);
-    }
-    let count = 0;
-    for (const part of parts) {
-      const totalQty = qtyByPartId.get(part.id) ?? 0;
-      const status = computeStockStatus(totalQty, part.partMinStock);
-      if (status === 'out_of_stock' || status === 'low_stock') count += 1;
-    }
-    return count;
-  }, [parts, activeBalances]);
+  // O(N + M) memoized low-stock count aligned via shared computeInventoryHealthSummary across all views
+  const lowStockCount = useMemo(
+    () => computeInventoryHealthSummary(parts, activeBalances).totalAlertCount,
+    [parts, activeBalances]
+  );
 
   const deadStockCount = useMemo(() => {
     const records = computePartFsnAgeing({

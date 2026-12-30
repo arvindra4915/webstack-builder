@@ -130,7 +130,7 @@ export function NotificationCenter({
         <Bell className="w-4 h-4" />
         {totalAlerts > 0 && (
           <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-600 text-white text-[10px] font-mono font-bold flex items-center justify-center tabular-nums ring-2 ring-white dark:ring-slate-900">
-            {totalAlerts}
+            {totalAlerts > 99 ? '99+' : totalAlerts}
           </span>
         )}
       </button>
