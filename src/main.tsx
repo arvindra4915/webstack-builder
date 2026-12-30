@@ -3,6 +3,7 @@ import { MotionConfig } from 'motion/react';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { SeasonalEventEffect } from './components/SeasonalEventEffect.tsx';
 import './index.css';
 
 if (import.meta.env.PROD && typeof window !== 'undefined') {
@@ -95,6 +96,7 @@ createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <MotionConfig reducedMotion="user">
       <App />
+      <SeasonalEventEffect />
     </MotionConfig>
   </ErrorBoundary>
 );
