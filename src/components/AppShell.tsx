@@ -46,6 +46,7 @@ import type { Language, NavSection, UserProfile, UserRole } from '../types/racks
 import { RS_EASE } from './MotionPrimitives.tsx';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { NotificationCenter } from './NotificationCenter.tsx';
+import { AdsterraBanner } from './AdsterraBanner.tsx';
 
 interface AppShellProps {
   t: (key: TranslationKey) => string;
@@ -758,9 +759,11 @@ export function AppShell({
         )}
 
         {/* Content Viewport */}
-        <main className="flex-1 w-full px-3.5 sm:px-5 py-5 lg:py-6 pb-[calc(76px+env(safe-area-inset-bottom,0px))] lg:pb-8 print:p-0">
+        <main className="flex-1 w-full px-3.5 sm:px-5 py-5 lg:py-6 pb-[calc(126px+env(safe-area-inset-bottom,0px))] lg:pb-8 print:p-0">
           {children}
         </main>
+
+        <AdsterraBanner />
       </div>
 
       {/* Mobile Fixed Bottom Navigation (56px, 5 slots) */}
