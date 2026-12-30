@@ -3,10 +3,13 @@ import test from 'node:test';
 import {
   buildGrnPrintableHtml,
   buildGrnReferenceNote,
+  findExactPartForGrn,
   generateGrnNumber,
+  resolveGrnPartAutofill,
   validateGrnItems,
 } from './purchaseReceiptStorage.ts';
 import type { PurchaseReceiptItem, PurchaseReceiptRecord } from './purchaseReceiptStorage.ts';
+import type { Part, Rack, StockBalance } from '../types/rackstock.ts';
 
 test('generateGrnNumber increments sequence per IST date', () => {
   const first = generateGrnNumber([], '2026-12-29');
@@ -110,4 +113,104 @@ test('buildGrnPrintableHtml escapes user-supplied HTML strings', () => {
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   assert.ok(html.includes('Acme &lt;Parts&gt;'));
   assert.ok(html.includes('Bolt &amp; Nut'));
+});
+
+test('findExactPartForGrn and resolveGrnPartAutofill fill description and best active rack from part no, barcode, or alt code', () => {
+  const parts: Part[] = [
+    {
+      id: 'p1',
+      workspaceId: 'w1',
+      partNumber: '252518130101',
+      description: 'OIL FILTER ELEMENT',
+      barcode: '8901234567890',
+      category: 'Filters',
+      unit: 'NOS',
+      partMinStock: 2,
+      unitPrice: 450,
+      replacesPartNo: 'OLD-2525',
+      alternatePartNos: ['ALT-999'],
+      createdBy: 'u1',
+      createdAt: null,
+      updatedAt: null,
+    },
+  ];
+  const racks: Rack[] = [
+    {
+      id: 'r_inactive',
+      workspaceId: 'w1',
+      code: 'Z9',
+      name: 'Old Rack',
+      zone: '',
+      notes: '',
+      active: false,
+      createdBy: 'u1',
+      createdAt: null,
+      updatedAt: null,
+    },
+    {
+      id: 'r_b2',
+      workspaceId: 'w1',
+      code: 'B2',
+      name: 'Main Rack',
+      zone: '',
+      notes: '',
+      active: true,
+      createdBy: 'u1',
+      createdAt: null,
+      updatedAt: null,
+    },
+  ];
+  const balances: StockBalance[] = [
+    {
+      id: 'b1',
+      workspaceId: 'w1',
+      partId: 'p1',
+      partNumber: '252518130101',
+      partDescription: 'OIL FILTER ELEMENT',
+      barcode: '8901234567890',
+      rackId: 'r_inactive',
+      rackCode: 'Z9',
+      totalIn: 100,
+      totalOut: 0,
+      currentBalance: 100,
+      rackMinStock: 0,
+      updatedBy: 'u1',
+      createdAt: null,
+      updatedAt: null,
+    },
+    {
+      id: 'b2',
+      workspaceId: 'w1',
+      partId: 'p1',
+      partNumber: '252518130101',
+      partDescription: 'OIL FILTER ELEMENT',
+      barcode: '8901234567890',
+      rackId: 'r_b2',
+      rackCode: 'B2',
+      totalIn: 5,
+      totalOut: 0,
+      currentBalance: 5,
+      rackMinStock: 0,
+      updatedBy: 'u1',
+      createdAt: null,
+      updatedAt: null,
+    },
+  ];
+
+  assert.equal(findExactPartForGrn('252518130101', parts)?.id, 'p1');
+  assert.equal(findExactPartForGrn('8901234567890', parts)?.id, 'p1');
+  assert.equal(findExactPartForGrn('alt-999', parts)?.id, 'p1');
+  assert.equal(findExactPartForGrn('old-2525', parts)?.id, 'p1');
+  assert.equal(findExactPartForGrn('UNKNOWN-1', parts), null);
+
+  const autofill = resolveGrnPartAutofill('alt-999', parts, balances, racks);
+  assert.ok(autofill);
+  assert.equal(autofill.description, 'OIL FILTER ELEMENT');
+  assert.equal(autofill.rackId, 'r_b2');
+  assert.equal(autofill.rackCode, 'B2');
+  assert.equal(autofill.unit, 'NOS');
+  assert.equal(autofill.unitPrice, 450);
+
+  // Unknown part returns null
+  assert.equal(resolveGrnPartAutofill('UNKNOWN-1', parts, balances, racks), null);
 });

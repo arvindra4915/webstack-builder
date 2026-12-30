@@ -23,9 +23,11 @@ import {
   buildGrnPrintableHtml,
   buildGrnReferenceNote,
   deletePurchaseReceipt,
+  findExactPartForGrn,
   generateGrnNumber,
   processBillAttachment,
   readPurchaseReceipts,
+  resolveGrnPartAutofill,
   savePurchaseReceipt,
   validateGrnItems,
 } from '../lib/purchaseReceiptStorage.ts';
@@ -125,6 +127,12 @@ export function PoReceivePanel({
   const [newPartRack, setNewPartRack] = useState('');
   const [newPartQty, setNewPartQty] = useState('1');
   const [newPartRate, setNewPartRate] = useState('');
+  const [autoMatchedPart, setAutoMatchedPart] = useState<{
+    partId: string;
+    partNumber: string;
+    rackCode: string;
+  } | null>(null);
+  const autoFilledPnRef = useRef<string>('');
   const [showNewPartForm, setShowNewPartForm] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
@@ -145,7 +153,13 @@ export function PoReceivePanel({
   const pickBestRackForPart = (partId: string): { rackId?: string; rackCode: string } => {
     const partBals = balances
       .filter((b) => b.partId === partId)
-      .sort((a, b) => b.currentBalance - a.currentBalance);
+      .slice()
+      .sort((a, b) => {
+        const aActive = sortedRacks.find((r) => r.id === a.rackId)?.active ? 1 : 0;
+        const bActive = sortedRacks.find((r) => r.id === b.rackId)?.active ? 1 : 0;
+        if (aActive !== bActive) return bActive - aActive;
+        return b.currentBalance - a.currentBalance;
+      });
     if (partBals.length > 0) {
       return { rackId: partBals[0].rackId, rackCode: partBals[0].rackCode };
     }
@@ -153,6 +167,58 @@ export function PoReceivePanel({
       return { rackId: sortedRacks[0].id, rackCode: sortedRacks[0].code };
     }
     return { rackCode: '' };
+  };
+
+  const applyPartNoAutofill = (rawValue: string) => {
+    setNewPartNo(rawValue);
+    const trimmed = rawValue.trim().toUpperCase();
+    if (!trimmed) {
+      if (autoFilledPnRef.current) {
+        setNewPartDesc('');
+        setNewPartRackId('');
+        setNewPartRack('');
+        setNewPartRate('');
+        setNewPartUnit('PCS');
+        autoFilledPnRef.current = '';
+      }
+      setAutoMatchedPart(null);
+      return;
+    }
+
+    const resolved = resolveGrnPartAutofill(trimmed, parts, balances, sortedRacks);
+    if (resolved?.part) {
+      if (autoFilledPnRef.current !== resolved.part.partNumber.toUpperCase()) {
+        setNewPartDesc(resolved.description);
+        setNewPartRackId(resolved.rackId ?? '');
+        setNewPartRack(resolved.rackCode);
+        setNewPartUnit(resolved.unit || 'PCS');
+        setNewPartRate(
+          resolved.unitPrice !== undefined ? String(resolved.unitPrice) : ''
+        );
+        autoFilledPnRef.current = resolved.part.partNumber.toUpperCase();
+      }
+      setAutoMatchedPart({
+        partId: resolved.part.id,
+        partNumber: resolved.part.partNumber,
+        rackCode: resolved.rackCode,
+      });
+      return;
+    }
+
+    if (autoFilledPnRef.current && autoFilledPnRef.current !== trimmed) {
+      setNewPartDesc('');
+      setNewPartRackId('');
+      setNewPartRack('');
+      setNewPartRate('');
+      setNewPartUnit('PCS');
+      autoFilledPnRef.current = '';
+    }
+    setAutoMatchedPart(null);
+
+    const masterDesc = lookupMasterPartDescription(trimmed, parts);
+    if (masterDesc && !newPartDesc.trim()) {
+      setNewPartDesc(masterDesc);
+    }
   };
 
   // Pre-fill from a saved PO Draft when user clicks "Receive Stock"
@@ -196,23 +262,42 @@ export function PoReceivePanel({
     return parts.filter((p) => partMatchesSearchQuery(p, q)).slice(0, 8);
   }, [partSearch, parts]);
 
-  const addExistingPart = (part: Part, qtyToAdd = 1) => {
+  const addExistingPart = (
+    part: Part,
+    qtyToAdd = 1,
+    overrides?: { rackId?: string; rackCode?: string; unitRate?: number }
+  ) => {
     setItems((prev) => {
       const idx = prev.findIndex((r) => r.partId === part.id);
       if (idx >= 0) {
         const next = prev.slice();
-        const updatedQty = next[idx].receivedQty + qtyToAdd;
+        const updatedQty = Math.round((next[idx].receivedQty + qtyToAdd) * 1000) / 1000;
+        const nextRate =
+          overrides?.unitRate !== undefined && Number.isFinite(overrides.unitRate)
+            ? overrides.unitRate
+            : next[idx].unitRate;
+        const nextRackCode = overrides?.rackCode?.trim().toUpperCase() || next[idx].rackCode;
+        const nextRackId = overrides?.rackCode ? overrides.rackId : next[idx].rackId;
         next[idx] = {
           ...next[idx],
+          rackId: nextRackId,
+          rackCode: nextRackCode,
           receivedQty: updatedQty,
+          unitRate: nextRate,
           lineTotal:
-            next[idx].unitRate !== undefined
-              ? Math.round(updatedQty * (next[idx].unitRate || 0) * 100) / 100
+            nextRate !== undefined
+              ? Math.round(updatedQty * (nextRate || 0) * 100) / 100
               : 0,
         };
         return next;
       }
       const rackPick = pickBestRackForPart(part.id);
+      const chosenRackCode = overrides?.rackCode?.trim().toUpperCase() || rackPick.rackCode;
+      const chosenRackId = overrides?.rackCode ? overrides.rackId : rackPick.rackId;
+      const chosenRate =
+        overrides?.unitRate !== undefined && Number.isFinite(overrides.unitRate)
+          ? overrides.unitRate
+          : part.unitPrice;
       return [
         ...prev,
         {
@@ -222,11 +307,11 @@ export function PoReceivePanel({
           partNumber: part.partNumber,
           description: part.description,
           unit: part.unit || 'PCS',
-          rackId: rackPick.rackId,
-          rackCode: rackPick.rackCode,
+          rackId: chosenRackId,
+          rackCode: chosenRackCode,
           receivedQty: qtyToAdd,
-          unitRate: part.unitPrice,
-          lineTotal: part.unitPrice ? Math.round(qtyToAdd * part.unitPrice * 100) / 100 : 0,
+          unitRate: chosenRate,
+          lineTotal: chosenRate ? Math.round(qtyToAdd * chosenRate * 100) / 100 : 0,
         },
       ];
     });
@@ -236,7 +321,7 @@ export function PoReceivePanel({
 
   const handleScanSuccess = (scanned: ScannedBarcodePayload) => {
     const cleanPn = scanned.partNumber.trim().toUpperCase();
-    const match = parts.find((p) => p.partNumber.toUpperCase() === cleanPn);
+    const match = findExactPartForGrn(cleanPn, parts);
     if (match) {
       addExistingPart(match, 1);
       onShowToast?.(
@@ -245,6 +330,8 @@ export function PoReceivePanel({
       );
     } else {
       setShowNewPartForm(true);
+      autoFilledPnRef.current = '';
+      setAutoMatchedPart(null);
       setNewPartNo(cleanPn);
       setNewPartDesc(
         scanned.description || lookupMasterPartDescription(cleanPn, parts) || ''
@@ -281,9 +368,13 @@ export function PoReceivePanel({
       setFormError(isHi ? 'सही प्राप्त मात्रा दर्ज करें।' : 'Enter a valid quantity greater than 0.');
       return;
     }
-    const existing = parts.find((p) => p.partNumber.toUpperCase() === pn);
+    const existing = findExactPartForGrn(pn, parts);
     if (existing) {
-      addExistingPart(existing, qty);
+      addExistingPart(existing, qty, {
+        rackId: newPartRackId || undefined,
+        rackCode,
+        unitRate: rate !== undefined && Number.isFinite(rate) && rate >= 0 ? rate : undefined,
+      });
     } else {
       setItems((prev) => [
         ...prev,
@@ -310,6 +401,8 @@ export function PoReceivePanel({
     setNewPartRack('');
     setNewPartQty('1');
     setNewPartRate('');
+    setAutoMatchedPart(null);
+    autoFilledPnRef.current = '';
     setShowNewPartForm(false);
     setFormError(null);
   };
@@ -631,7 +724,20 @@ export function PoReceivePanel({
                 type="search"
                 value={partSearch}
                 onChange={searchInputHandlers.onChange}
-                onKeyDown={searchInputHandlers.onKeyDown}
+                onKeyDown={(e) => {
+                  searchInputHandlers.onKeyDown(e);
+                  if (e.key === 'Enter' && !e.defaultPrevented && partSearch.trim()) {
+                    const exact = findExactPartForGrn(partSearch, parts);
+                    if (exact) {
+                      e.preventDefault();
+                      addExistingPart(exact, 1);
+                      onShowToast?.(
+                        isHi ? `${exact.partNumber} जोड़ा गया` : `Added ${exact.partNumber}`,
+                        'success'
+                      );
+                    }
+                  }
+                }}
                 onPaste={searchInputHandlers.onPaste}
                 placeholder={
                   isHi
@@ -642,24 +748,32 @@ export function PoReceivePanel({
               />
               {searchMatches.length > 0 && (
                 <div className="absolute z-30 left-0 right-0 mt-1 bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 rounded-md shadow-lg max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                  {searchMatches.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => addExistingPart(p, 1)}
-                      className="w-full px-3 py-2 text-left hover:bg-blue-50 dark:hover:bg-blue-950/50 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
-                          {p.partNumber}
-                        </span>
-                        <span className="ml-2 text-slate-500 dark:text-slate-400 truncate">
-                          {p.description}
-                        </span>
-                      </div>
-                      <Plus className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
-                    </button>
-                  ))}
+                  {searchMatches.map((p) => {
+                    const rackPick = pickBestRackForPart(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => addExistingPart(p, 1)}
+                        className="w-full px-3 py-2 text-left hover:bg-blue-50 dark:hover:bg-blue-950/50 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 flex items-center flex-wrap gap-x-2 gap-y-0.5">
+                          <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                            {p.partNumber}
+                          </span>
+                          {rackPick.rackCode && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px] font-semibold text-slate-700 dark:text-slate-300">
+                              {rackPick.rackCode}
+                            </span>
+                          )}
+                          <span className="text-slate-500 dark:text-slate-400 truncate max-w-[260px]">
+                            {p.description}
+                          </span>
+                        </div>
+                        <Plus className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -684,82 +798,100 @@ export function PoReceivePanel({
           </div>
 
           {showNewPartForm && (
-            <div className="p-3.5 rounded-md bg-slate-50 dark:bg-slate-900/60 border border-slate-300 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end">
-              <div>
-                <label className="block text-[11px] font-semibold mb-1">{isHi ? 'पार्ट नंबर *' : 'Part No. *'}</label>
-                <input
-                  type="text"
-                  value={newPartNo}
-                  onChange={(e) => setNewPartNo(e.target.value)}
-                  className="rs-input w-full h-9 px-2.5 rounded-md text-xs font-mono uppercase"
-                />
-              </div>
-              <div className="lg:col-span-2">
-                <label className="block text-[11px] font-semibold mb-1">{isHi ? 'विवरण *' : 'Description *'}</label>
-                <input
-                  type="text"
-                  value={newPartDesc}
-                  onChange={(e) => setNewPartDesc(e.target.value)}
-                  className="rs-input w-full h-9 px-2.5 rounded-md text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold mb-1">{isHi ? 'रैक *' : 'Rack *'}</label>
-                <RackComboInput
-                  t={t}
-                  racks={sortedRacks}
-                  selectedRackId={newPartRackId}
-                  rackText={newPartRack}
-                  onChange={({ rackId, rackText }) => {
-                    setNewPartRackId(rackId);
-                    setNewPartRack(rackText);
-                  }}
-                  placeholder="A1"
-                  allowCreate
-                  minHeightClass="min-h-[36px]"
-                  ariaLabel={isHi ? 'रैक' : 'Rack'}
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
+            <div className="p-3.5 rounded-md bg-slate-50 dark:bg-slate-900/60 border border-slate-300 dark:border-slate-700 space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end">
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">{isHi ? 'मात्रा' : 'Qty'}</label>
+                  <label className="block text-[11px] font-semibold mb-1">{isHi ? 'पार्ट नंबर *' : 'Part No. *'}</label>
                   <input
-                    type="number"
-                    min="0.001"
-                    step="any"
-                    value={newPartQty}
-                    onChange={(e) => setNewPartQty(e.target.value)}
-                    className="rs-input w-full h-9 px-2 rounded-md text-xs font-mono"
+                    type="text"
+                    value={newPartNo}
+                    onChange={(e) => applyPartNoAutofill(e.target.value)}
+                    placeholder={isHi ? 'पार्ट नंबर डालें' : 'Enter part no.'}
+                    className="rs-input w-full h-9 px-2.5 rounded-md text-xs font-mono uppercase"
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label className="block text-[11px] font-semibold mb-1">{isHi ? 'विवरण *' : 'Description *'}</label>
+                  <input
+                    type="text"
+                    value={newPartDesc}
+                    onChange={(e) => setNewPartDesc(e.target.value)}
+                    placeholder={isHi ? 'अपने आप भरेगा या लिखें' : 'Auto-fills or enter'}
+                    className="rs-input w-full h-9 px-2.5 rounded-md text-xs"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">{isHi ? 'दर (₹)' : 'Rate (₹)'}</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={newPartRate}
-                    onChange={(e) => setNewPartRate(e.target.value)}
-                    className="rs-input w-full h-9 px-2 rounded-md text-xs font-mono"
+                  <label className="block text-[11px] font-semibold mb-1">{isHi ? 'रैक *' : 'Rack *'}</label>
+                  <RackComboInput
+                    t={t}
+                    racks={sortedRacks}
+                    selectedRackId={newPartRackId}
+                    rackText={newPartRack}
+                    onChange={({ rackId, rackText }) => {
+                      setNewPartRackId(rackId);
+                      setNewPartRack(rackText);
+                    }}
+                    placeholder="A1"
+                    allowCreate
+                    minHeightClass="min-h-[36px]"
+                    ariaLabel={isHi ? 'रैक' : 'Rack'}
                   />
                 </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1">{isHi ? 'मात्रा' : 'Qty'}</label>
+                    <input
+                      type="number"
+                      min="0.001"
+                      step="any"
+                      value={newPartQty}
+                      onChange={(e) => setNewPartQty(e.target.value)}
+                      className="rs-input w-full h-9 px-2 rounded-md text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1">{isHi ? 'दर (₹)' : 'Rate (₹)'}</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={newPartRate}
+                      onChange={(e) => setNewPartRate(e.target.value)}
+                      className="rs-input w-full h-9 px-2 rounded-md text-xs font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleAddNewPartRow}
+                    className="rs-btn-primary h-9 px-3 rounded-md text-xs font-semibold flex-1"
+                  >
+                    {isHi ? 'जोड़ें' : 'Add'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNewPartForm(false);
+                      setAutoMatchedPart(null);
+                      autoFilledPnRef.current = '';
+                    }}
+                    className="rs-btn-secondary h-9 w-9 rounded-md flex items-center justify-center"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleAddNewPartRow}
-                  className="rs-btn-primary h-9 px-3 rounded-md text-xs font-semibold flex-1"
-                >
-                  {isHi ? 'जोड़ें' : 'Add'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowNewPartForm(false)}
-                  className="rs-btn-secondary h-9 w-9 rounded-md flex items-center justify-center"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              {autoMatchedPart && (
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isHi
+                      ? `${autoMatchedPart.partNumber} स्टॉक में मिला — विवरण और लोकेशन${autoMatchedPart.rackCode ? ` (${autoMatchedPart.rackCode})` : ''} अपने आप भर गए।`
+                      : `Matched ${autoMatchedPart.partNumber} in stock — description & location${autoMatchedPart.rackCode ? ` (${autoMatchedPart.rackCode})` : ''} auto-filled.`}
+                  </span>
+                </p>
+              )}
             </div>
           )}
         </div>

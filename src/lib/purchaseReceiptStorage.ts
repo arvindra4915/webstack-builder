@@ -1,5 +1,5 @@
 import { getIstDateIso } from './dateUtils.ts';
-import type { CompanyProfile, Language } from '../types/rackstock.ts';
+import type { CompanyProfile, Language, Part, Rack, StockBalance } from '../types/rackstock.ts';
 
 export interface PurchaseReceiptItem {
   id: string;
@@ -201,6 +201,97 @@ export function validateGrnItems(items: readonly PurchaseReceiptItem[]): {
     };
   }
   return { validItems, error: null };
+}
+
+/**
+ * Matches a typed or scanned Part Number strictly against primary Part Number,
+ * Barcode, replacesPartNo, or alternatePartNos (case-insensitive).
+ */
+export function findExactPartForGrn(rawCode: string, parts: Part[]): Part | null {
+  const code = rawCode.trim().toUpperCase();
+  if (!code) return null;
+
+  for (const p of parts) {
+    if (p.partNumber.trim().toUpperCase() === code) return p;
+  }
+  for (const p of parts) {
+    if (p.barcode && p.barcode.trim().toUpperCase() === code) return p;
+  }
+  for (const p of parts) {
+    if (p.replacesPartNo && p.replacesPartNo.trim().toUpperCase() === code) return p;
+    if (
+      Array.isArray(p.alternatePartNos) &&
+      p.alternatePartNos.some((alt) => alt.trim().toUpperCase() === code)
+    ) {
+      return p;
+    }
+  }
+  return null;
+}
+
+export interface GrnPartAutofillResult {
+  part: Part | null;
+  description: string;
+  rackId?: string;
+  rackCode: string;
+  unit?: string;
+  unitPrice?: number;
+}
+
+/**
+ * Resolves auto-fill values (description, primary rack/location, unit, rate)
+ * for a Part Number entered during bill receiving (GRN).
+ */
+export function resolveGrnPartAutofill(
+  rawCode: string,
+  parts: Part[],
+  balances: StockBalance[],
+  racks: Rack[]
+): GrnPartAutofillResult | null {
+  const part = findExactPartForGrn(rawCode, parts);
+  if (!part) return null;
+
+  const rackById = new Map<string, Rack>();
+  const rackByCode = new Map<string, Rack>();
+  for (const r of racks) {
+    rackById.set(r.id, r);
+    rackByCode.set(r.code.trim().toUpperCase(), r);
+  }
+
+  const partBalances = balances
+    .filter((b) => b.partId === part.id)
+    .slice()
+    .sort((a, b) => {
+      const aActive = rackById.get(a.rackId)?.active ? 1 : 0;
+      const bActive = rackById.get(b.rackId)?.active ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      return b.currentBalance - a.currentBalance;
+    });
+
+  let rackId: string | undefined;
+  let rackCode = '';
+  if (partBalances.length > 0) {
+    const best = partBalances[0];
+    const matchedRack =
+      rackById.get(best.rackId) ?? rackByCode.get(best.rackCode.trim().toUpperCase());
+    rackId = matchedRack?.id ?? best.rackId;
+    rackCode = matchedRack?.code ?? best.rackCode;
+  } else if (racks.length > 0) {
+    rackId = racks[0].id;
+    rackCode = racks[0].code;
+  }
+
+  return {
+    part,
+    description: part.description,
+    rackId,
+    rackCode,
+    unit: part.unit || 'PCS',
+    unitPrice:
+      part.unitPrice !== undefined && Number.isFinite(part.unitPrice)
+        ? part.unitPrice
+        : undefined,
+  };
 }
 
 export async function processBillAttachment(file: File): Promise<{
