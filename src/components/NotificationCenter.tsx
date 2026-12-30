@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, ShieldCheck, Users, Package, X } from 'lucide-react';
+import { Bell, ClipboardCheck, ShieldCheck, Users, Package, X } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
 import type { NavSection, UserProfile } from '../types/rackstock.ts';
 import { RS_EASE } from './MotionPrimitives.tsx';
@@ -10,6 +10,7 @@ interface NotificationCenterProps {
   user: UserProfile;
   pendingStoresCount: number;
   pendingApprovalsCount: number;
+  pendingAdjustmentRequestsCount?: number;
   lowStockCount: number;
   onNavigate: (section: NavSection) => void;
 }
@@ -18,6 +19,7 @@ export function NotificationCenter({
   t,
   pendingStoresCount,
   pendingApprovalsCount,
+  pendingAdjustmentRequestsCount = 0,
   lowStockCount,
   onNavigate,
 }: NotificationCenterProps) {
@@ -32,15 +34,21 @@ export function NotificationCenter({
     initialized: boolean;
     pendingStoresCount: number;
     pendingApprovalsCount: number;
+    pendingAdjustmentRequestsCount: number;
     lowStockCount: number;
   }>({
     initialized: false,
     pendingStoresCount: 0,
     pendingApprovalsCount: 0,
+    pendingAdjustmentRequestsCount: 0,
     lowStockCount: 0,
   });
 
-  const totalAlerts = pendingStoresCount + pendingApprovalsCount + lowStockCount;
+  const totalAlerts =
+    pendingStoresCount +
+    pendingApprovalsCount +
+    pendingAdjustmentRequestsCount +
+    lowStockCount;
 
   const handleEnableBrowserAlerts = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
@@ -60,6 +68,7 @@ export function NotificationCenter({
         initialized: true,
         pendingStoresCount,
         pendingApprovalsCount,
+        pendingAdjustmentRequestsCount,
         lowStockCount,
       };
       return;
@@ -67,12 +76,15 @@ export function NotificationCenter({
 
     const storesIncreased = pendingStoresCount > prev.pendingStoresCount;
     const approvalsIncreased = pendingApprovalsCount > prev.pendingApprovalsCount;
+    const adjustIncreased =
+      pendingAdjustmentRequestsCount > prev.pendingAdjustmentRequestsCount;
     const lowStockIncreased = lowStockCount > prev.lowStockCount;
 
     prevCountsRef.current = {
       initialized: true,
       pendingStoresCount,
       pendingApprovalsCount,
+      pendingAdjustmentRequestsCount,
       lowStockCount,
     };
 
@@ -91,6 +103,16 @@ export function NotificationCenter({
           body: `${pendingStoresCount} ${t('notifPendingStoresMsg')}`,
           icon: '/icon.svg',
           tag: 'rackstock-pending-stores',
+        });
+      } catch {
+        // Ignore
+      }
+    } else if (adjustIncreased) {
+      try {
+        new Notification(t('browserNotifStoreTitle'), {
+          body: `${pendingAdjustmentRequestsCount} pending stock adjustment request(s)`,
+          icon: '/icon.svg',
+          tag: 'rackstock-pending-adjustments',
         });
       } catch {
         // Ignore
@@ -116,7 +138,14 @@ export function NotificationCenter({
         // Ignore
       }
     }
-  }, [pendingStoresCount, pendingApprovalsCount, lowStockCount, notifPermission, t]);
+  }, [
+    pendingStoresCount,
+    pendingApprovalsCount,
+    pendingAdjustmentRequestsCount,
+    lowStockCount,
+    notifPermission,
+    t,
+  ]);
 
   return (
     <div className="relative">
@@ -208,6 +237,29 @@ export function NotificationCenter({
                         </p>
                         <p className="text-slate-600 dark:text-slate-400 mt-0.5">
                           {t('notifPlatformReqBody')}
+                        </p>
+                      </div>
+                    </button>
+                  )}
+
+                  {pendingAdjustmentRequestsCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigate('adjustmentRequests');
+                        setIsOpen(false);
+                      }}
+                      className="w-full text-left p-3.5 hover:bg-amber-50/70 dark:hover:bg-amber-950/25 flex items-start gap-3 transition-colors"
+                    >
+                      <div className="w-8 h-8 rounded-xl bg-amber-100/90 dark:bg-amber-900/50 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
+                        <ClipboardCheck className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="font-semibold text-slate-900 dark:text-slate-100">
+                          {pendingAdjustmentRequestsCount} {t('navAdjustmentRequests')}
+                        </p>
+                        <p className="text-slate-600 dark:text-slate-400 mt-0.5">
+                          Pending physical stock adjustment requests awaiting approval.
                         </p>
                       </div>
                     </button>

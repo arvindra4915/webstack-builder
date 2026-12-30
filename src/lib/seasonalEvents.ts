@@ -1,29 +1,39 @@
 import { getIstDateIso } from './dateUtils.ts';
 
-export type SeasonalEffectStyle = 'new_year' | 'tricolor' | 'snow' | 'confetti';
+export type SeasonalEventId =
+  | 'new_year'
+  | 'makar_sankranti'
+  | 'republic_day'
+  | 'independence_day'
+  | 'gandhi_jayanti'
+  | 'christmas';
+
+export type SeasonalPosterTone = 'dark' | 'light';
 
 export interface SeasonalEventDefinition {
-  id: string;
+  id: SeasonalEventId;
   /** Inclusive start MM-DD in IST (supports wrapping across year-end, e.g. 12-29 to 01-01) */
   startMonthDay: string;
   /** Inclusive end MM-DD in IST */
   endMonthDay: string;
-  style: SeasonalEffectStyle;
-  colors: string[];
+  posterTone: SeasonalPosterTone;
   accentColor: string;
-  emoji: string;
-  titleTemplate: string;
+  kickerEn: string;
+  kickerHi: string;
+  titleTemplateEn: string;
+  titleTemplateHi: string;
 }
 
 export interface ActiveSeasonalEvent {
-  id: string;
+  id: SeasonalEventId;
   /** Stable key per event occurrence (e.g. `new_year-2027`, `republic_day-2027`) */
   occurrenceKey: string;
-  style: SeasonalEffectStyle;
-  colors: string[];
+  posterTone: SeasonalPosterTone;
   accentColor: string;
-  emoji: string;
+  kickerEn: string;
+  kickerHi: string;
   title: string;
+  titleHi: string;
   /** Inclusive start/end IST YYYY-MM-DD strings for this occurrence */
   startDateIst: string;
   endDateIst: string;
@@ -31,7 +41,7 @@ export interface ActiveSeasonalEvent {
 
 /**
  * Automatic annual event calendar evaluated in IST (Asia/Kolkata).
- * Every event turns on at 00:00 IST on startMonthDay and auto-removes
+ * Each poster activates at 00:00 IST on startMonthDay and auto-removes
  * at 00:00 IST the day after endMonthDay.
  */
 export const SEASONAL_EVENTS: readonly SeasonalEventDefinition[] = [
@@ -39,61 +49,67 @@ export const SEASONAL_EVENTS: readonly SeasonalEventDefinition[] = [
     id: 'new_year',
     startMonthDay: '12-29',
     endMonthDay: '01-01',
-    style: 'new_year',
-    colors: ['#f59e0b', '#fbbf24', '#fde68a', '#38bdf8', '#e2e8f0', '#fb7185'],
-    accentColor: '#f59e0b',
-    emoji: '🎉',
-    titleTemplate: 'Happy New Year {year}',
+    posterTone: 'dark',
+    accentColor: '#fbbf24',
+    kickerEn: 'New Year Celebration',
+    kickerHi: 'नव वर्ष शुभकामनाएं',
+    titleTemplateEn: 'Happy New Year {year}',
+    titleTemplateHi: 'नया साल मुबारक {year}',
   },
   {
     id: 'makar_sankranti',
     startMonthDay: '01-14',
     endMonthDay: '01-14',
-    style: 'confetti',
-    colors: ['#f97316', '#fb923c', '#facc15', '#ef4444', '#fde047'],
-    accentColor: '#f97316',
-    emoji: '🪁',
-    titleTemplate: 'Happy Makar Sankranti',
+    posterTone: 'light',
+    accentColor: '#ea580c',
+    kickerEn: 'Festival of Harvest & Sky',
+    kickerHi: 'उत्तरायण पर्व',
+    titleTemplateEn: 'Happy Makar Sankranti',
+    titleTemplateHi: 'मकर संक्रांति की शुभकामनाएं',
   },
   {
     id: 'republic_day',
     startMonthDay: '01-26',
     endMonthDay: '01-26',
-    style: 'tricolor',
-    colors: ['#ff9933', '#ffffff', '#138808', '#1d4ed8'],
+    posterTone: 'light',
     accentColor: '#ff9933',
-    emoji: '🇮🇳',
-    titleTemplate: 'Happy Republic Day',
+    kickerEn: '26 January · India',
+    kickerHi: '26 जनवरी · भारत',
+    titleTemplateEn: 'Happy Republic Day',
+    titleTemplateHi: 'गणतंत्र दिवस की शुभकामनाएं',
   },
   {
     id: 'independence_day',
     startMonthDay: '08-15',
     endMonthDay: '08-15',
-    style: 'tricolor',
-    colors: ['#ff9933', '#ffffff', '#138808', '#1d4ed8'],
+    posterTone: 'light',
     accentColor: '#138808',
-    emoji: '🇮🇳',
-    titleTemplate: 'Happy Independence Day',
+    kickerEn: '15 August · India',
+    kickerHi: '15 अगस्त · भारत',
+    titleTemplateEn: 'Happy Independence Day',
+    titleTemplateHi: 'स्वतंत्रता दिवस की शुभकामनाएं',
   },
   {
     id: 'gandhi_jayanti',
     startMonthDay: '10-02',
     endMonthDay: '10-02',
-    style: 'tricolor',
-    colors: ['#ff9933', '#ffffff', '#138808'],
-    accentColor: '#138808',
-    emoji: '🕊️',
-    titleTemplate: 'Gandhi Jayanti',
+    posterTone: 'light',
+    accentColor: '#15803d',
+    kickerEn: '2 October',
+    kickerHi: '2 अक्टूबर',
+    titleTemplateEn: 'Gandhi Jayanti',
+    titleTemplateHi: 'गांधी जयंती',
   },
   {
     id: 'christmas',
     startMonthDay: '12-25',
     endMonthDay: '12-25',
-    style: 'snow',
-    colors: ['#e2e8f0', '#ffffff', '#bae6fd', '#ef4444', '#16a34a', '#fbbf24'],
-    accentColor: '#ef4444',
-    emoji: '🎄',
-    titleTemplate: 'Merry Christmas',
+    posterTone: 'dark',
+    accentColor: '#fbbf24',
+    kickerEn: '25 December',
+    kickerHi: '25 दिसंबर',
+    titleTemplateEn: 'Merry Christmas',
+    titleTemplateHi: 'क्रिसमस की शुभकामनाएं',
   },
 ];
 
@@ -101,7 +117,6 @@ function isMonthDayInRange(mmdd: string, start: string, end: string): boolean {
   if (start <= end) {
     return mmdd >= start && mmdd <= end;
   }
-  // Wraps across Dec -> Jan (e.g. 12-29 .. 01-01)
   return mmdd >= start || mmdd <= end;
 }
 
@@ -124,11 +139,12 @@ export function getActiveSeasonalEvent(date: Date = new Date()): ActiveSeasonalE
     return {
       id: event.id,
       occurrenceKey: `${event.id}-${displayYear}`,
-      style: event.style,
-      colors: event.colors,
+      posterTone: event.posterTone,
       accentColor: event.accentColor,
-      emoji: event.emoji,
-      title: event.titleTemplate.replace('{year}', String(displayYear)),
+      kickerEn: event.kickerEn,
+      kickerHi: event.kickerHi,
+      title: event.titleTemplateEn.replace('{year}', String(displayYear)),
+      titleHi: event.titleTemplateHi.replace('{year}', String(displayYear)),
       startDateIst: `${startYear}-${event.startMonthDay}`,
       endDateIst: `${endYear}-${event.endMonthDay}`,
     };
@@ -138,8 +154,8 @@ export function getActiveSeasonalEvent(date: Date = new Date()): ActiveSeasonalE
 }
 
 /**
- * Returns milliseconds until the next 00:00:01 IST so an open tab
- * automatically activates or removes an event right after midnight IST.
+ * Returns milliseconds until the next 00:00:01 IST so an open login page
+ * automatically switches or clears its event poster right after midnight IST.
  */
 export function getMsUntilNextIstMidnight(date: Date = new Date()): number {
   const safeMs = Number.isNaN(date.getTime()) ? Date.now() : date.getTime();
@@ -148,6 +164,5 @@ export function getMsUntilNextIstMidnight(date: Date = new Date()): number {
   const istNowMs = safeMs + istOffsetMs;
   const elapsedTodayMs = ((istNowMs % dayMs) + dayMs) % dayMs;
   const remainingMs = dayMs - elapsedTodayMs;
-  // Add a 1s buffer past midnight so getIstDateIso cleanly flips to the new day
   return Math.max(1_000, remainingMs + 1_000);
 }

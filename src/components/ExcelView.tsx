@@ -27,6 +27,7 @@ interface ExcelViewProps {
   balances: StockBalance[];
   lubricantDrums?: LubricantDrum[];
   canOperate: boolean;
+  isAdmin?: boolean;
   saving: boolean;
   onApplyReconciliation: (items: ExcelReconciliationItem[]) => Promise<void>;
   onExcelExported?: () => void;
@@ -40,6 +41,7 @@ export function ExcelView({
   balances,
   lubricantDrums = [],
   canOperate,
+  isAdmin = true,
   saving,
   onApplyReconciliation,
   onExcelExported,
@@ -209,10 +211,16 @@ export function ExcelView({
             </p>
           </div>
 
-          {!canOperate ? (
+          {!canOperate || !isAdmin ? (
             <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <Lock className="w-4 h-4 shrink-0" />
-              <span>{t('operatorOnlyBody')}</span>
+              <span>
+                {!canOperate
+                  ? t('operatorOnlyBody')
+                  : language === 'hi'
+                    ? 'Excel से डायरेक्ट स्टॉक एडजस्ट करने के लिए Admin अनुमति आवश्यक है।'
+                    : 'Only Store Admin can import Excel files to directly adjust stock.'}
+              </span>
             </div>
           ) : (
             <div className="space-y-3">
@@ -265,7 +273,7 @@ export function ExcelView({
               </button>
               <button
                 type="button"
-                disabled={saving || summary.actionable === 0}
+                disabled={saving || !isAdmin || summary.actionable === 0}
                 onClick={() => void handleApply()}
                 className="rs-btn-primary min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-50"
               >

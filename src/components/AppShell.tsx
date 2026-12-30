@@ -40,7 +40,6 @@ import { formatBadgeCount } from '../lib/sortUtils.ts';
 import {
   isAdminRole,
   isPlatformOwnerRole,
-  isStoreOperatorRole,
 } from '../lib/inventoryService.ts';
 import type { Language, NavSection, UserProfile, UserRole } from '../types/rackstock.ts';
 import { RS_EASE } from './MotionPrimitives.tsx';
@@ -62,6 +61,7 @@ interface AppShellProps {
   isOnline: boolean;
   pendingCount: number;
   pendingApprovalsCount?: number;
+  pendingAdjustmentRequestsCount?: number;
   pendingStoresCount?: number;
   lowStockCount?: number;
   lowLubricantCount?: number;
@@ -97,7 +97,12 @@ const ALL_NAV_ITEMS: NavItemDef[] = [
   },
   { id: 'dashboard', labelKey: 'navDashboard', icon: LayoutDashboard, group: 'core' },
   { id: 'inventory', labelKey: 'navInventory', icon: Package, group: 'core' },
-  { id: 'operations', labelKey: 'navOperations', icon: ArrowLeftRight, group: 'core' },
+  {
+    id: 'adjustmentRequests',
+    labelKey: 'navAdjustmentRequests',
+    icon: ClipboardCheck,
+    group: 'core',
+  },
   { id: 'vehicleRegister', labelKey: 'navVehicleRegister', icon: Truck, group: 'core' },
   { id: 'reorderPo', labelKey: 'navReorderPo', icon: ClipboardList, group: 'core' },
   { id: 'fsnAgeing', labelKey: 'navFsnAgeing', icon: Clock, group: 'core' },
@@ -105,6 +110,13 @@ const ALL_NAV_ITEMS: NavItemDef[] = [
   { id: 'movements', labelKey: 'navMovements', icon: History, group: 'tools' },
   { id: 'reports', labelKey: 'navReports', icon: BarChart3, group: 'tools' },
   { id: 'excel', labelKey: 'navExcel', icon: FileSpreadsheet, group: 'tools' },
+  {
+    id: 'operations',
+    labelKey: 'navOperations',
+    icon: ArrowLeftRight,
+    group: 'admin',
+    access: 'store_admin',
+  },
   { id: 'users', labelKey: 'navUsers', icon: Users, group: 'admin', access: 'store_admin' },
   {
     id: 'backup',
@@ -119,7 +131,7 @@ const ALL_NAV_ITEMS: NavItemDef[] = [
 const MOBILE_PRIMARY_IDS: NavSection[] = [
   'dashboard',
   'inventory',
-  'operations',
+  'reorderPo',
   'vehicleRegister',
 ];
 
@@ -144,6 +156,7 @@ export function AppShell({
   isOnline,
   pendingCount,
   pendingApprovalsCount = 0,
+  pendingAdjustmentRequestsCount = 0,
   pendingStoresCount = 0,
   lowStockCount = 0,
   lowLubricantCount = 0,
@@ -187,6 +200,9 @@ export function AppShell({
   const getItemBadge = (id: NavSection): { count: number; danger?: boolean } | null => {
     if (id === 'platform' && pendingStoresCount > 0) return { count: pendingStoresCount };
     if (id === 'users' && pendingApprovalsCount > 0) return { count: pendingApprovalsCount };
+    if (id === 'adjustmentRequests' && isAdminRole(user.role) && pendingAdjustmentRequestsCount > 0) {
+      return { count: pendingAdjustmentRequestsCount };
+    }
     if (id === 'reorderPo' && lowStockCount > 0) return { count: lowStockCount };
     if (id === 'inventory' && lowLubricantCount > 0) return { count: lowLubricantCount };
     if (id === 'fsnAgeing' && deadStockCount > 0) return { count: deadStockCount, danger: true };
@@ -621,14 +637,19 @@ export function AppShell({
               )
             )}
 
-            {isStoreOperatorRole(user.role) && !isPinLocked && (
+            {!isPinLocked && (
               <button
                 type="button"
-                onClick={() => onSelectSection('operations')}
+                onClick={() => onSelectSection('adjustmentRequests')}
                 className="rs-btn-primary h-8 px-3 rounded-md text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
-                <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{t('navOperations')}</span>
+                <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{t('navAdjustmentRequests')}</span>
+                {isAdminRole(user.role) && pendingAdjustmentRequestsCount > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-mono font-bold inline-flex items-center justify-center tabular-nums">
+                    {formatBadgeCount(pendingAdjustmentRequestsCount)}
+                  </span>
+                )}
               </button>
             )}
 
@@ -637,6 +658,7 @@ export function AppShell({
               user={user}
               pendingStoresCount={pendingStoresCount}
               pendingApprovalsCount={pendingApprovalsCount}
+              pendingAdjustmentRequestsCount={isAdminRole(user.role) ? pendingAdjustmentRequestsCount : 0}
               lowStockCount={lowStockCount ?? 0}
               onNavigate={onSelectSection}
             />
@@ -776,7 +798,7 @@ export function AppShell({
             [
               { id: 'dashboard', labelKey: 'navDashboard', icon: LayoutDashboard },
               { id: 'inventory', labelKey: 'navInventory', icon: Package },
-              { id: 'operations', labelKey: 'navOperations', icon: ArrowLeftRight },
+              { id: 'reorderPo', labelKey: 'navReorderPo', icon: ClipboardList },
               { id: 'vehicleRegister', labelKey: 'navVehicleRegister', icon: Truck },
             ] as const
           ).map((tab) => {

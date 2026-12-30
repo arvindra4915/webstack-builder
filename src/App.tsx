@@ -82,6 +82,11 @@ const DashboardView = lazyWithRetry(() =>
 const InventoryView = lazyWithRetry(() =>
   import('./components/InventoryView.tsx').then((m) => ({ default: m.InventoryView }))
 );
+const StockAdjustmentRequestsView = lazyWithRetry(() =>
+  import('./components/StockAdjustmentRequestsView.tsx').then((m) => ({
+    default: m.StockAdjustmentRequestsView,
+  }))
+);
 const StockOperationsView = lazyWithRetry(() =>
   import('./components/StockOperationsView.tsx').then((m) => ({ default: m.StockOperationsView }))
 );
@@ -163,6 +168,7 @@ import {
   BusinessRuleError,
   applyExcelReconciliation,
   approveUserAccount,
+  approveStockAdjustmentRequest,
   clearAllInventoryData,
   computeInventoryHealthSummary,
   computeStockStatus,
@@ -177,6 +183,7 @@ import {
   isStoreOperatorRole,
   makeIdempotencyKey,
   rejectUserAccount,
+  rejectStockAdjustmentRequest,
   restoreFromBackupSnapshot,
   saveCompanyProfile,
   savePart,
@@ -187,6 +194,7 @@ import {
   deleteVehicleRegisterEntry,
   saveJobCardDraft,
   deleteJobCardDraft,
+  submitStockAdjustmentRequest,
   timestampToIso,
   updateOwnPreferences,
   updateRackMinStock,
@@ -196,6 +204,7 @@ import {
   deleteUserAccount,
   writeAuditLog,
 } from './lib/inventoryService.ts';
+import type { SubmitStockAdjustmentRequestInput } from './lib/inventoryService.ts';
 import {
   clearOrgIdbCache,
   loadOrgBulkDataFromIdb,
@@ -261,6 +270,7 @@ import type {
   PendingOfflineOp,
   PlatformAuditLog,
   Rack,
+  StockAdjustmentRequest,
   StockBalance,
   StockOperationPayload,
   StoreRegistrationRequest,
@@ -293,6 +303,59 @@ function mergeById<T extends { id: string }>(
   const result = Array.from(map.values());
   if (sortFn) result.sort(sortFn);
   return result;
+}
+
+function mapStockAdjustmentRequestRow(
+  data: Record<string, unknown>,
+  orgId: string
+): StockAdjustmentRequest {
+  const statusRaw = String(data.status ?? 'PENDING').toUpperCase();
+  const status: StockAdjustmentRequest['status'] =
+    statusRaw === 'APPROVED' || statusRaw === 'REJECTED' ? statusRaw : 'PENDING';
+  const reqTypeRaw = String(data.requestType ?? 'ADD_STOCK').toUpperCase();
+  const requestType: StockAdjustmentRequest['requestType'] =
+    reqTypeRaw === 'NEW_PART_STOCK' ? 'NEW_PART_STOCK' : 'ADD_STOCK';
+  const dirRaw = String(data.adjustmentDirection ?? 'IN').toUpperCase();
+  const adjustmentDirection: 'IN' | 'OUT' = dirRaw === 'OUT' ? 'OUT' : 'IN';
+  return {
+    id: String(data.id ?? ''),
+    workspaceId: String(data.workspaceId ?? orgId),
+    organizationId: String(data.organizationId ?? orgId),
+    requestType,
+    adjustmentDirection,
+    partId: data.partId ? String(data.partId) : undefined,
+    partNumber: String(data.partNumber ?? ''),
+    description: String(data.description ?? ''),
+    unit: String(data.unit ?? 'PCS'),
+    rackId: data.rackId ? String(data.rackId) : undefined,
+    rackCode: String(data.rackCode ?? ''),
+    requestedQty: Number(data.requestedQty) || 0,
+    approvedQty:
+      data.approvedQty !== undefined && data.approvedQty !== null
+        ? Number(data.approvedQty)
+        : undefined,
+    currentSystemQty: Number(data.currentSystemQty) || 0,
+    reason: String(data.reason ?? ''),
+    status,
+    requestedByUid: String(data.requestedByUid ?? ''),
+    requestedByName: String(data.requestedByName ?? 'User'),
+    requestedByRole: normalizeUserRole(data.requestedByRole),
+    reviewedByUid: data.reviewedByUid ? String(data.reviewedByUid) : undefined,
+    reviewedByName: data.reviewedByName ? String(data.reviewedByName) : undefined,
+    reviewedAt: data.reviewedAt ? timestampToIso(data.reviewedAt) : null,
+    adminNote: data.adminNote ? String(data.adminNote) : undefined,
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
+function sortStockAdjustmentRequests(
+  a: StockAdjustmentRequest,
+  b: StockAdjustmentRequest
+): number {
+  const aTime = Date.parse(a.createdAt || '') || 0;
+  const bTime = Date.parse(b.createdAt || '') || 0;
+  return bTime - aTime;
 }
 
 const sortParts = (a: Part, b: Part) =>
@@ -692,7 +755,7 @@ function readInitialSection(): NavSection {
   if (typeof window === 'undefined') return 'dashboard';
   const hash = window.location.hash.replace('#', '').trim();
   const validSections: NavSection[] = [
-    'dashboard', 'inventory', 'operations', 'vehicleRegister', 'reorderPo',
+    'dashboard', 'inventory', 'adjustmentRequests', 'operations', 'vehicleRegister', 'reorderPo',
     'fsnAgeing', 'audit', 'movements', 'reports', 'excel', 'users', 'backup', 'settings', 'platform'
   ];
   if (validSections.includes(hash as NavSection)) {
@@ -784,7 +847,7 @@ export default function App() {
     const handleHashChange = () => {
       const hash = window.location.hash.replace('#', '').trim() as NavSection;
       const validSections: NavSection[] = [
-        'dashboard', 'inventory', 'operations', 'vehicleRegister', 'reorderPo',
+        'dashboard', 'inventory', 'adjustmentRequests', 'operations', 'vehicleRegister', 'reorderPo',
         'fsnAgeing', 'audit', 'movements', 'reports', 'excel', 'users', 'backup', 'settings', 'platform'
       ];
       if (validSections.includes(hash)) {
@@ -889,6 +952,7 @@ export default function App() {
   const [estimates, setEstimates] = useState<Estimate[]>([]);
   const [lubricantDrums, setLubricantDrums] = useState<LubricantDrum[]>([]);
   const [lubricantDrumsLoaded, setLubricantDrumsLoaded] = useState(false);
+  const [stockAdjustmentRequests, setStockAdjustmentRequests] = useState<StockAdjustmentRequest[]>([]);
   const partsRef = useRef<Part[]>([]);
   partsRef.current = parts;
   const racksRef = useRef<Rack[]>([]);
@@ -905,6 +969,8 @@ export default function App() {
   estimatesRef.current = estimates;
   const lubricantDrumsRef = useRef<LubricantDrum[]>([]);
   lubricantDrumsRef.current = lubricantDrums;
+  const stockAdjustmentRequestsRef = useRef<StockAdjustmentRequest[]>([]);
+  stockAdjustmentRequestsRef.current = stockAdjustmentRequests;
   const lubricantMigrationInFlightRef = useRef(false);
   const [poDraftsCount, setPoDraftsCount] = useState(0);
   const lubricantStats = useMemo(
@@ -1107,6 +1173,7 @@ export default function App() {
         setVehicleEntries([]);
         setEstimates([]);
         setLubricantDrums([]);
+        setStockAdjustmentRequests([]);
         setLubricantDrumsLoaded(false);
         setPoDraftsCount(0);
         setEstimateTransferDraft(null);
@@ -1343,6 +1410,7 @@ export default function App() {
     setVehicleEntries([]);
     setEstimates([]);
     setLubricantDrums([]);
+    setStockAdjustmentRequests([]);
     setLubricantDrumsLoaded(false);
     setPoDraftsCount(0);
     setEstimateTransferDraft(null);
@@ -1399,6 +1467,7 @@ export default function App() {
       setBackupStatus({ ...EMPTY_BACKUP_TRACKER });
       setPoDraftsCount(0);
       setLubricantDrums([]);
+      setStockAdjustmentRequests([]);
       setLubricantDrumsLoaded(false);
     }
     return () => {
@@ -1850,6 +1919,25 @@ export default function App() {
           } else {
             setLubricantDrumsLoaded(true);
           }
+
+          if (
+            isFull ||
+            (cols.stockAdjustmentRequests ?? []).length > 0 ||
+            (dels.stockAdjustmentRequests ?? []).length > 0
+          ) {
+            const incomingReqs = (cols.stockAdjustmentRequests ?? []).map((r) =>
+              mapStockAdjustmentRequestRow(r, orgId)
+            );
+            const nextReqs = isFull
+              ? incomingReqs.sort(sortStockAdjustmentRequests)
+              : mergeById(
+                  stockAdjustmentRequestsRef.current,
+                  incomingReqs,
+                  dels.stockAdjustmentRequests ?? [],
+                  sortStockAdjustmentRequests
+                );
+            setStockAdjustmentRequests(nextReqs);
+          }
         }
 
         if (!preserveLocalCoreCache && (fullScopes.has('vehicle') || deltaScopes.has('vehicle'))) {
@@ -2099,6 +2187,14 @@ export default function App() {
     ).length;
   }, [isPlatformOwner, users, storeRegistrations]);
 
+  const pendingAdjustmentRequestsCount = useMemo(
+    () =>
+      isAdmin
+        ? stockAdjustmentRequests.filter((r) => r.status === 'PENDING').length
+        : 0,
+    [isAdmin, stockAdjustmentRequests]
+  );
+
   // Offline Queue Sync (strictly scoped to caller's activeOrgId)
   const handleSyncNow = useCallback(async () => {
     if (!userProfile || !userProfile.active || !isStoreOperatorRole(userProfile.role)) return;
@@ -2330,10 +2426,72 @@ export default function App() {
 
   const handleJumpOperation = useCallback(
     (op: 'IN' | 'OUT' | 'TRANSFER', partId: string, rackId?: string) => {
+      if (!isAdmin) {
+        setActiveSection('adjustmentRequests');
+        return;
+      }
       setOperationPreset({ operation: op, partId, rackId });
       setActiveSection('operations');
     },
-    []
+    [isAdmin]
+  );
+
+  const handleSubmitAdjustmentRequest = useCallback(
+    async (input: SubmitStockAdjustmentRequestInput) => {
+      if (!userProfile) return;
+      const created = await submitStockAdjustmentRequest(userProfile, input);
+      setStockAdjustmentRequests((prev) =>
+        [created, ...prev.filter((r) => r.id !== created.id)].sort(sortStockAdjustmentRequests)
+      );
+      showToast(
+        language === 'hi'
+          ? 'स्टॉक एडजस्ट अनुरोध Admin approval के लिए भेजा गया।'
+          : 'Stock adjustment request submitted for Admin approval.',
+        'success'
+      );
+      void syncFromD1Ref.current();
+    },
+    [userProfile, language, showToast]
+  );
+
+  const handleApproveAdjustmentRequest = useCallback(
+    async (requestId: string, options?: { approvedQty?: number; adminNote?: string }) => {
+      if (!userProfile) return;
+      const updated = await approveStockAdjustmentRequest(userProfile, requestId, options);
+      setStockAdjustmentRequests((prev) =>
+        prev
+          .map((r) => (r.id === updated.id ? updated : r))
+          .sort(sortStockAdjustmentRequests)
+      );
+      showToast(
+        language === 'hi'
+          ? 'अनुरोध स्वीकृत हुआ और स्टॉक अपडेट हो गया।'
+          : 'Request approved and stock updated.',
+        'success'
+      );
+      void syncFromD1Ref.current();
+    },
+    [userProfile, language, showToast]
+  );
+
+  const handleRejectAdjustmentRequest = useCallback(
+    async (requestId: string, adminNote?: string) => {
+      if (!userProfile) return;
+      const updated = await rejectStockAdjustmentRequest(userProfile, requestId, adminNote);
+      setStockAdjustmentRequests((prev) =>
+        prev
+          .map((r) => (r.id === updated.id ? updated : r))
+          .sort(sortStockAdjustmentRequests)
+      );
+      showToast(
+        language === 'hi'
+          ? 'स्टॉक एडजस्ट अनुरोध अस्वीकार किया गया।'
+          : 'Stock adjustment request rejected.',
+        'info'
+      );
+      void syncFromD1Ref.current();
+    },
+    [userProfile, language, showToast]
   );
 
   // CRUD & Stock operation handlers
@@ -3687,6 +3845,7 @@ export default function App() {
         isOnline={isOnline}
         pendingCount={pendingOps.length}
         pendingApprovalsCount={pendingApprovalsCount}
+        pendingAdjustmentRequestsCount={pendingAdjustmentRequestsCount}
         pendingStoresCount={pendingStoresCount}
         lowStockCount={lowStockCount}
         lowLubricantCount={lubricantStats.lowLevel}
@@ -3991,28 +4150,81 @@ export default function App() {
           </div>
         )}
 
-        {activeSection === 'operations' && (
-          <StockOperationsView
+        {activeSection === 'adjustmentRequests' && (
+          <StockAdjustmentRequestsView
             t={t}
             language={language}
+            currentUser={userProfile}
             parts={parts}
             racks={racks}
             balances={activeBalances}
-            lubricantDrums={lubricantDrums}
-            canOperate={effectiveCanOperate}
+            requests={stockAdjustmentRequests}
             isOnline={isOnline}
-            saving={saving}
-            syncing={syncing}
-            pendingOps={pendingOps}
-            preset={operationPreset}
-            onExecute={handleExecuteStockOperation}
-            onSyncNow={handleSyncNow}
-            onDiscardPending={handleDiscardPending}
-            onOpenLubricantsTab={() => {
-              setInventorySubTab('lubricants');
-              setActiveSection('inventory');
-            }}
+            onSubmitRequest={handleSubmitAdjustmentRequest}
+            onApproveRequest={handleApproveAdjustmentRequest}
+            onRejectRequest={handleRejectAdjustmentRequest}
+            onNavigate={navigateToSection}
           />
+        )}
+
+        {activeSection === 'operations' && (
+          isAdmin ? (
+            <StockOperationsView
+              t={t}
+              language={language}
+              parts={parts}
+              racks={racks}
+              balances={activeBalances}
+              lubricantDrums={lubricantDrums}
+              canOperate={effectiveCanOperate}
+              isOnline={isOnline}
+              saving={saving}
+              syncing={syncing}
+              pendingOps={pendingOps}
+              preset={operationPreset}
+              onExecute={handleExecuteStockOperation}
+              onSyncNow={handleSyncNow}
+              onDiscardPending={handleDiscardPending}
+              onOpenLubricantsTab={() => {
+                setInventorySubTab('lubricants');
+                setActiveSection('inventory');
+              }}
+            />
+          ) : (
+            <div className="rs-surface rounded-xl p-6 sm:p-8 max-w-xl mx-auto text-center space-y-4">
+              <div className="w-12 h-12 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center mx-auto">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-display font-bold text-slate-900 dark:text-slate-100">
+                  {language === 'hi'
+                    ? 'डायरेक्ट स्टॉक ऑपरेशन सिर्फ Admin के लिए है'
+                    : 'Direct Stock Operations Restricted to Admin'}
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-400">
+                  {language === 'hi'
+                    ? 'बिल से माल जोड़ने के लिए Bill Receiving (GRN) इस्तेमाल करें, या फिजिकल स्टॉक जोड़ने के लिए Admin को अनुरोध भेजें।'
+                    : 'Use Bill Receiving (GRN) for incoming invoices, or submit a Stock Adjustment Request for Admin approval.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => navigateToSection('adjustmentRequests')}
+                  className="rs-btn-primary h-10 px-4 rounded-lg text-sm font-semibold"
+                >
+                  {language === 'hi' ? 'एडजस्ट अनुरोध भेजें' : 'Open Adjust Requests'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateToSection('reorderPo')}
+                  className="rs-btn-secondary h-10 px-4 rounded-lg text-sm font-semibold"
+                >
+                  {language === 'hi' ? 'बिल रिसीविंग (GRN)' : 'Bill Receiving (GRN)'}
+                </button>
+              </div>
+            </div>
+          )
         )}
 
         {(activeSection === 'vehicleRegister' || activeSection === 'estimate') && (
@@ -4163,6 +4375,7 @@ export default function App() {
             balances={activeBalances}
             lubricantDrums={lubricantDrums}
             canOperate={effectiveCanOperate}
+            isAdmin={effectiveIsAdmin}
             saving={saving}
             onExecuteStockOperation={async (payload, summaryLabel) => {
               await handleExecuteStockOperation(
@@ -4179,6 +4392,14 @@ export default function App() {
                 },
                 summaryLabel
               );
+            }}
+            onSubmitAdjustmentRequest={async (input) => {
+              if (!userProfile) return;
+              const created = await submitStockAdjustmentRequest(userProfile, input);
+              setStockAdjustmentRequests((prev) =>
+                [created, ...prev.filter((r) => r.id !== created.id)].sort(sortStockAdjustmentRequests)
+              );
+              void syncFromD1Ref.current();
             }}
             onSaveDrum={handleSaveLubricantDrum}
           />
@@ -4216,6 +4437,7 @@ export default function App() {
             balances={activeBalances}
             lubricantDrums={lubricantDrums}
             canOperate={effectiveCanOperate}
+            isAdmin={effectiveIsAdmin}
             saving={saving}
             onApplyReconciliation={handleApplyExcelReconciliation}
             onExcelExported={handleExcelExported}
@@ -4482,6 +4704,10 @@ export default function App() {
           navigateToSection('inventory');
         }}
         onJumpOperation={(op, partId) => {
+          if (!isAdmin) {
+            navigateToSection('adjustmentRequests');
+            return;
+          }
           setOperationPreset({ operation: op, partId });
           navigateToSection('operations');
         }}

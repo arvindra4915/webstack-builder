@@ -44,6 +44,7 @@ interface AuditTaskViewProps {
   balances: StockBalance[];
   lubricantDrums: LubricantDrum[];
   canOperate: boolean;
+  isAdmin?: boolean;
   saving: boolean;
   onExecuteStockOperation: (
     payload: {
@@ -58,6 +59,16 @@ interface AuditTaskViewProps {
     },
     summaryLabel: string
   ) => Promise<void>;
+  onSubmitAdjustmentRequest?: (input: {
+    partNumber: string;
+    description: string;
+    unit?: string;
+    rackId?: string;
+    rackCode: string;
+    requestedQty: number;
+    adjustmentDirection: 'IN' | 'OUT';
+    reason?: string;
+  }) => Promise<void>;
   onSaveDrum: (drum: LubricantDrum, actionLabel?: string) => Promise<void>;
 }
 
@@ -82,8 +93,10 @@ export function AuditTaskView({
   balances,
   lubricantDrums,
   canOperate,
+  isAdmin = true,
   saving,
   onExecuteStockOperation,
+  onSubmitAdjustmentRequest,
   onSaveDrum,
 }: AuditTaskViewProps) {
   const [activeTab, setActiveTab] = useState<'daily' | 'oil'>('daily');
@@ -407,6 +420,41 @@ export function AuditTaskView({
     const updatedBalances = new Map<string, number>();
 
     try {
+      if (!isAdmin) {
+        if (!onSubmitAdjustmentRequest) {
+          setAuditError(
+            language === 'hi'
+              ? 'एडजस्टमेंट के लिए Admin अनुमोदन आवश्यक है।'
+              : 'Admin approval is required for stock adjustments.'
+          );
+          return;
+        }
+        for (const adj of adjustments) {
+          const direction: 'IN' | 'OUT' = adj.quantity >= 0 ? 'IN' : 'OUT';
+          const absQty = Math.abs(adj.quantity);
+          if (absQty <= 0) continue;
+          const partMeta = parts.find((p) => p.id === adj.partId);
+          const rowMeta = auditRows.find((r) => r.balanceId === adj.balanceId);
+          await onSubmitAdjustmentRequest({
+            partNumber: adj.partNumber,
+            description: rowMeta?.partDescription || partMeta?.description || adj.partNumber,
+            unit: partMeta?.unit || 'PCS',
+            rackId: adj.rackId,
+            rackCode: adj.rackCode,
+            requestedQty: absQty,
+            adjustmentDirection: direction,
+            reason: `Physical audit count: ${adj.targetBalance} (was ${adj.targetBalance - adj.quantity})`,
+          });
+          adjustedCount += 1;
+        }
+        setAuditSuccessMsg(
+          language === 'hi'
+            ? `${adjustedCount} ऑडिट बदलाव Admin अनुमोदन के लिए भेजे गए। स्वीकृति के बाद ही स्टॉक बदलेगा।`
+            : `${adjustedCount} audit adjustment(s) submitted for Admin approval. Stock updates after approval.`
+        );
+        return;
+      }
+
       for (const adj of adjustments) {
         await onExecuteStockOperation(
           {
@@ -784,13 +832,16 @@ export function AuditTaskView({
                   </span>
                   <button
                     type="submit"
-                    disabled={saving}
+                    disabled={saving || (!isAdmin && modifiedCount === 0)}
                     className="rs-btn-primary min-h-[40px] px-5 py-2 rounded-md text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
-                      {t('submitAuditBtn')}
-                      {modifiedCount > 0 ? ` (${modifiedCount})` : ''}
+                      {isAdmin
+                        ? `${t('submitAuditBtn')}${modifiedCount > 0 ? ` (${modifiedCount})` : ''}`
+                        : language === 'hi'
+                          ? `एडमिन अनुमोदन के लिए भेजें${modifiedCount > 0 ? ` (${modifiedCount})` : ''}`
+                          : `Submit for Admin Approval${modifiedCount > 0 ? ` (${modifiedCount})` : ''}`}
                     </span>
                   </button>
                 </div>
@@ -892,14 +943,22 @@ export function AuditTaskView({
 
             {canOperate && lubricantDrums.length > 0 && (
               <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="rs-btn-primary min-h-[40px] px-5 py-2 rounded-md text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{t('submitOilAuditBtn')}</span>
-                </button>
+                {isAdmin ? (
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="rs-btn-primary min-h-[40px] px-5 py-2 rounded-md text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{t('submitOilAuditBtn')}</span>
+                  </button>
+                ) : (
+                  <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                    {language === 'hi'
+                      ? 'ऑयल ड्रम बैलेंस एडजस्ट करने के लिए Admin अनुमति आवश्यक है।'
+                      : 'Store Admin permission is required to adjust oil drum balances.'}
+                  </p>
+                )}
               </div>
             )}
           </form>

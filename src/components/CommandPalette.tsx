@@ -82,7 +82,7 @@ export function CommandPalette({
     const navDefs: Array<{ id: NavSection; label: string; icon: typeof Search; kw: string }> = [
       { id: 'dashboard', label: t('navDashboard'), icon: LayoutDashboard, kw: 'home overview' },
       { id: 'inventory', label: t('navInventory'), icon: Package, kw: 'parts catalog stock' },
-      { id: 'operations', label: t('navOperations'), icon: ArrowLeftRight, kw: 'in out transfer adjust' },
+      { id: 'adjustmentRequests', label: t('navAdjustmentRequests'), icon: ClipboardCheck, kw: 'physical request approve adjust stock' },
       { id: 'vehicleRegister', label: t('navVehicleRegister'), icon: Truck, kw: 'job card estimate vehicle' },
       { id: 'reorderPo', label: t('navReorderPo'), icon: ClipboardList, kw: 'po low stock order' },
       { id: 'fsnAgeing', label: t('navFsnAgeing'), icon: Clock, kw: 'dead slow fast ageing' },
@@ -92,6 +92,7 @@ export function CommandPalette({
       { id: 'excel', label: t('navExcel'), icon: FileSpreadsheet, kw: 'import export sheet' },
       ...(admin
         ? [
+            { id: 'operations' as NavSection, label: t('navOperations'), icon: ArrowLeftRight, kw: 'in out transfer adjust' },
             { id: 'users' as NavSection, label: t('navUsers'), icon: Users, kw: 'staff approvals roles' },
             { id: 'backup' as NavSection, label: t('navBackup'), icon: DatabaseBackup, kw: 'restore json backup' },
           ]

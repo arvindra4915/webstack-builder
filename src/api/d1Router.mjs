@@ -32,6 +32,7 @@ import {
 } from './d1RateLimiter.mjs';
 import { verifyFirebaseIdToken } from './firebaseJwt.mjs';
 import {
+  handleApproveStockAdjustmentRequestRpc,
   handleClearAllInventoryRpc,
   handleCreateEstimateRpc,
   handleDeleteEstimateRpc,
@@ -45,6 +46,7 @@ import {
   handleExecuteStockOperationRpc,
   handleMarkEstimateConvertedRpc,
   handleMigrateLubricantDrumsRpc,
+  handleRejectStockAdjustmentRequestRpc,
   handleRestoreBackupRpc,
   handleSaveCompanyProfileRpc,
   handleSaveJobCardDraftRpc,
@@ -54,6 +56,7 @@ import {
   handleSaveRackRpc,
   handleSaveSettingsRpc,
   handleSaveVehicleEntriesRpc,
+  handleSubmitStockAdjustmentRequestRpc,
   handleUpdateDraftEstimateRpc,
   handleUpdateEstimateStatusRpc,
   handleUpdateRackMinStockRpc,
@@ -1430,7 +1433,7 @@ async function handleSync(db, url, token) {
   const deletedIds = {};
 
   const SCOPE_TO_ORG_COLS = {
-    core: ['parts', 'racks', 'stockBalances', 'movements', 'settings', 'lubricantDrums'],
+    core: ['parts', 'racks', 'stockBalances', 'movements', 'settings', 'lubricantDrums', 'stockAdjustmentRequests'],
     vehicle: ['vehicleRegisters', 'jobCardDrafts'],
     estimates: ['estimates'],
     audit: ['auditLogs'],
@@ -1705,6 +1708,9 @@ export async function handleD1ApiRequest(request, db, options = {}) {
         deleteRack: handleDeleteRackRpc,
         updateRackMinStock: handleUpdateRackMinStockRpc,
         executeStockOperation: handleExecuteStockOperationRpc,
+        submitStockAdjustmentRequest: handleSubmitStockAdjustmentRequestRpc,
+        approveStockAdjustmentRequest: handleApproveStockAdjustmentRequestRpc,
+        rejectStockAdjustmentRequest: handleRejectStockAdjustmentRequestRpc,
         applyExcelReconciliation: handleExcelReconciliationRpc,
         saveLubricantDrum: handleSaveLubricantDrumRpc,
         deleteLubricantDrum: handleDeleteLubricantDrumRpc,

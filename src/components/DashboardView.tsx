@@ -1,5 +1,5 @@
 import { useDeferredValue, useMemo, useState } from 'react';
-import { ArrowRight, Camera, ClipboardList, Clock, Search, TrendingUp } from 'lucide-react';
+import { ArrowRight, Camera, ClipboardCheck, ClipboardList, Clock, Search, TrendingUp } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
 import { getIstDateOffsetIso } from '../lib/dateUtils.ts';
 import { buildFsnSummaryMetrics, computePartFsnAgeing } from '../lib/fsnAgeingUtils.ts';
@@ -238,16 +238,26 @@ export function DashboardView({
         <h1 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
           {t('dashboardTitle')}
         </h1>
-        {canOperate && (
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onNavigate('operations')}
-            className="rs-btn-primary h-9 px-3.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+            onClick={() => onNavigate('adjustmentRequests')}
+            className="rs-btn-secondary h-9 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <span>{t('navOperations')}</span>
-            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{language === 'hi' ? 'एडजस्ट अनुरोध' : 'Request Adjust'}</span>
           </button>
-        )}
+          {canOperate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('reorderPo')}
+              className="rs-btn-primary h-9 px-3.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <span>{language === 'hi' ? 'बिल रिसीविंग / PO' : 'Receive PO / Bill'}</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Single-elevation 4-column KPI Strip */}

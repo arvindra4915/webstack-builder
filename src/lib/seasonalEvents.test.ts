@@ -37,7 +37,8 @@ test('Republic Day activates only on Jan 26 IST and vanishes on Jan 27 IST', () 
   const jan26 = getActiveSeasonalEvent(new Date('2027-01-25T18:30:01Z'));
   assert.ok(jan26);
   assert.equal(jan26.id, 'republic_day');
-  assert.equal(jan26.style, 'tricolor');
+  assert.equal(jan26.posterTone, 'light');
+  assert.equal(jan26.titleHi, 'गणतंत्र दिवस की शुभकामनाएं');
   assert.equal(getActiveSeasonalEvent(new Date('2027-01-26T18:30:01Z')), null);
 });
 

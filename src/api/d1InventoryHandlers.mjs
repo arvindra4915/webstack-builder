@@ -779,6 +779,18 @@ export async function handleSavePartRpc(db, actor, input) {
     const existingPart = await getRecord(db, 'parts', partId);
     if (existingPart) assertOrgOwnership(existingPart, orgId, 'Part');
 
+    // Non-admins may only add opening stock for a brand-new part (e.g., GRN bill receiving).
+    // Adjusting existing stock or deducting stock requires Admin approval via Stock Adjustment Request.
+    if (!isAdminRole(actor.role) && openingQty > 0) {
+      if (stockAdjustDirection === 'OUT' || existingPart) {
+        throw new ApiRuleError(
+          403,
+          'ADMIN_REQUIRED',
+          'Direct stock adjustment requires Admin approval. Please submit a Stock Adjustment Request.'
+        );
+      }
+    }
+
     const existingPartBalances = await listRecordsByWorkspace(db, 'stockBalances', orgId, 'AND key_a = ?', [partId]);
     let targetBalId = '';
     let existingRack = null;
@@ -1042,8 +1054,12 @@ export async function handleSavePartRpc(db, actor, input) {
 }
 
 export async function handleDeleteStockBalanceRpc(db, actor, input) {
-  if (!isStoreOperatorRole(actor.role)) {
-    throw new ApiRuleError(403, 'INVALID_INPUT', 'Store Admin or Store Manager permission required to delete stock entries.');
+  if (!isAdminRole(actor.role)) {
+    throw new ApiRuleError(
+      403,
+      'ADMIN_REQUIRED',
+      'Only Store Admin can delete or zero out stock entries directly.'
+    );
   }
   const orgId = resolveActorOrgId(actor);
   const balanceId = String(input.balanceId ?? '').trim();
@@ -1453,6 +1469,13 @@ export async function handleExecuteStockOperationRpc(db, actor, payload) {
       throw new ApiRuleError(400, 'INVALID_INPUT', 'Quantity must be positive.');
     }
   } else if (operation === 'ADJUSTMENT') {
+    if (!isAdminRole(actor.role)) {
+      throw new ApiRuleError(
+        403,
+        'ADMIN_REQUIRED',
+        'Direct stock adjustment requires Admin approval. Please submit a Stock Adjustment Request.'
+      );
+    }
     if (payload.targetBalance === undefined || Number(payload.targetBalance) < 0) {
       throw new ApiRuleError(400, 'INVALID_INPUT', 'Target balance must be zero or greater.');
     }
@@ -1889,8 +1912,12 @@ export async function handleExecuteStockOperationRpc(db, actor, payload) {
 }
 
 export async function handleExcelReconciliationRpc(db, actor, input) {
-  if (!isStoreOperatorRole(actor.role)) {
-    throw new ApiRuleError(403, 'INVALID_INPUT', 'Store Operator permission required.');
+  if (!isAdminRole(actor.role)) {
+    throw new ApiRuleError(
+      403,
+      'ADMIN_REQUIRED',
+      'Only Store Admin can apply bulk Excel stock adjustments.'
+    );
   }
   const items = Array.isArray(input.items) ? input.items : [];
   const actionable = items.filter((it) => it && it.action !== 'invalid' && it.action !== 'unchanged');
@@ -4755,4 +4782,349 @@ export async function handleWriteAuditLogRpc(db, actor, input) {
     buildBumpOrgRevStmt(orgId, rev, nowIso)(db),
   ]);
   return { ok: true, rev };
+}
+
+// ============================================================================
+// Physical Stock Adjustment Request & Admin Approval Workflow
+// ============================================================================
+
+export async function handleSubmitStockAdjustmentRequestRpc(db, actor, input) {
+  const orgId = resolveActorOrgId(actor);
+  const partNumber = sanitizePartNumber(input.partNumber ?? '');
+  const description = sanitizeText(input.description ?? '', { maxLength: 300 });
+  const rackCode = sanitizeRackCode(input.rackCode ?? '');
+  const unit = sanitizeText(input.unit ?? 'PCS', { maxLength: 30 }) || 'PCS';
+  const reason = sanitizeText(input.reason ?? '', { maxLength: 300 });
+  const adjustmentDirection = String(input.adjustmentDirection ?? 'IN').toUpperCase() === 'OUT' ? 'OUT' : 'IN';
+  const requestedQty = roundStockQty(Number(input.requestedQty));
+
+  if (!partNumber) {
+    throw new ApiRuleError(400, 'INVALID_INPUT', 'Part Number is required.');
+  }
+  if (!rackCode) {
+    throw new ApiRuleError(400, 'INVALID_INPUT', 'Rack / Location code is required.');
+  }
+  if (!Number.isFinite(requestedQty) || requestedQty <= 0 || requestedQty > 100_000_000) {
+    throw new ApiRuleError(400, 'INVALID_INPUT', 'Requested quantity must be greater than 0.');
+  }
+
+  return runWithOptimisticRetry(async () => {
+    const nowIso = new Date().toISOString();
+    const partRow = await db
+      .prepare('SELECT id, data_json FROM d1_records WHERE col = ? AND workspace_id = ? AND key_a = ? AND deleted = 0 LIMIT 1')
+      .bind('parts', orgId, partNumber)
+      .first();
+
+    let resolvedPartId = '';
+    let resolvedDescription = description;
+    let resolvedUnit = unit;
+    let requestType = 'NEW_PART_STOCK';
+
+    if (partRow && partRow.id) {
+      resolvedPartId = String(partRow.id);
+      requestType = 'ADD_STOCK';
+      try {
+        const parsedPart = JSON.parse(partRow.data_json);
+        if (!resolvedDescription) {
+          resolvedDescription = sanitizeText(parsedPart.description ?? partNumber, { maxLength: 300 });
+        }
+        resolvedUnit = sanitizeText(parsedPart.unit ?? unit, { maxLength: 30 }) || 'PCS';
+      } catch {
+        if (!resolvedDescription) resolvedDescription = partNumber;
+      }
+    }
+
+    if (!resolvedDescription) {
+      throw new ApiRuleError(400, 'INVALID_INPUT', 'Description is required for a new part request.');
+    }
+
+    let resolvedRackId = String(input.rackId ?? '').trim();
+    const rackRow = await db
+      .prepare('SELECT id FROM d1_records WHERE col = ? AND workspace_id = ? AND key_a = ? AND deleted = 0 LIMIT 1')
+      .bind('racks', orgId, rackCode)
+      .first();
+    if (rackRow?.id) {
+      resolvedRackId = String(rackRow.id);
+    }
+
+    // Server-derived current system balance so client cannot spoof it
+    let currentSystemQty = 0;
+    if (resolvedPartId && resolvedRackId) {
+      const balRec = await getRecord(db, 'stockBalances', makeBalanceId(resolvedPartId, resolvedRackId));
+      if (balRec) {
+        currentSystemQty = Math.max(0, roundStockQty(Number(balRec.data.currentBalance) || 0));
+      }
+    }
+
+    const reqId = `adjreq_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const rev = (await getOrgRev(db, orgId)) + 1;
+    const requestedByName = sanitizeText(actor.displayName || actor.email || 'User', { maxLength: 120 }) || 'User';
+    const docData = {
+      id: reqId,
+      workspaceId: orgId,
+      organizationId: orgId,
+      requestType,
+      adjustmentDirection,
+      ...(resolvedPartId ? { partId: resolvedPartId } : {}),
+      partNumber,
+      description: resolvedDescription,
+      unit: resolvedUnit,
+      ...(resolvedRackId ? { rackId: resolvedRackId } : {}),
+      rackCode,
+      requestedQty,
+      currentSystemQty,
+      reason: reason || 'Physical stock adjustment request',
+      status: 'PENDING',
+      requestedByUid: actor.uid,
+      requestedByName,
+      requestedByRole: actor.role,
+      reviewedByUid: '',
+      reviewedByName: '',
+      reviewedAt: null,
+      adminNote: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    await db.batch([
+      buildUpsertRecordStmt(db, {
+        col: 'stockAdjustmentRequests',
+        id: reqId,
+        workspaceId: orgId,
+        ownerUid: actor.uid,
+        keyA: partNumber,
+        keyB: rackCode,
+        status: 'PENDING',
+        active: 1,
+        rev,
+        data: docData,
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+      }),
+      buildAuditLogStmt(db, {
+        actor,
+        orgId,
+        action: 'STOCK_ADJUST_REQUESTED',
+        entityType: 'STOCK_ADJUST_REQ',
+        entityId: reqId,
+        summary: `${requestedByName} requested ${adjustmentDirection === 'OUT' ? '-' : '+'}${requestedQty} ${resolvedUnit} for ${partNumber} (${rackCode})`,
+        rev,
+        nowIso,
+      }),
+      buildBumpOrgRevStmt(orgId, rev, nowIso)(db),
+    ]);
+
+    return { ok: true, id: reqId, request: docData, rev };
+  });
+}
+
+export async function handleApproveStockAdjustmentRequestRpc(db, actor, input) {
+  if (!isAdminRole(actor.role)) {
+    throw new ApiRuleError(403, 'ADMIN_REQUIRED', 'Only Store Admin can approve stock adjustment requests.');
+  }
+  const orgId = resolveActorOrgId(actor);
+  const requestId = String(input.requestId ?? '').trim();
+  const adminNote = sanitizeText(input.adminNote ?? '', { maxLength: 300 });
+  if (!requestId) {
+    throw new ApiRuleError(400, 'INVALID_INPUT', 'Request ID is required.');
+  }
+
+  const reqRec = await getRecord(db, 'stockAdjustmentRequests', requestId);
+  if (!reqRec) {
+    throw new ApiRuleError(404, 'NOT_FOUND', 'Adjustment request not found.');
+  }
+  assertOrgOwnership(reqRec, orgId, 'Adjustment request');
+  if (reqRec.data.status !== 'PENDING') {
+    throw new ApiRuleError(409, 'ALREADY_REVIEWED', `This request is already ${reqRec.data.status}.`);
+  }
+
+  const reqData = reqRec.data;
+  const approvedQtyRaw =
+    input.approvedQty !== undefined && input.approvedQty !== '' && input.approvedQty !== null
+      ? Number(input.approvedQty)
+      : Number(reqData.requestedQty);
+  const approvedQty = roundStockQty(approvedQtyRaw);
+  if (!Number.isFinite(approvedQty) || approvedQty <= 0 || approvedQty > 100_000_000) {
+    throw new ApiRuleError(400, 'INVALID_INPUT', 'Approved quantity must be greater than 0.');
+  }
+
+  const idempotencyKey = `adjapp_${requestId}`.slice(0, 100);
+  const reviewerName = sanitizeText(actor.displayName || actor.email || 'Admin', { maxLength: 120 }) || 'Admin';
+  const remarkParts = [
+    `Approved Physical Adj`,
+    `Req by ${reqData.requestedByName || 'Staff'}`,
+    reqData.reason ? `Reason: ${reqData.reason}` : '',
+    adminNote ? `Admin: ${adminNote}` : '',
+  ].filter(Boolean);
+  const combinedRemark = remarkParts.join(' · ').slice(0, 300);
+
+  // Check if part currently exists in catalog
+  const existingPartRow = reqData.partId
+    ? await getRecord(db, 'parts', reqData.partId)
+    : null;
+  const partLookupRow = existingPartRow
+    ? { id: existingPartRow.row.id }
+    : await db
+        .prepare('SELECT id FROM d1_records WHERE col = ? AND workspace_id = ? AND key_a = ? AND deleted = 0 LIMIT 1')
+        .bind('parts', orgId, sanitizePartNumber(reqData.partNumber))
+        .first();
+
+  const adjustmentDirection =
+    String(reqData.adjustmentDirection ?? 'IN').toUpperCase() === 'OUT' ? 'OUT' : 'IN';
+
+  if (adjustmentDirection === 'OUT') {
+    if (!partLookupRow?.id) {
+      throw new ApiRuleError(
+        400,
+        'INVALID_INPUT',
+        'Cannot deduct stock for a part that does not exist in inventory.'
+      );
+    }
+    await handleExecuteStockOperationRpc(db, actor, {
+      idempotencyKey,
+      operation: 'OUT',
+      partId: String(partLookupRow.id),
+      rackId: reqData.rackId || undefined,
+      rackCode: reqData.rackCode,
+      quantity: approvedQty,
+      referenceNo: requestId.slice(0, 24),
+      remarks: combinedRemark,
+    });
+  } else if (partLookupRow?.id) {
+    await handleExecuteStockOperationRpc(db, actor, {
+      idempotencyKey,
+      operation: 'IN',
+      partId: String(partLookupRow.id),
+      rackId: reqData.rackId || undefined,
+      rackCode: reqData.rackCode,
+      quantity: approvedQty,
+      referenceNo: requestId.slice(0, 24),
+      remarks: combinedRemark,
+    });
+  } else {
+    await handleSavePartRpc(db, actor, {
+      partNumber: reqData.partNumber,
+      description: reqData.description || reqData.partNumber,
+      barcode: '',
+      category: '',
+      unit: reqData.unit || 'PCS',
+      partMinStock: 1,
+      rackCode: reqData.rackCode,
+      openingQuantity: approvedQty,
+      idempotencyKey,
+    });
+  }
+
+  return runWithOptimisticRetry(async () => {
+    const freshRec = await getRecord(db, 'stockAdjustmentRequests', requestId);
+    if (!freshRec) return { ok: true, id: requestId };
+    const nowIso = new Date().toISOString();
+    const rev = (await getOrgRev(db, orgId)) + 1;
+    const updatedData = {
+      ...freshRec.data,
+      status: 'APPROVED',
+      approvedQty,
+      reviewedByUid: actor.uid,
+      reviewedByName: reviewerName,
+      reviewedAt: nowIso,
+      adminNote,
+      updatedAt: nowIso,
+    };
+
+    await db.batch([
+      buildUpsertRecordStmt(db, {
+        col: 'stockAdjustmentRequests',
+        id: requestId,
+        workspaceId: orgId,
+        ownerUid: freshRec.row.owner_uid || freshRec.data.requestedByUid || actor.uid,
+        keyA: freshRec.data.partNumber,
+        keyB: freshRec.data.rackCode,
+        status: 'APPROVED',
+        active: 1,
+        rev,
+        data: updatedData,
+        createdAtIso: freshRec.row.created_at_iso || freshRec.data.createdAt || nowIso,
+        updatedAtIso: nowIso,
+      }),
+      buildAuditLogStmt(db, {
+        actor,
+        orgId,
+        action: 'STOCK_ADJUST_APPROVED',
+        entityType: 'STOCK_ADJUST_REQ',
+        entityId: requestId,
+        summary: `Approved ${adjustmentDirection === 'OUT' ? '-' : '+'}${approvedQty} ${freshRec.data.unit || 'PCS'} for ${freshRec.data.partNumber} (${freshRec.data.rackCode})`,
+        rev,
+        nowIso,
+      }),
+      buildBumpOrgRevStmt(orgId, rev, nowIso)(db),
+    ]);
+
+    return { ok: true, id: requestId, request: updatedData, rev };
+  });
+}
+
+export async function handleRejectStockAdjustmentRequestRpc(db, actor, input) {
+  if (!isAdminRole(actor.role)) {
+    throw new ApiRuleError(403, 'ADMIN_REQUIRED', 'Only Store Admin can reject stock adjustment requests.');
+  }
+  const orgId = resolveActorOrgId(actor);
+  const requestId = String(input.requestId ?? '').trim();
+  const adminNote = sanitizeText(input.adminNote ?? '', { maxLength: 300 });
+  if (!requestId) {
+    throw new ApiRuleError(400, 'INVALID_INPUT', 'Request ID is required.');
+  }
+
+  return runWithOptimisticRetry(async () => {
+    const reqRec = await getRecord(db, 'stockAdjustmentRequests', requestId);
+    if (!reqRec) {
+      throw new ApiRuleError(404, 'NOT_FOUND', 'Adjustment request not found.');
+    }
+    assertOrgOwnership(reqRec, orgId, 'Adjustment request');
+    if (reqRec.data.status !== 'PENDING') {
+      throw new ApiRuleError(409, 'ALREADY_REVIEWED', `This request is already ${reqRec.data.status}.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const rev = (await getOrgRev(db, orgId)) + 1;
+    const reviewerName = sanitizeText(actor.displayName || actor.email || 'Admin', { maxLength: 120 }) || 'Admin';
+    const updatedData = {
+      ...reqRec.data,
+      status: 'REJECTED',
+      reviewedByUid: actor.uid,
+      reviewedByName: reviewerName,
+      reviewedAt: nowIso,
+      adminNote,
+      updatedAt: nowIso,
+    };
+
+    await db.batch([
+      buildUpsertRecordStmt(db, {
+        col: 'stockAdjustmentRequests',
+        id: requestId,
+        workspaceId: orgId,
+        ownerUid: reqRec.row.owner_uid || reqRec.data.requestedByUid || actor.uid,
+        keyA: reqRec.data.partNumber,
+        keyB: reqRec.data.rackCode,
+        status: 'REJECTED',
+        active: 1,
+        rev,
+        data: updatedData,
+        createdAtIso: reqRec.row.created_at_iso || reqRec.data.createdAt || nowIso,
+        updatedAtIso: nowIso,
+      }),
+      buildAuditLogStmt(db, {
+        actor,
+        orgId,
+        action: 'STOCK_ADJUST_REJECTED',
+        entityType: 'STOCK_ADJUST_REQ',
+        entityId: requestId,
+        summary: `Rejected adjustment request for ${reqRec.data.partNumber} (${reqRec.data.rackCode})${adminNote ? `: ${adminNote}` : ''}`,
+        rev,
+        nowIso,
+      }),
+      buildBumpOrgRevStmt(orgId, rev, nowIso)(db),
+    ]);
+
+    return { ok: true, id: requestId, request: updatedData, rev };
+  });
 }

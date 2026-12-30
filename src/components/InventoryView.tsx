@@ -671,6 +671,7 @@ export function InventoryView({
       return;
     }
 
+    const allowDirectStockEdit = isAdmin || !targetPartForStock;
     try {
       await onSavePart({
         id: editingPart?.id ?? matchedExistingPart?.id,
@@ -688,8 +689,10 @@ export function InventoryView({
         compatibleModels,
         rackId: hasTargetRack && resolvedRack?.rackId ? resolvedRack.rackId : undefined,
         rackCode: hasTargetRack ? resolvedRack?.rackCode : undefined,
-        openingQuantity: hasTargetRack ? Math.max(0, qtyNum || 0) : undefined,
-        stockAdjustDirection: hasTargetRack ? effectiveAdjustDir : undefined,
+        openingQuantity:
+          hasTargetRack && allowDirectStockEdit ? Math.max(0, qtyNum || 0) : undefined,
+        stockAdjustDirection:
+          hasTargetRack && allowDirectStockEdit ? effectiveAdjustDir : undefined,
         rackMinStock: hasTargetRack ? Math.max(0, Number(rackMinStock) || 0) : undefined,
         idempotencyKey: submitKey,
       });
@@ -1094,7 +1097,7 @@ export function InventoryView({
                                   <span className={`font-bold tabular-nums ${statusColor(rackSt)}`}>
                                     {b.currentBalance} {part.unit}
                                   </span>
-                                  {canOperate && (
+                                  {isAdmin && (
                                     <div className="flex items-center gap-0.5 ml-1 pl-1 border-l border-slate-300 dark:border-slate-700">
                                       <button
                                         type="button"
@@ -1310,15 +1313,17 @@ export function InventoryView({
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => onDeleteBalance(b)}
-                                aria-label={`${t('deleteStockEntry')} ${b.partNumber} ${b.rackCode}`}
-                                title={t('deleteStockEntry')}
-                                className="min-h-[32px] min-w-[32px] rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/40 transition-colors"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteBalance(b)}
+                                  aria-label={`${t('deleteStockEntry')} ${b.partNumber} ${b.rackCode}`}
+                                  title={t('deleteStockEntry')}
+                                  className="min-h-[32px] min-w-[32px] rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/40 transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         )}
@@ -1654,7 +1659,8 @@ export function InventoryView({
                 const hasRackSelected = Boolean(selectedRackId || rackText.trim());
                 const currentRackQty = selectedRackBalance?.currentBalance ?? 0;
                 const parsedQty = Math.max(0, Number(openingQuantity) || 0);
-                const canDeduct = Boolean(targetPartForStock && currentRackQty > 0);
+                const canDirectAdjustStock = isAdmin || !targetPartForStock;
+                const canDeduct = Boolean(isAdmin && targetPartForStock && currentRackQty > 0);
                 const effectiveDir: 'IN' | 'OUT' =
                   canDeduct && stockAdjustDirection === 'OUT' ? 'OUT' : 'IN';
                 const projectedQty =
@@ -1761,7 +1767,13 @@ export function InventoryView({
                             ? t('adjustQuantityLabel')
                             : t('openingQuantity')}
                         </label>
-                        {targetPartForStock ? (
+                        {!canDirectAdjustStock ? (
+                          <div className="min-h-[42px] px-3 py-2 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 text-[11px] font-medium text-amber-800 dark:text-amber-200 flex items-center">
+                            {language === 'hi'
+                              ? 'एडजस्ट करने के लिए Admin अनुमोदन अनुरोध भेजें'
+                              : 'Requires Admin approval request'}
+                          </div>
+                        ) : targetPartForStock ? (
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"

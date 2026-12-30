@@ -641,6 +641,7 @@ export function RacksView({
       return;
     }
 
+    const allowDirectStockEdit = isAdmin || !activeTargetPart;
     try {
       await onSavePart({
         id: editingPart?.id ?? matchedExistingPart?.id,
@@ -658,8 +659,8 @@ export function RacksView({
         compatibleModels,
         rackId: targetRack.id,
         rackCode: targetRack.code,
-        openingQuantity: Math.max(0, qtyNum || 0),
-        stockAdjustDirection: effectiveDir,
+        openingQuantity: allowDirectStockEdit ? Math.max(0, qtyNum || 0) : undefined,
+        stockAdjustDirection: allowDirectStockEdit ? effectiveDir : undefined,
         rackMinStock: Math.max(0, Number(rackMinStock) || 0),
         idempotencyKey: submitKey,
       });
@@ -1428,15 +1429,17 @@ export function RacksView({
                                   <Pencil className="w-3.5 h-3.5" />
                                   <span className="hidden sm:inline">{t('edit')}</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteBalance(b)}
-                                  aria-label={`${t('rackDeleteFromRackBtn')} ${b.partNumber}`}
-                                  title={t('rackDeleteFromRackBtn')}
-                                  className="min-h-[32px] min-w-[32px] rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/40 transition-colors"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteBalance(b)}
+                                    aria-label={`${t('rackDeleteFromRackBtn')} ${b.partNumber}`}
+                                    title={t('rackDeleteFromRackBtn')}
+                                    className="min-h-[32px] min-w-[32px] rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/40 transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
                             </td>
                           )}
@@ -1850,7 +1853,8 @@ export function RacksView({
               {(() => {
                 const currentQty = currentTargetRackBalance?.currentBalance ?? 0;
                 const parsedQty = Math.max(0, Number(openingQuantity) || 0);
-                const canDeduct = Boolean(activeTargetPart && currentQty > 0);
+                const canDirectAdjustStock = isAdmin || !activeTargetPart;
+                const canDeduct = Boolean(isAdmin && activeTargetPart && currentQty > 0);
                 const effectiveDir: 'IN' | 'OUT' =
                   canDeduct && stockAdjustDirection === 'OUT' ? 'OUT' : 'IN';
                 const projectedQty =
@@ -1916,6 +1920,13 @@ export function RacksView({
                             ? t('adjustQuantityLabel')
                             : t('openingQuantity')}
                         </label>
+                        {!canDirectAdjustStock ? (
+                          <div className="min-h-[42px] px-3 py-2 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 text-[11px] font-medium text-amber-800 dark:text-amber-200 flex items-center">
+                            {language === 'hi'
+                              ? 'एडजस्ट करने के लिए Admin अनुमोदन अनुरोध भेजें'
+                              : 'Requires Admin approval request'}
+                          </div>
+                        ) : (
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
@@ -1971,6 +1982,7 @@ export function RacksView({
                             <Plus className="w-4 h-4" />
                           </button>
                         </div>
+                        )}
                       </div>
 
                       <div>

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Ban,
   Building2,
@@ -24,6 +24,12 @@ import type {
   StoreRegistrationRequest,
   ThemeMode,
 } from '../types/rackstock.ts';
+import {
+  getActiveSeasonalEvent,
+  getMsUntilNextIstMidnight,
+} from '../lib/seasonalEvents.ts';
+import type { ActiveSeasonalEvent } from '../lib/seasonalEvents.ts';
+import { SEASONAL_POSTER_IMAGES } from '../lib/seasonalPosters.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 export interface RegisterStorePayload {
@@ -102,6 +108,33 @@ export function AuthScreen({
       return true;
     }
   });
+  const [activeEvent, setActiveEvent] = useState<ActiveSeasonalEvent | null>(() =>
+    getActiveSeasonalEvent()
+  );
+
+  useEffect(() => {
+    let timerId: number | undefined;
+
+    const refreshEvent = () => {
+      setActiveEvent(getActiveSeasonalEvent());
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      timerId = window.setTimeout(refreshEvent, getMsUntilNextIstMidnight());
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshEvent();
+      }
+    };
+
+    timerId = window.setTimeout(refreshEvent, getMsUntilNextIstMidnight());
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
 
   const handleForgotPasswordClick = async () => {
     if (!onForgotPassword || resetBusy) return;
@@ -179,15 +212,47 @@ export function AuthScreen({
     storeSuspended ||
     deactivated;
 
+  const isDarkPoster = activeEvent?.posterTone === 'dark';
+  const activePosterUrl = activeEvent ? SEASONAL_POSTER_IMAGES[activeEvent.id] : null;
+
   return (
-    <div className="min-h-screen flex flex-col justify-between rs-auth-bg rs-blueprint-bg text-slate-900 dark:text-slate-100">
+    <div
+      className={`relative min-h-screen flex flex-col justify-between overflow-x-hidden ${
+        activeEvent
+          ? isDarkPoster
+            ? 'bg-slate-950 text-white'
+            : 'bg-white text-slate-900'
+          : 'rs-auth-bg rs-blueprint-bg text-slate-900 dark:text-slate-100'
+      }`}
+    >
+      {activeEvent && activePosterUrl && (
+        <>
+          <img
+            src={activePosterUrl}
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none select-none fixed inset-0 w-full h-full object-cover object-center z-0"
+          />
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none fixed inset-0 z-0 ${
+              isDarkPoster ? 'bg-slate-950/20' : 'bg-white/15'
+            }`}
+          />
+        </>
+      )}
+
       {/* Top Utility Bar */}
-      <header className="w-full max-w-5xl mx-auto px-5 py-4 flex items-center justify-between gap-4">
+      <header className="relative z-10 w-full max-w-5xl mx-auto px-5 py-4 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-lg rs-btn-primary text-white flex items-center justify-center shrink-0">
             <Layers className="w-4 h-4" aria-hidden="true" />
           </div>
-          <span className="font-display text-lg font-bold tracking-tight whitespace-nowrap">
+          <span
+            className={`font-display text-lg font-bold tracking-tight whitespace-nowrap ${
+              isDarkPoster ? 'text-white drop-shadow-[0_1px_8px_rgba(0,0,0,0.65)]' : ''
+            }`}
+          >
             {t('appName')}
           </span>
         </div>
@@ -259,11 +324,36 @@ export function AuthScreen({
       </header>
 
       {/* Main Centered Panel */}
-      <main className="flex-1 flex items-center justify-center px-5 py-8">
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center gap-5 px-5 py-6 sm:py-8">
+        {activeEvent && (
+          <div className="text-center max-w-xl px-2 space-y-1">
+            <p
+              className={`text-[11px] font-semibold uppercase tracking-[0.22em] ${
+                isDarkPoster
+                  ? 'text-amber-300/95 drop-shadow-[0_1px_6px_rgba(0,0,0,0.75)]'
+                  : 'text-slate-700'
+              }`}
+            >
+              {language === 'hi' ? activeEvent.kickerHi : activeEvent.kickerEn}
+            </p>
+            <h2
+              className={`font-display text-3xl sm:text-4xl font-bold tracking-tight text-balance ${
+                isDarkPoster
+                  ? 'text-amber-50 drop-shadow-[0_2px_16px_rgba(0,0,0,0.7)]'
+                  : 'text-slate-900 drop-shadow-[0_1px_8px_rgba(255,255,255,0.85)]'
+              }`}
+            >
+              {language === 'hi' ? activeEvent.titleHi : activeEvent.title}
+            </h2>
+          </div>
+        )}
+
         <div
           className={`w-full ${
             mode === 'registerStore' && !isStatusGate ? 'max-w-lg' : 'max-w-md'
-          } rs-surface rounded-xl p-6 sm:p-8 space-y-6`}
+          } rs-surface text-slate-900 dark:text-slate-100 rounded-xl p-6 sm:p-8 space-y-6 ${
+            activeEvent ? 'shadow-2xl' : ''
+          }`}
         >
           {approvalStatus === 'pending' ? (
             <div className="space-y-4 text-center">
@@ -643,7 +733,15 @@ export function AuthScreen({
         </div>
       </main>
 
-      <footer className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+      <footer
+        className={`relative z-10 py-4 text-center text-xs ${
+          activeEvent
+            ? isDarkPoster
+              ? 'text-slate-200/90 drop-shadow-[0_1px_6px_rgba(0,0,0,0.75)]'
+              : 'text-slate-700 font-medium drop-shadow-[0_1px_6px_rgba(255,255,255,0.85)]'
+            : 'text-slate-500 dark:text-slate-400'
+        }`}
+      >
         {t('appName')} · {t('appSubtitle')}
       </footer>
     </div>

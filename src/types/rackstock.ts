@@ -27,6 +27,7 @@ export type NavSection =
   | 'inventory'
   | 'racks'
   | 'operations'
+  | 'adjustmentRequests'
   | 'vehicleRegister'
   | 'estimate'
   | 'reorderPo'
@@ -859,3 +860,32 @@ export interface FsnSummaryMetrics {
   totalBlockedValue: number;
 }
 
+export type StockAdjustmentRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface StockAdjustmentRequest {
+  id: string;
+  workspaceId: string;
+  organizationId: string;
+  requestType: 'ADD_STOCK' | 'NEW_PART_STOCK';
+  adjustmentDirection?: 'IN' | 'OUT';
+  partId?: string;
+  partNumber: string;
+  description: string;
+  unit: string;
+  rackId?: string;
+  rackCode: string;
+  requestedQty: number;
+  approvedQty?: number;
+  currentSystemQty: number;
+  reason: string;
+  status: StockAdjustmentRequestStatus;
+  requestedByUid: string;
+  requestedByName: string;
+  requestedByRole: UserRole;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  reviewedAt?: string | null;
+  adminNote?: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}

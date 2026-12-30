@@ -10,6 +10,7 @@ import type {
   Part,
   Rack,
   StockBalance,
+  StockAdjustmentRequest,
   StockOperationPayload,
   StockStatus,
   ThemeMode,
@@ -1097,3 +1098,89 @@ export async function clearAllInventoryData(actor: UserProfile): Promise<void> {
   resolveActorOrgId(actor);
   await d1Rpc('clearAllInventory', {});
 }
+
+export interface SubmitStockAdjustmentRequestInput {
+  partNumber: string;
+  description: string;
+  unit?: string;
+  rackId?: string;
+  rackCode: string;
+  requestedQty: number;
+  adjustmentDirection?: 'IN' | 'OUT';
+  reason?: string;
+}
+
+export async function submitStockAdjustmentRequest(
+  actor: UserProfile,
+  input: SubmitStockAdjustmentRequestInput
+): Promise<StockAdjustmentRequest> {
+  resolveActorOrgId(actor);
+  const partNumber = sanitizePartNumber(input.partNumber);
+  const rackCode = sanitizeRackCode(input.rackCode);
+  const requestedQty = Number(input.requestedQty);
+  const adjustmentDirection: 'IN' | 'OUT' =
+    input.adjustmentDirection === 'OUT' ? 'OUT' : 'IN';
+  if (!partNumber) {
+    throw new BusinessRuleError('INVALID_INPUT', 'Part Number is required.');
+  }
+  if (!rackCode) {
+    throw new BusinessRuleError('INVALID_INPUT', 'Rack / Location is required.');
+  }
+  if (!Number.isFinite(requestedQty) || requestedQty <= 0) {
+    throw new BusinessRuleError('INVALID_INPUT', 'Requested quantity must be greater than 0.');
+  }
+  const res = await d1Rpc<{ ok: boolean; id: string; request: StockAdjustmentRequest }>(
+    'submitStockAdjustmentRequest',
+    {
+      partNumber,
+      description: sanitizeTextInput(input.description, { maxLength: 300 }),
+      unit: sanitizeTextInput(input.unit ?? 'PCS', { maxLength: 30 }) || 'PCS',
+      rackId: input.rackId ? String(input.rackId).trim() : '',
+      rackCode,
+      requestedQty,
+      adjustmentDirection,
+      reason: sanitizeTextInput(input.reason ?? '', { maxLength: 300 }),
+    }
+  );
+  return res.request;
+}
+
+export async function approveStockAdjustmentRequest(
+  actor: UserProfile,
+  requestId: string,
+  options?: { approvedQty?: number; adminNote?: string }
+): Promise<StockAdjustmentRequest> {
+  if (!isAdminRole(actor.role)) {
+    throw new BusinessRuleError('INVALID_INPUT', 'Store Admin permission required.');
+  }
+  resolveActorOrgId(actor);
+  const res = await d1Rpc<{ ok: boolean; id: string; request: StockAdjustmentRequest }>(
+    'approveStockAdjustmentRequest',
+    {
+      requestId,
+      approvedQty: options?.approvedQty,
+      adminNote: options?.adminNote ? sanitizeTextInput(options.adminNote, { maxLength: 300 }) : '',
+    }
+  );
+  return res.request;
+}
+
+export async function rejectStockAdjustmentRequest(
+  actor: UserProfile,
+  requestId: string,
+  adminNote?: string
+): Promise<StockAdjustmentRequest> {
+  if (!isAdminRole(actor.role)) {
+    throw new BusinessRuleError('INVALID_INPUT', 'Store Admin permission required.');
+  }
+  resolveActorOrgId(actor);
+  const res = await d1Rpc<{ ok: boolean; id: string; request: StockAdjustmentRequest }>(
+    'rejectStockAdjustmentRequest',
+    {
+      requestId,
+      adminNote: adminNote ? sanitizeTextInput(adminNote, { maxLength: 300 }) : '',
+    }
+  );
+  return res.request;
+}
+
