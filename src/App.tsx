@@ -766,15 +766,6 @@ function readInitialSection(): NavSection {
 
 const ACTIVE_SESSION_UID_KEY = 'rackstock_active_session_uid';
 
-function readActiveSessionUid(): string {
-  if (typeof window === 'undefined') return '';
-  try {
-    return window.localStorage.getItem(ACTIVE_SESSION_UID_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
 function writeActiveSessionUid(uid: string): void {
   if (typeof window === 'undefined') return;
   try {
@@ -788,15 +779,6 @@ function writeActiveSessionUid(uid: string): void {
   }
 }
 
-function shouldAutoUnlockSession(uid: string): boolean {
-  if (!uid || typeof window === 'undefined') return false;
-  try {
-    return readActiveSessionUid() === uid;
-  } catch {
-    return false;
-  }
-}
-
 export default function App() {
   const isOnline = useOnlineStatus();
 
@@ -805,14 +787,12 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const t = useMemo(() => createTranslator(language), [language]);
 
-  // Auth state (persisted per active UID in localStorage so new tabs & reloads stay logged in)
+  // Always require explicit sign-in on fresh app load; Remember checkbox only auto-fills email ID
   const [authReady, setAuthReady] = useState(false);
   const [authTokenReady, setAuthTokenReady] = useState(false);
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [sessionUnlocked, setSessionUnlocked] = useState<boolean>(() =>
-    Boolean(readActiveSessionUid())
-  );
+  const [sessionUnlocked, setSessionUnlocked] = useState<boolean>(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
@@ -1081,17 +1061,17 @@ export default function App() {
   }, [theme]);
 
 
-  // Sync login / sign-out across browser tabs and proactively keep auth tokens fresh on tab resume
+  // Sync explicit sign-out across browser tabs and proactively keep auth tokens fresh on tab resume
   useEffect(() => {
+    // Clear any stale legacy auto-unlock key from earlier sessions so app always opens at Login
+    writeActiveSessionUid('');
+
     const handleStorageSync = (event: StorageEvent) => {
       if (event.key !== ACTIVE_SESSION_UID_KEY) return;
       if (!event.newValue) {
         setIsPinLocked(false);
         setPinModalOpen(false);
         setSessionUnlocked(false);
-        setFatalError(null);
-      } else if (auth.currentUser && event.newValue === auth.currentUser.uid) {
-        setSessionUnlocked(true);
         setFatalError(null);
       }
     };
@@ -1188,10 +1168,8 @@ export default function App() {
       const isSameUid = activeAuthUidRef.current === fbUser.uid;
       activeAuthUidRef.current = fbUser.uid;
 
-      if (shouldAutoUnlockSession(fbUser.uid)) {
-        writeActiveSessionUid(fbUser.uid);
-        setSessionUnlocked(true);
-      }
+      // Never auto-unlock the Dashboard from cached localStorage/IndexedDB auth state.
+      // Only explicit user sign-in (Email/Password, Google, or Register) sets sessionUnlocked = true.
 
       if (!isSameUid) {
         setAuthTokenReady(false);
@@ -3670,7 +3648,8 @@ export default function App() {
 
 
   // Show helpful slow-loading hint only after 1.5s so fast boots stay clean
-  const isAuthBootLoading = !authReady || (Boolean(authUser) && !userProfile && !authError);
+  const isAuthBootLoading =
+    !authReady || (Boolean(authUser) && sessionUnlocked && !userProfile && !authError);
   const [showSlowLoadingHint, setShowSlowLoadingHint] = useState(false);
 
   useEffect(() => {
@@ -4538,6 +4517,7 @@ export default function App() {
         onUnlocked={handlePinUnlocked}
         onContinueReadOnly={() => setPinModalOpen(false)}
         onReauthenticate={() => {
+          writeActiveSessionUid('');
           setPinModalOpen(false);
           setIsPinLocked(false);
           setSessionUnlocked(false);

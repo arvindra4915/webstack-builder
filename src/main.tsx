@@ -6,41 +6,12 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
 if (import.meta.env.PROD && typeof window !== 'undefined') {
-  let isAutoReloading = false;
-  const triggerAutoReload = () => {
-    if (isAutoReloading) return;
-    try {
-      const key = 'rackstock_sw_auto_reload_at';
-      const last = Number(window.sessionStorage.getItem(key) || '0');
-      const now = Date.now();
-      if (last && now - last < 15000) {
-        return;
-      }
-      window.sessionStorage.setItem(key, String(now));
-    } catch {
-      // Proceed even if sessionStorage is restricted
-    }
-    isAutoReloading = true;
-    window.location.reload();
-  };
-
-  if ('serviceWorker' in navigator) {
-    const hadController = Boolean(navigator.serviceWorker.controller);
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (hadController) {
-        triggerAutoReload();
-      }
-    });
-  }
-
   const updateSW = registerSW({
     immediate: true,
     onNeedRefresh() {
-      void updateSW(true)
-        .catch(() => {})
-        .finally(() => {
-          triggerAutoReload();
-        });
+      // Activate the updated service worker in the background without force-reloading
+      // the current screen (prevents unexpected reloads on the Login page or active forms).
+      void updateSW(false).catch(() => {});
     },
     onRegisteredSW(_swUrl, r) {
       if (!r) return;
