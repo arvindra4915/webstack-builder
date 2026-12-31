@@ -73,8 +73,26 @@ export default {
           })
         : request;
 
+    const isStaticAssetPath =
+      url.pathname.startsWith('/assets/') ||
+      /\.(?:js|mjs|css|wasm|png|jpe?g|svg|ico|webp|woff2?|ttf)$/i.test(url.pathname);
+
     const assetResponse = await env.ASSETS.fetch(assetRequest);
     const contentType = assetResponse.headers.get('content-type') || '';
+
+    if (
+      isStaticAssetPath &&
+      (assetResponse.status === 404 || contentType.includes('text/html'))
+    ) {
+      const headers = applySecurityHeaders(new Headers());
+      headers.set('Content-Type', 'text/plain; charset=utf-8');
+      headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      return new Response(request.method === 'HEAD' ? null : 'Not Found', {
+        status: 404,
+        headers,
+      });
+    }
+
     const isNoCacheEntry =
       url.pathname === '/' ||
       url.pathname === '/index.html' ||

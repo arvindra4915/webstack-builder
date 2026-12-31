@@ -209,3 +209,37 @@ test('Worker serves sitemap.xml, robots.txt, and llms.txt from ASSETS with secur
 
   assert.deepEqual(fetchedPaths, ['/sitemap.xml', '/robots.txt', '/llms.txt']);
 });
+
+test('Missing static assets never return immutable HTML fallback and external ad scripts load async', async () => {
+  const wrangler = JSON.parse(fs.readFileSync(path.join(ROOT, 'wrangler.jsonc'), 'utf-8')) as {
+    assets?: { not_found_handling?: string };
+  };
+  assert.equal(wrangler.assets?.not_found_handling, 'none');
+
+  const htmlFallbackEnv = {
+    ASSETS: {
+      async fetch() {
+        return new Response('<!doctype html><html></html>', {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html',
+            'Cache-Control': 'public, max-age=31536000, immutable',
+          },
+        });
+      },
+    },
+  };
+
+  const res = await worker.fetch(
+    new Request('https://example.com/assets/index-OLDHASH.js'),
+    htmlFallbackEnv
+  );
+  assert.equal(res.status, 404);
+  assert.equal(res.headers.get('Content-Type'), 'text/plain; charset=utf-8');
+  assert.equal(res.headers.get('Cache-Control'), 'no-cache, no-store, must-revalidate');
+
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf-8');
+  assert.match(indexHtml, /<script\s+async\s+data-cfasync="false"\s+src="https:\/\/abscloud\.org\//);
+  assert.match(indexHtml, /<script\s+async\s+data-cfasync="false"\s+src="https:\/\/bauval\.org\//);
+});
+
