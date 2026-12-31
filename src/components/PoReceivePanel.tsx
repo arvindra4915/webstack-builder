@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  Download,
+  ExternalLink,
   Eye,
   FileText,
   PackagePlus,
@@ -139,6 +141,48 @@ export function PoReceivePanel({
   const [formError, setFormError] = useState<string | null>(null);
   const [receipts, setReceipts] = useState<PurchaseReceiptRecord[]>([]);
   const [previewReceipt, setPreviewReceipt] = useState<PurchaseReceiptRecord | null>(null);
+  const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const dataUrl = previewReceipt?.billDataUrl;
+    if (!dataUrl || typeof window === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      setPreviewBlobUrl(null);
+      return;
+    }
+    let revoked = false;
+    let objectUrl: string | null = null;
+    try {
+      const commaIdx = dataUrl.indexOf(',');
+      if (commaIdx > 0 && dataUrl.startsWith('data:')) {
+        const header = dataUrl.slice(5, commaIdx);
+        const mime = header.split(';')[0] || (previewReceipt?.billFileType === 'pdf' ? 'application/pdf' : 'image/jpeg');
+        const isBase64 = header.includes(';base64');
+        const payload = dataUrl.slice(commaIdx + 1);
+        const binary = isBase64 ? window.atob(payload) : decodeURIComponent(payload);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: mime });
+        objectUrl = URL.createObjectURL(blob);
+        if (!revoked) setPreviewBlobUrl(objectUrl);
+      } else {
+        setPreviewBlobUrl(dataUrl);
+      }
+    } catch {
+      setPreviewBlobUrl(null);
+    }
+    return () => {
+      revoked = true;
+      if (objectUrl) {
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [previewReceipt]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1148,15 +1192,63 @@ export function PoReceivePanel({
             <div className="p-4 overflow-y-auto space-y-4">
               {previewReceipt.billDataUrl && (
                 <div className="border border-slate-200 dark:border-slate-700 rounded-md overflow-hidden bg-slate-50 dark:bg-slate-900">
+                  <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200 truncate">
+                      <FileText className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
+                      <span className="truncate">
+                        {previewReceipt.billFileName ||
+                          (previewReceipt.billFileType === 'pdf' ? 'bill.pdf' : 'bill.jpg')}
+                      </span>
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {previewBlobUrl && (
+                        <a
+                          href={previewBlobUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rs-btn-secondary h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>{isHi ? 'अलग खोलें' : 'Open'}</span>
+                        </a>
+                      )}
+                      <a
+                        href={previewBlobUrl || previewReceipt.billDataUrl}
+                        download={
+                          previewReceipt.billFileName ||
+                          `${previewReceipt.grnNumber}.${previewReceipt.billFileType === 'pdf' ? 'pdf' : 'jpg'}`
+                        }
+                        className="rs-btn-primary h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>{isHi ? 'डाउनलोड' : 'Download'}</span>
+                      </a>
+                    </div>
+                  </div>
                   {previewReceipt.billFileType === 'pdf' ? (
-                    <iframe
-                      title={previewReceipt.billFileName || 'Bill PDF'}
-                      src={previewReceipt.billDataUrl}
-                      className="w-full h-[380px] border-0"
-                    />
+                    previewBlobUrl ? (
+                      <>
+                        <iframe
+                          title={previewReceipt.billFileName || 'Bill PDF'}
+                          src={previewBlobUrl}
+                          className="w-full h-[380px] border-0 bg-white"
+                        />
+                        <p className="px-3 py-1.5 text-[11px] text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-700">
+                          {isHi
+                            ? 'अगर मोबाइल या ब्राउज़र में PDF न दिखे तो ऊपर "अलग खोलें" या "डाउनलोड" बटन दबाएं।'
+                            : 'If your browser or mobile viewer does not show the PDF inline, use Open or Download above.'}
+                        </p>
+                      </>
+                    ) : (
+                      <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                        {isHi
+                          ? 'PDF तैयार करने में समस्या आई — ऊपर "डाउनलोड" से खोलें।'
+                          : 'Could not render inline preview — use Download above to view this PDF.'}
+                      </div>
+                    )
                   ) : (
                     <img
-                      src={previewReceipt.billDataUrl}
+                      src={previewBlobUrl || previewReceipt.billDataUrl}
                       alt={previewReceipt.billFileName || 'Bill photo'}
                       className="w-full max-h-[420px] object-contain"
                     />

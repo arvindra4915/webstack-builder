@@ -5,7 +5,9 @@ import {
   ClipboardCheck,
   Clock,
   Lock,
+  Plus,
   Send,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
@@ -28,6 +30,19 @@ import type {
 } from '../types/rackstock.ts';
 import { BarcodeScannerModal, type ScannedBarcodePayload } from './BarcodeScannerModal.tsx';
 import { RackComboInput } from './RackComboInput.tsx';
+
+interface DraftAdjustmentItem {
+  id: string;
+  partNumber: string;
+  description: string;
+  unit: string;
+  rackId?: string;
+  rackCode: string;
+  requestedQty: number;
+  adjustmentDirection: 'IN' | 'OUT';
+  systemQty: number;
+  reason: string;
+}
 
 interface StockAdjustmentRequestsViewProps {
   t: (key: TranslationKey) => string;
@@ -68,7 +83,7 @@ export function StockAdjustmentRequestsView({
     [racks]
   );
 
-  // Request submission form state
+  // Current part entry row state
   const [partNo, setPartNo] = useState('');
   const [description, setDescription] = useState('');
   const [unit, setUnit] = useState('PCS');
@@ -83,14 +98,20 @@ export function StockAdjustmentRequestsView({
     systemQty: number;
   } | null>(null);
   const autoFilledPnRef = useRef('');
+
+  // Multi-part batch queue
+  const [draftItems, setDraftItems] = useState<DraftAdjustmentItem[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [submitProgress, setSubmitProgress] = useState<{ done: number; total: number } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
 
   // Admin review controls per request
   const [qtyOverrides, setQtyOverrides] = useState<Record<string, string>>({});
   const [adminNotes, setAdminNotes] = useState<Record<string, string>>({});
   const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [approvingAll, setApprovingAll] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
 
   const lookupBalanceForPartRack = (partId: string | undefined, targetRackCode: string): number => {
@@ -102,8 +123,20 @@ export function StockAdjustmentRequestsView({
     return match ? Math.max(0, Number(match.currentBalance) || 0) : 0;
   };
 
+  const resetEntryFields = () => {
+    setPartNo('');
+    setDescription('');
+    setUnit('PCS');
+    setRackId('');
+    setRackCode('');
+    setRequestedQty('1');
+    setAutoMatchedPart(null);
+    autoFilledPnRef.current = '';
+  };
+
   const applyPartAutofill = (rawValue: string) => {
     setPartNo(rawValue);
+    setFormSuccess(null);
     const trimmed = rawValue.trim().toUpperCase();
     if (!trimmed) {
       if (autoFilledPnRef.current) {
@@ -166,56 +199,42 @@ export function StockAdjustmentRequestsView({
     return lookupBalanceForPartRack(match.id, rackCode);
   }, [partNo, rackCode, parts, balances]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
+  const validateCurrentEntry = (): { item: DraftAdjustmentItem | null; error: string | null } => {
     const cleanPn = partNo.trim().toUpperCase();
     const cleanDesc = description.trim();
     const cleanRack = rackCode.trim().toUpperCase();
-    const qtyNum = Number(requestedQty);
+    const qtyNum = Math.round(Number(requestedQty) * 1000) / 1000;
 
     if (!cleanPn) {
-      setFormError(isHi ? 'पार्ट नंबर दर्ज करें।' : 'Part Number is required.');
-      return;
+      return { item: null, error: isHi ? 'पार्ट नंबर दर्ज करें।' : 'Part Number is required.' };
     }
     if (!cleanDesc) {
-      setFormError(
-        isHi ? 'पार्ट का विवरण दर्ज करें।' : 'Description is required.'
-      );
-      return;
+      return { item: null, error: isHi ? 'पार्ट का विवरण दर्ज करें।' : 'Description is required.' };
     }
     if (!cleanRack) {
-      setFormError(
-        isHi ? 'रैक / लोकेशन चुनें या लिखें।' : 'Please select or enter a Rack / Location.'
-      );
-      return;
+      return {
+        item: null,
+        error: isHi ? 'रैक / लोकेशन चुनें या लिखें।' : 'Please select or enter a Rack / Location.',
+      };
     }
     if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
-      setFormError(
-        isHi ? 'सही मात्रा (0 से अधिक) दर्ज करें।' : 'Enter a valid quantity greater than 0.'
-      );
-      return;
+      return {
+        item: null,
+        error: isHi ? 'सही मात्रा (0 से अधिक) दर्ज करें।' : 'Enter a valid quantity greater than 0.',
+      };
     }
-    if (!isOnline) {
-      setFormError(
-        isHi
-          ? 'अनुरोध भेजने के लिए इंटरनेट कनेक्शन आवश्यक है।'
-          : 'You must be online to submit an adjustment request.'
-      );
-      return;
+    if (adjustmentDirection === 'OUT' && qtyNum > currentSystemQtyLive) {
+      return {
+        item: null,
+        error: isHi
+          ? `घटाने की मात्रा मौजूदा सिस्टम स्टॉक (${currentSystemQtyLive}) से अधिक नहीं हो सकती।`
+          : `Deduct quantity cannot exceed current system stock (${currentSystemQtyLive}).`,
+      };
     }
 
-    setSubmitting(true);
-    try {
-      if (adjustmentDirection === 'OUT' && qtyNum > currentSystemQtyLive) {
-        setFormError(
-          isHi
-            ? `घटाने की मात्रा मौजूदा सिस्टम स्टॉक (${currentSystemQtyLive}) से अधिक नहीं हो सकती।`
-            : `Deduct quantity cannot exceed current system stock (${currentSystemQtyLive}).`
-        );
-        return;
-      }
-      await onSubmitRequest({
+    return {
+      item: {
+        id: `adj_draft_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         partNumber: cleanPn,
         description: cleanDesc,
         unit: unit.trim().toUpperCase() || 'PCS',
@@ -223,22 +242,190 @@ export function StockAdjustmentRequestsView({
         rackCode: cleanRack,
         requestedQty: qtyNum,
         adjustmentDirection,
+        systemQty: currentSystemQtyLive,
         reason: reason.trim(),
-      });
-      setPartNo('');
-      setDescription('');
-      setUnit('PCS');
-      setRackId('');
-      setRackCode('');
-      setRequestedQty('1');
-      setAdjustmentDirection('IN');
+      },
+      error: null,
+    };
+  };
+
+  const mergeDraftItem = (existingList: DraftAdjustmentItem[], newItem: DraftAdjustmentItem) => {
+    const matchIdx = existingList.findIndex(
+      (it) =>
+        it.partNumber === newItem.partNumber &&
+        it.rackCode === newItem.rackCode &&
+        it.adjustmentDirection === newItem.adjustmentDirection
+    );
+    if (matchIdx >= 0) {
+      const next = existingList.slice();
+      const mergedQty =
+        Math.round((next[matchIdx].requestedQty + newItem.requestedQty) * 1000) / 1000;
+      next[matchIdx] = {
+        ...next[matchIdx],
+        requestedQty: mergedQty,
+        description: newItem.description || next[matchIdx].description,
+        reason: newItem.reason || next[matchIdx].reason,
+        systemQty: newItem.systemQty,
+      };
+      return next;
+    }
+    return [...existingList, newItem];
+  };
+
+  const handleAddToQueue = () => {
+    setFormError(null);
+    setFormSuccess(null);
+    const { item, error } = validateCurrentEntry();
+    if (!item || error) {
+      setFormError(error || t('errorGeneric'));
+      return;
+    }
+
+    if (item.adjustmentDirection === 'OUT') {
+      const existingOutQty = draftItems
+        .filter(
+          (d) =>
+            d.partNumber === item.partNumber &&
+            d.rackCode === item.rackCode &&
+            d.adjustmentDirection === 'OUT'
+        )
+        .reduce((sum, d) => sum + d.requestedQty, 0);
+      if (existingOutQty + item.requestedQty > item.systemQty) {
+        setFormError(
+          isHi
+            ? `${item.partNumber} के लिए कुल घटाने की मात्रा (${existingOutQty + item.requestedQty}) सिस्टम स्टॉक (${item.systemQty}) से अधिक है।`
+            : `Total deduct qty (${existingOutQty + item.requestedQty}) for ${item.partNumber} exceeds system stock (${item.systemQty}).`
+        );
+        return;
+      }
+    }
+
+    setDraftItems((prev) => mergeDraftItem(prev, item));
+    resetEntryFields();
+  };
+
+  const updateDraftItem = (id: string, patch: Partial<DraftAdjustmentItem>) => {
+    setFormError(null);
+    setDraftItems((prev) =>
+      prev.map((row) => {
+        if (row.id !== id) return row;
+        const next = { ...row, ...patch };
+        if (patch.rackCode !== undefined) {
+          const matchedPart = findExactPartForGrn(next.partNumber, parts);
+          next.systemQty = matchedPart
+            ? lookupBalanceForPartRack(matchedPart.id, patch.rackCode)
+            : 0;
+        }
+        return next;
+      })
+    );
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    setFormSuccess(null);
+
+    let batchToSubmit = draftItems.slice();
+    const hasCurrentInput = partNo.trim().length > 0;
+
+    if (hasCurrentInput) {
+      const { item, error } = validateCurrentEntry();
+      if (!item || error) {
+        setFormError(error || t('errorGeneric'));
+        return;
+      }
+      batchToSubmit = mergeDraftItem(batchToSubmit, item);
+    }
+
+    if (batchToSubmit.length === 0) {
+      setFormError(
+        isHi
+          ? 'कम से कम एक पार्ट जोड़ें या भरें।'
+          : 'Add or enter at least one part to submit.'
+      );
+      return;
+    }
+
+    // Validate every OUT item against live system stock before submitting
+    for (const row of batchToSubmit) {
+      if (!Number.isFinite(row.requestedQty) || row.requestedQty <= 0) {
+        setFormError(
+          isHi
+            ? `${row.partNumber} के लिए सही मात्रा (0 से अधिक) दर्ज करें।`
+            : `Enter a valid quantity (> 0) for ${row.partNumber}.`
+        );
+        return;
+      }
+      if (row.adjustmentDirection === 'OUT' && row.requestedQty > row.systemQty) {
+        setFormError(
+          isHi
+            ? `${row.partNumber} (${row.rackCode}) के लिए घटाने की मात्रा सिस्टम स्टॉक (${row.systemQty}) से अधिक नहीं हो सकती।`
+            : `Deduct quantity for ${row.partNumber} (${row.rackCode}) cannot exceed system stock (${row.systemQty}).`
+        );
+        return;
+      }
+    }
+
+    if (!isOnline) {
+      setFormError(
+        isHi
+          ? 'अनुरोध भेजने के लिए इंटरनेट कनेक्शन आवश्यक है।'
+          : 'You must be online to submit adjustment requests.'
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    setSubmitProgress({ done: 0, total: batchToSubmit.length });
+
+    const failedItems: DraftAdjustmentItem[] = [];
+    const failedMessages: string[] = [];
+    let succeededCount = 0;
+
+    for (let i = 0; i < batchToSubmit.length; i += 1) {
+      const item = batchToSubmit[i];
+      try {
+        await onSubmitRequest({
+          partNumber: item.partNumber,
+          description: item.description,
+          unit: item.unit,
+          rackId: item.rackId,
+          rackCode: item.rackCode,
+          requestedQty: item.requestedQty,
+          adjustmentDirection: item.adjustmentDirection,
+          reason: item.reason || reason.trim(),
+        });
+        succeededCount += 1;
+      } catch (err) {
+        failedItems.push(item);
+        const msg = err instanceof Error ? err.message : t('errorGeneric');
+        failedMessages.push(`${item.partNumber}: ${msg}`);
+      } finally {
+        setSubmitProgress({ done: i + 1, total: batchToSubmit.length });
+      }
+    }
+
+    setSubmitting(false);
+    setSubmitProgress(null);
+
+    if (failedItems.length === 0) {
+      setDraftItems([]);
+      resetEntryFields();
       setReason('');
-      setAutoMatchedPart(null);
-      autoFilledPnRef.current = '';
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : t('errorGeneric'));
-    } finally {
-      setSubmitting(false);
+      setFormSuccess(
+        isHi
+          ? `${succeededCount} स्टॉक एडजस्ट अनुरोध सफलतापूर्वक एडमिन को भेज दिए गए!`
+          : `${succeededCount} stock adjustment ${succeededCount === 1 ? 'request' : 'requests'} submitted for Admin approval!`
+      );
+    } else {
+      setDraftItems(failedItems);
+      if (hasCurrentInput) resetEntryFields();
+      setFormError(
+        isHi
+          ? `${succeededCount} अनुरोध भेजे गए, ${failedItems.length} असफल रहे: ${failedMessages.join(' | ')}`
+          : `${succeededCount} submitted, ${failedItems.length} failed: ${failedMessages.join(' | ')}`
+      );
     }
   };
 
@@ -256,7 +443,9 @@ export function StockAdjustmentRequestsView({
       requests
         .filter((r) => r.status !== 'PENDING')
         .slice()
-        .sort((a, b) => (b.reviewedAt ?? b.updatedAt ?? '').localeCompare(a.reviewedAt ?? a.updatedAt ?? ''))
+        .sort((a, b) =>
+          (b.reviewedAt ?? b.updatedAt ?? '').localeCompare(a.reviewedAt ?? a.updatedAt ?? '')
+        )
         .slice(0, 60),
     [requests]
   );
@@ -278,6 +467,32 @@ export function StockAdjustmentRequestsView({
       setReviewError(err instanceof Error ? err.message : t('errorGeneric'));
     } finally {
       setReviewingId(null);
+    }
+  };
+
+  const handleApproveAll = async () => {
+    if (!isAdmin || pendingRequests.length === 0 || !isOnline) return;
+    setReviewError(null);
+    setApprovingAll(true);
+    const errors: string[] = [];
+    for (const req of pendingRequests) {
+      try {
+        const overrideStr = qtyOverrides[req.id];
+        const overrideQty =
+          overrideStr !== undefined && overrideStr.trim() !== ''
+            ? Number(overrideStr)
+            : undefined;
+        await onApproveRequest(req.id, {
+          approvedQty: overrideQty,
+          adminNote: adminNotes[req.id]?.trim() || undefined,
+        });
+      } catch (err) {
+        errors.push(`${req.partNumber}: ${err instanceof Error ? err.message : t('errorGeneric')}`);
+      }
+    }
+    setApprovingAll(false);
+    if (errors.length > 0) {
+      setReviewError(errors.join(' | '));
     }
   };
 
@@ -307,6 +522,8 @@ export function StockAdjustmentRequestsView({
     }
   };
 
+  const totalPendingSubmitCount = draftItems.length + (partNo.trim() ? 1 : 0);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -316,8 +533,8 @@ export function StockAdjustmentRequestsView({
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
             {isHi
-              ? 'अगर कोई पार्ट आपके पास फिजिकल पड़ा है लेकिन सिस्टम स्टॉक में कम या गायब है, तो यहां अनुरोध डालें। एडमिन अनुमोदन के बाद ही स्टॉक अपने आप अपडेट होगा।'
-              : 'Request a stock addition for physical parts missing or short in system stock. Actual inventory updates only after Admin approval.'}
+              ? 'एक या एक से ज़्यादा पार्ट सूची में जोड़कर एक ही बार में एडमिन को अनुरोध भेजें। एडमिन अनुमोदन के बाद ही सिस्टम स्टॉक अपडेट होगा।'
+              : 'Add one or multiple parts to the list and submit them all together for Admin approval. Actual inventory updates only after approval.'}
           </p>
         </div>
 
@@ -344,13 +561,13 @@ export function StockAdjustmentRequestsView({
         </div>
       </div>
 
-      {/* Submit Adjustment Request Form */}
+      {/* Multi-Part Adjustment Request Form */}
       <form onSubmit={handleSubmit} className="rs-surface rounded-md p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <ClipboardCheck className="w-4 h-4 text-blue-700 dark:text-blue-400" />
             <h2 className="text-sm font-display font-bold text-slate-900 dark:text-slate-100">
-              {isHi ? 'फिजिकल स्टॉक जोड़ने का अनुरोध डालें' : 'Submit Physical Stock Request'}
+              {isHi ? 'एक या अनेक पार्ट का एडजस्ट अनुरोध डालें' : 'Submit Single or Multiple Stock Requests'}
             </h2>
           </div>
           <button
@@ -372,6 +589,12 @@ export function StockAdjustmentRequestsView({
               type="text"
               value={partNo}
               onChange={(e) => applyPartAutofill(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && partNo.trim() && description.trim() && rackCode.trim()) {
+                  e.preventDefault();
+                  handleAddToQueue();
+                }
+              }}
               placeholder={isHi ? 'पार्ट नंबर डालें' : 'Enter part no.'}
               className="rs-input w-full h-9 px-3 rounded-md text-xs font-mono uppercase"
             />
@@ -453,16 +676,22 @@ export function StockAdjustmentRequestsView({
                 step="any"
                 value={requestedQty}
                 onChange={(e) => setRequestedQty(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && partNo.trim() && description.trim() && rackCode.trim()) {
+                    e.preventDefault();
+                    handleAddToQueue();
+                  }
+                }}
                 className="rs-input w-full h-9 px-3 rounded-md text-xs font-mono"
               />
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-3 items-end">
+        <div className="grid grid-cols-1 lg:grid-cols-6 gap-3 items-end">
           <div className="lg:col-span-3">
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              {isHi ? 'कारण / टिप्पणी' : 'Reason / Remarks'}
+              {isHi ? 'कारण / टिप्पणी (सभी पार्ट्स के लिए)' : 'Reason / Remarks (applies to added parts)'}
             </label>
             <input
               type="text"
@@ -470,8 +699,8 @@ export function StockAdjustmentRequestsView({
               onChange={(e) => setReason(e.target.value)}
               placeholder={
                 isHi
-                  ? 'जैसे: रैक में फिजिकल स्टॉक मिला, सिस्टम में एंट्री नहीं थी'
-                  : 'e.g., Physical stock found on rack, missing in system'
+                  ? 'जैसे: रैक गिनती में फिजिकल स्टॉक अंतर मिला'
+                  : 'e.g., Physical stock count variance on rack'
               }
               className="rs-input w-full h-9 px-3 rounded-md text-xs"
             />
@@ -486,17 +715,31 @@ export function StockAdjustmentRequestsView({
           </div>
 
           <button
+            type="button"
+            onClick={handleAddToQueue}
+            disabled={submitting}
+            className="rs-btn-secondary h-9 px-3 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+          >
+            <Plus className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
+            <span>{isHi ? 'लिस्ट में जोड़ें' : 'Add to List'}</span>
+          </button>
+
+          <button
             type="submit"
-            disabled={submitting || !isOnline}
-            className="rs-btn-primary h-9 px-4 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+            disabled={submitting || !isOnline || totalPendingSubmitCount === 0}
+            className="rs-btn-primary h-9 px-3 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
           >
             <Send className="w-3.5 h-3.5" />
             <span>
-              {submitting
-                ? t('saving')
-                : isHi
-                  ? 'एडमिन को अनुरोध भेजें'
-                  : 'Submit for Approval'}
+              {submitting && submitProgress
+                ? `${submitProgress.done}/${submitProgress.total}...`
+                : totalPendingSubmitCount > 1
+                  ? isHi
+                    ? `सभी ${totalPendingSubmitCount} अनुरोध भेजें`
+                    : `Submit All (${totalPendingSubmitCount})`
+                  : isHi
+                    ? 'एडमिन को भेजें'
+                    : 'Submit Request'}
             </span>
           </button>
         </div>
@@ -512,6 +755,124 @@ export function StockAdjustmentRequestsView({
           </p>
         )}
 
+        {/* Queued Multiple Parts Table */}
+        {draftItems.length > 0 && (
+          <div className="border border-slate-200 dark:border-slate-700 rounded-md overflow-hidden">
+            <div className="px-3 py-2 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-800 dark:text-slate-100">
+                {isHi
+                  ? `भेजने के लिए तैयार पार्ट्स (${draftItems.length})`
+                  : `Queued Parts Ready to Submit (${draftItems.length})`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDraftItems([])}
+                disabled={submitting}
+                className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline disabled:opacity-50"
+              >
+                {isHi ? 'लिस्ट खाली करें' : 'Clear List'}
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="rs-table-head text-[11px] font-semibold uppercase text-slate-600 dark:text-slate-300">
+                    <th className="py-2 px-3">{isHi ? 'पार्ट' : 'Part'}</th>
+                    <th className="py-2 px-3">{isHi ? 'रैक' : 'Rack'}</th>
+                    <th className="py-2 px-3 text-right">{isHi ? 'सिस्टम' : 'System'}</th>
+                    <th className="py-2 px-3">{isHi ? 'बदलाव / मात्रा' : 'Adjust / Qty'}</th>
+                    <th className="py-2 px-2 w-10" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {draftItems.map((item) => (
+                    <tr key={item.id} className="rs-table-row">
+                      <td className="py-2 px-3">
+                        <div className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                          {item.partNumber}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[240px]">
+                          {item.description}
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 font-mono font-semibold text-slate-700 dark:text-slate-300">
+                        {item.rackCode}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {item.systemQty}
+                      </td>
+                      <td className="py-2 px-3">
+                        <div className="flex items-center gap-1.5">
+                          <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 overflow-hidden shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateDraftItem(item.id, { adjustmentDirection: 'IN' })
+                              }
+                              className={`h-7 w-6 text-xs font-bold ${
+                                item.adjustmentDirection === 'IN'
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              +
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateDraftItem(item.id, { adjustmentDirection: 'OUT' })
+                              }
+                              className={`h-7 w-6 text-xs font-bold ${
+                                item.adjustmentDirection === 'OUT'
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              −
+                            </button>
+                          </div>
+                          <input
+                            type="number"
+                            min="0.001"
+                            step="any"
+                            value={item.requestedQty}
+                            onChange={(e) =>
+                              updateDraftItem(item.id, {
+                                requestedQty: Number(e.target.value),
+                              })
+                            }
+                            className="rs-input w-20 h-7 px-2 rounded-md text-xs font-mono text-right"
+                          />
+                          <span className="font-mono text-[11px] text-slate-500">{item.unit}</span>
+                        </div>
+                      </td>
+                      <td className="py-2 px-2 text-center">
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() =>
+                            setDraftItems((prev) => prev.filter((row) => row.id !== item.id))
+                          }
+                          aria-label={t('delete')}
+                          className="p-1 rounded text-slate-400 hover:text-rose-600 disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {formSuccess && (
+          <div className="p-2.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300">
+            {formSuccess}
+          </div>
+        )}
+
         {formError && (
           <div className="p-2.5 rounded-md bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
             {formError}
@@ -521,16 +882,33 @@ export function StockAdjustmentRequestsView({
 
       {/* Pending Requests Queue */}
       <section className="rs-surface rounded-md overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />
             <h2 className="text-sm font-display font-bold text-slate-900 dark:text-slate-100">
               {isHi ? 'अनुमोदन के लिए लंबित अनुरोध' : 'Pending Approval Requests'}
             </h2>
+            <span className="font-mono text-xs font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+              {pendingRequests.length}
+            </span>
           </div>
-          <span className="font-mono text-xs font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
-            {pendingRequests.length}
-          </span>
+          {isAdmin && pendingRequests.length > 1 && (
+            <button
+              type="button"
+              disabled={approvingAll || !isOnline}
+              onClick={() => void handleApproveAll()}
+              className="rs-btn-primary h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>
+                {approvingAll
+                  ? t('saving')
+                  : isHi
+                    ? `सभी स्वीकृत करें (${pendingRequests.length})`
+                    : `Approve All (${pendingRequests.length})`}
+              </span>
+            </button>
+          )}
         </div>
 
         {reviewError && (
@@ -546,7 +924,7 @@ export function StockAdjustmentRequestsView({
         ) : (
           <ul className="divide-y divide-slate-200 dark:divide-slate-800">
             {pendingRequests.map((req) => {
-              const busy = reviewingId === req.id;
+              const busy = reviewingId === req.id || approvingAll;
               return (
                 <li key={req.id} className="p-4 space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">

@@ -1317,16 +1317,14 @@ service cloud.firestore {
           (
             resource != null &&
             (
-              isOrgOperator(docOrgId(existing())) ||
-              (isActiveOrgMember(docOrgId(existing())) && existing().createdByUid == request.auth.uid) ||
+              isActiveOrgMember(docOrgId(existing())) ||
               hasAuthorizedSupportAccess(docOrgId(existing()))
             )
           )
         );
       allow list: if isSignedIn() &&
         (
-          isOrgOperator(existing().workspaceId) ||
-          (isActiveOrgMember(existing().workspaceId) && existing().createdByUid == request.auth.uid) ||
+          isActiveOrgMember(existing().workspaceId) ||
           hasAuthorizedSupportAccess(existing().workspaceId)
         );
       allow create: if isSignedIn() &&

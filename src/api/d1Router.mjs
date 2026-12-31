@@ -1512,9 +1512,6 @@ async function handleSync(db, url, token) {
   for (const batchResult of results) {
     for (const row of batchResult.rows) {
       const col = row.col;
-      if ((col === 'vehicleRegisters' || col === 'jobCardDrafts') && !isOperator && row.owner_uid !== profile.uid) {
-        continue;
-      }
       if (row.deleted) {
         if (!deletedIds[col]) deletedIds[col] = [];
         deletedIds[col].push(row.id);
