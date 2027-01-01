@@ -16,11 +16,19 @@ export interface PurchaseReceiptItem {
   lineTotal: number;
 }
 
+export interface PurchaseReceiptAttachment {
+  id: string;
+  fileName: string;
+  fileType: 'image' | 'pdf';
+  dataUrl: string;
+}
+
 export interface PurchaseReceiptRecord {
   id: string;
   organizationId: string;
   grnNumber: string;
   poNumber: string;
+  orderNumber?: string;
   supplierName: string;
   billNumber: string;
   billDate: string;
@@ -29,6 +37,7 @@ export interface PurchaseReceiptRecord {
   totalItems: number;
   totalQty: number;
   totalAmount: number;
+  billAttachments?: PurchaseReceiptAttachment[];
   billFileName?: string;
   billFileType?: 'image' | 'pdf';
   billDataUrl?: string;
@@ -42,6 +51,33 @@ const GRN_STORE_NAME = 'receipts';
 const MAX_PDF_BYTES = 2 * 1024 * 1024;
 const MAX_IMAGE_WIDTH = 1400;
 const IMAGE_QUALITY = 0.72;
+export const MAX_BILL_ATTACHMENTS = 10;
+
+export function getReceiptAttachments(
+  receipt: Pick<
+    PurchaseReceiptRecord,
+    'billAttachments' | 'billDataUrl' | 'billFileName' | 'billFileType'
+  >
+): PurchaseReceiptAttachment[] {
+  if (Array.isArray(receipt.billAttachments) && receipt.billAttachments.length > 0) {
+    return receipt.billAttachments.filter(
+      (att): att is PurchaseReceiptAttachment =>
+        Boolean(att && typeof att.dataUrl === 'string' && att.dataUrl.length > 0)
+    );
+  }
+  if (receipt.billDataUrl) {
+    return [
+      {
+        id: 'legacy_bill_0',
+        fileName:
+          receipt.billFileName || (receipt.billFileType === 'pdf' ? 'bill.pdf' : 'bill.jpg'),
+        fileType: receipt.billFileType === 'pdf' ? 'pdf' : 'image',
+        dataUrl: receipt.billDataUrl,
+      },
+    ];
+  }
+  return [];
+}
 
 function escapeHtml(raw: string): string {
   return String(raw)
@@ -141,10 +177,12 @@ export function buildGrnReferenceNote(meta: {
   billNumber?: string;
   supplierName?: string;
   poNumber?: string;
+  orderNumber?: string;
 }): string {
   const parts: string[] = [meta.grnNumber];
   if (meta.billNumber?.trim()) parts.push(`Bill #${meta.billNumber.trim()}`);
   if (meta.poNumber?.trim()) parts.push(`PO ${meta.poNumber.trim()}`);
+  if (meta.orderNumber?.trim()) parts.push(`Order ${meta.orderNumber.trim()}`);
   if (meta.supplierName?.trim()) parts.push(meta.supplierName.trim());
   return parts.join(' · ').slice(0, 200);
 }
@@ -423,6 +461,7 @@ export function buildGrnPrintableHtml(
     <div><strong>${isHi ? 'बिल / इनवॉइस नं.:' : 'Bill / Invoice No:'}</strong> ${escapeHtml(receipt.billNumber || '—')}</div>
     <div><strong>${isHi ? 'बिल तारीख:' : 'Bill Date:'}</strong> ${escapeHtml(receipt.billDate || '—')}</div>
     <div><strong>${isHi ? 'PO नंबर:' : 'PO Number:'}</strong> ${escapeHtml(receipt.poNumber || '—')}</div>
+    <div><strong>${isHi ? 'ऑर्डर नंबर:' : 'Order Number:'}</strong> ${escapeHtml(receipt.orderNumber || '—')}</div>
   </div>
   <table>
     <thead>

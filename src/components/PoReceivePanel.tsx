@@ -27,6 +27,8 @@ import {
   deletePurchaseReceipt,
   findExactPartForGrn,
   generateGrnNumber,
+  getReceiptAttachments,
+  MAX_BILL_ATTACHMENTS,
   processBillAttachment,
   readPurchaseReceipts,
   resolveGrnPartAutofill,
@@ -34,6 +36,7 @@ import {
   validateGrnItems,
 } from '../lib/purchaseReceiptStorage.ts';
 import type {
+  PurchaseReceiptAttachment,
   PurchaseReceiptItem,
   PurchaseReceiptRecord,
 } from '../lib/purchaseReceiptStorage.ts';
@@ -109,11 +112,11 @@ export function PoReceivePanel({
   const [billNumber, setBillNumber] = useState('');
   const [billDate, setBillDate] = useState(() => getIstDateIso());
   const [poNumber, setPoNumber] = useState('');
+  const [orderNumber, setOrderNumber] = useState('');
   const [notes, setNotes] = useState('');
 
-  const [billFileName, setBillFileName] = useState<string | undefined>();
-  const [billFileType, setBillFileType] = useState<'image' | 'pdf' | undefined>();
-  const [billDataUrl, setBillDataUrl] = useState<string | undefined>();
+  const [billAttachments, setBillAttachments] = useState<PurchaseReceiptAttachment[]>([]);
+  const [uploadingBills, setUploadingBills] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -141,40 +144,64 @@ export function PoReceivePanel({
   const [formError, setFormError] = useState<string | null>(null);
   const [receipts, setReceipts] = useState<PurchaseReceiptRecord[]>([]);
   const [previewReceipt, setPreviewReceipt] = useState<PurchaseReceiptRecord | null>(null);
-  const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
+  const [activePreviewIdx, setActivePreviewIdx] = useState(0);
+  const [previewBlobUrls, setPreviewBlobUrls] = useState<Record<string, string>>({});
+
+  const previewAttachments = useMemo(
+    () => (previewReceipt ? getReceiptAttachments(previewReceipt) : []),
+    [previewReceipt]
+  );
 
   useEffect(() => {
-    const dataUrl = previewReceipt?.billDataUrl;
-    if (!dataUrl || typeof window === 'undefined' || typeof URL.createObjectURL !== 'function') {
-      setPreviewBlobUrl(null);
+    setActivePreviewIdx(0);
+  }, [previewReceipt?.id]);
+
+  useEffect(() => {
+    if (
+      previewAttachments.length === 0 ||
+      typeof window === 'undefined' ||
+      typeof URL.createObjectURL !== 'function'
+    ) {
+      setPreviewBlobUrls({});
       return;
     }
     let revoked = false;
-    let objectUrl: string | null = null;
-    try {
-      const commaIdx = dataUrl.indexOf(',');
-      if (commaIdx > 0 && dataUrl.startsWith('data:')) {
-        const header = dataUrl.slice(5, commaIdx);
-        const mime = header.split(';')[0] || (previewReceipt?.billFileType === 'pdf' ? 'application/pdf' : 'image/jpeg');
-        const isBase64 = header.includes(';base64');
-        const payload = dataUrl.slice(commaIdx + 1);
-        const binary = isBase64 ? window.atob(payload) : decodeURIComponent(payload);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i += 1) {
-          bytes[i] = binary.charCodeAt(i);
+    const createdUrls: string[] = [];
+    const urlMap: Record<string, string> = {};
+
+    for (const att of previewAttachments) {
+      try {
+        const dataUrl = att.dataUrl;
+        const commaIdx = dataUrl.indexOf(',');
+        if (commaIdx > 0 && dataUrl.startsWith('data:')) {
+          const header = dataUrl.slice(5, commaIdx);
+          const mime =
+            header.split(';')[0] ||
+            (att.fileType === 'pdf' ? 'application/pdf' : 'image/jpeg');
+          const isBase64 = header.includes(';base64');
+          const payload = dataUrl.slice(commaIdx + 1);
+          const binary = isBase64 ? window.atob(payload) : decodeURIComponent(payload);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i += 1) {
+            bytes[i] = binary.charCodeAt(i);
+          }
+          const blob = new Blob([bytes], { type: mime });
+          const objectUrl = URL.createObjectURL(blob);
+          createdUrls.push(objectUrl);
+          urlMap[att.id] = objectUrl;
+        } else {
+          urlMap[att.id] = dataUrl;
         }
-        const blob = new Blob([bytes], { type: mime });
-        objectUrl = URL.createObjectURL(blob);
-        if (!revoked) setPreviewBlobUrl(objectUrl);
-      } else {
-        setPreviewBlobUrl(dataUrl);
+      } catch {
+        // leave unmapped; fallback UI handles it
       }
-    } catch {
-      setPreviewBlobUrl(null);
     }
+
+    if (!revoked) setPreviewBlobUrls(urlMap);
+
     return () => {
       revoked = true;
-      if (objectUrl) {
+      for (const objectUrl of createdUrls) {
         try {
           URL.revokeObjectURL(objectUrl);
         } catch {
@@ -182,7 +209,7 @@ export function PoReceivePanel({
         }
       }
     };
-  }, [previewReceipt]);
+  }, [previewAttachments]);
 
   useEffect(() => {
     let cancelled = false;
@@ -451,16 +478,60 @@ export function PoReceivePanel({
     setFormError(null);
   };
 
-  const handleBillFileChange = async (file: File | undefined) => {
+  const handleBillFilesChange = async (fileList: FileList | null) => {
     setUploadError(null);
-    if (!file) return;
+    if (!fileList || fileList.length === 0) return;
+
+    const remainingSlots = MAX_BILL_ATTACHMENTS - billAttachments.length;
+    if (remainingSlots <= 0) {
+      setUploadError(
+        isHi
+          ? `अधिकतम ${MAX_BILL_ATTACHMENTS} बिल फोटो/PDF ही जोड़ सकते हैं।`
+          : `Maximum ${MAX_BILL_ATTACHMENTS} bill attachments allowed per receipt.`
+      );
+      return;
+    }
+
+    const files = Array.from(fileList).slice(0, remainingSlots);
+    const skippedCount = fileList.length - files.length;
+
+    setUploadingBills(true);
+    const added: PurchaseReceiptAttachment[] = [];
+    const errors: string[] = [];
+
     try {
-      const processed = await processBillAttachment(file);
-      setBillFileName(processed.billFileName);
-      setBillFileType(processed.billFileType);
-      setBillDataUrl(processed.billDataUrl);
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Failed to attach bill file.');
+      for (const file of files) {
+        try {
+          const processed = await processBillAttachment(file);
+          added.push({
+            id: `bill_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            fileName: processed.billFileName,
+            fileType: processed.billFileType,
+            dataUrl: processed.billDataUrl,
+          });
+        } catch (err) {
+          errors.push(
+            `${file.name}: ${err instanceof Error ? err.message : 'Failed to attach bill file.'}`
+          );
+        }
+      }
+
+      if (added.length > 0) {
+        setBillAttachments((prev) => [...prev, ...added]);
+      }
+
+      if (skippedCount > 0) {
+        errors.push(
+          isHi
+            ? `लिमिट (${MAX_BILL_ATTACHMENTS}) के कारण ${skippedCount} अतिरिक्त फ़ाइल नहीं जोड़ी गई।`
+            : `${skippedCount} extra file(s) skipped due to ${MAX_BILL_ATTACHMENTS}-bill limit.`
+        );
+      }
+      if (errors.length > 0) {
+        setUploadError(errors.join(' '));
+      }
+    } finally {
+      setUploadingBills(false);
     }
   };
 
@@ -509,6 +580,7 @@ export function PoReceivePanel({
         billNumber,
         supplierName,
         poNumber,
+        orderNumber,
       });
 
       for (const item of validItems) {
@@ -547,7 +619,7 @@ export function PoReceivePanel({
               rackId: resolvedRack.rackId,
               rackCode: resolvedRack.rackCode,
               quantity: item.receivedQty,
-              referenceNo: billNumber.trim() || grnNumber,
+              referenceNo: billNumber.trim() || orderNumber.trim() || grnNumber,
               remarks: refNote,
             },
             `GRN Stock IN ${item.partNumber} (+${item.receivedQty})`
@@ -555,11 +627,13 @@ export function PoReceivePanel({
         }
       }
 
+      const primaryBill = billAttachments[0];
       const record: PurchaseReceiptRecord = {
         id: `grn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         organizationId,
         grnNumber,
         poNumber: poNumber.trim(),
+        orderNumber: orderNumber.trim(),
         supplierName: supplierName.trim(),
         billNumber: billNumber.trim(),
         billDate,
@@ -568,9 +642,10 @@ export function PoReceivePanel({
         totalItems: validItems.length,
         totalQty: Math.round(validItems.reduce((s, i) => s + i.receivedQty, 0) * 1000) / 1000,
         totalAmount: Math.round(validItems.reduce((s, i) => s + i.lineTotal, 0) * 100) / 100,
-        billFileName,
-        billFileType,
-        billDataUrl,
+        billAttachments: billAttachments.length > 0 ? billAttachments : undefined,
+        billFileName: primaryBill?.fileName,
+        billFileType: primaryBill?.fileType,
+        billDataUrl: primaryBill?.dataUrl,
         items: validItems,
         receivedBy: currentUser.displayName || currentUser.email || 'Staff',
         createdAtIso: new Date().toISOString(),
@@ -582,10 +657,9 @@ export function PoReceivePanel({
       setSupplierName('');
       setBillNumber('');
       setPoNumber('');
+      setOrderNumber('');
       setNotes('');
-      setBillFileName(undefined);
-      setBillFileType(undefined);
-      setBillDataUrl(undefined);
+      setBillAttachments([]);
 
       onShowToast?.(
         isHi
@@ -637,16 +711,20 @@ export function PoReceivePanel({
                 : 'Add received items, attach invoice photo/PDF, and update stock automatically.'}
             </p>
           </div>
-          {billFileName && (
+          {billAttachments.length > 0 && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              {billFileName}
+              {billAttachments.length === 1
+                ? billAttachments[0].fileName
+                : isHi
+                  ? `${billAttachments.length} बिल जुड़े`
+                  : `${billAttachments.length} Bills Attached`}
             </span>
           )}
         </div>
 
         {/* Bill & Supplier Metadata */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
               {isHi ? 'सप्लायर / कंपनी का नाम' : 'Supplier / Vendor Name'}
@@ -694,55 +772,122 @@ export function PoReceivePanel({
               className="rs-input w-full h-9 px-3 rounded-md text-sm font-mono"
             />
           </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              {isHi ? 'ऑर्डर नंबर (वैकल्पिक)' : 'Order Number (Optional)'}
+            </label>
+            <input
+              type="text"
+              value={orderNumber}
+              onChange={(e) => setOrderNumber(e.target.value)}
+              placeholder="ORD-..."
+              className="rs-input w-full h-9 px-3 rounded-md text-sm font-mono"
+            />
+          </div>
         </div>
 
-        {/* Bill Upload + Notes Row */}
+        {/* Multi-Bill Upload + Notes Row */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              {isHi ? 'बिल फोटो / PDF अपलोड करें (वैकल्पिक)' : 'Upload Bill Photo / PDF (Optional)'}
+              {isHi
+                ? 'बिल फोटो / PDF अपलोड करें (एक से ज़्यादा जोड़ सकते हैं)'
+                : 'Upload Bill Photos / PDFs (Multiple Allowed)'}
             </label>
             <div className="flex flex-wrap items-center gap-2.5">
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple
                 accept="image/*,application/pdf"
                 className="hidden"
                 onChange={(e) => {
-                  void handleBillFileChange(e.target.files?.[0]);
+                  void handleBillFilesChange(e.target.files);
                   e.target.value = '';
                 }}
               />
               <button
                 type="button"
+                disabled={uploadingBills || billAttachments.length >= MAX_BILL_ATTACHMENTS}
                 onClick={() => fileInputRef.current?.click()}
-                className="rs-btn-secondary h-9 px-3.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5"
+                className="rs-btn-secondary h-9 px-3.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
               >
                 <Upload className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
-                <span>{billDataUrl ? (isHi ? 'बिल बदलें' : 'Change Bill') : (isHi ? 'बिल चुनें (फोटो/PDF)' : 'Upload Bill (Photo/PDF)')}</span>
+                <span>
+                  {uploadingBills
+                    ? isHi
+                      ? 'जोड़ा जा रहा है...'
+                      : 'Adding...'
+                    : billAttachments.length > 0
+                      ? isHi
+                        ? `+ और बिल जोड़ें (${billAttachments.length}/${MAX_BILL_ATTACHMENTS})`
+                        : `+ Add More Bills (${billAttachments.length}/${MAX_BILL_ATTACHMENTS})`
+                      : isHi
+                        ? 'बिल चुनें (फोटो/PDF)'
+                        : 'Upload Bills (Photo/PDF)'}
+                </span>
               </button>
-              {billDataUrl && (
+              {billAttachments.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
-                    setBillFileName(undefined);
-                    setBillFileType(undefined);
-                    setBillDataUrl(undefined);
+                    setBillAttachments([]);
+                    setUploadError(null);
                   }}
                   className="h-9 px-2.5 rounded-md text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1"
                 >
                   <X className="w-3.5 h-3.5" />
-                  <span>{isHi ? 'हटाएं' : 'Remove'}</span>
+                  <span>{isHi ? 'सभी हटाएं' : 'Clear All'}</span>
                 </button>
               )}
             </div>
+            {billAttachments.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {billAttachments.map((att, idx) => (
+                  <div
+                    key={att.id}
+                    className="group relative flex items-center gap-2 pl-1.5 pr-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 max-w-full"
+                  >
+                    {att.fileType === 'image' ? (
+                      <img
+                        src={att.dataUrl}
+                        alt={att.fileName}
+                        className="w-8 h-8 rounded object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-8 h-8 rounded bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 flex items-center justify-center shrink-0">
+                        <FileText className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+                      </div>
+                    )}
+                    <div className="min-w-0 max-w-[140px]">
+                      <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                        #{idx + 1} · {att.fileName}
+                      </p>
+                      <p className="text-[10px] uppercase font-mono text-slate-500 dark:text-slate-400">
+                        {att.fileType === 'pdf' ? 'PDF' : isHi ? 'फोटो' : 'Photo'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBillAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                      }
+                      aria-label={`${isHi ? 'हटाएं' : 'Remove'} ${att.fileName}`}
+                      className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             {uploadError && (
               <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{uploadError}</p>
             )}
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
               {isHi
-                ? 'फोटो अपने आप कंप्रेस होती है; PDF अधिकतम 2 MB। बिल इस डिवाइस में सुरक्षित रहते हैं।'
-                : 'Photos auto-compress; PDF up to 2 MB. Bill attachments are stored locally on this device.'}
+                ? `एक साथ 2–3 या अधिकतम ${MAX_BILL_ATTACHMENTS} बिल फोटो/PDF जोड़ सकते हैं। फोटो अपने आप कंप्रेस होती है; PDF अधिकतम 2 MB।`
+                : `Attach 2, 3, or up to ${MAX_BILL_ATTACHMENTS} bill photos/PDFs. Photos auto-compress; PDF up to 2 MB each.`}
             </p>
           </div>
           <div>
@@ -1096,7 +1241,9 @@ export function PoReceivePanel({
           </p>
         ) : (
           <ul className="divide-y divide-slate-200 dark:divide-slate-800">
-            {receipts.map((rec) => (
+            {receipts.map((rec) => {
+              const recAttachments = getReceiptAttachments(rec);
+              return (
               <li
                 key={rec.id}
                 className="rs-table-row px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
@@ -1112,10 +1259,28 @@ export function PoReceivePanel({
                         Bill #{rec.billNumber}
                       </span>
                     )}
-                    {rec.billDataUrl && (
+                    {rec.poNumber && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px]">
+                        PO {rec.poNumber}
+                      </span>
+                    )}
+                    {rec.orderNumber && (
+                      <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-mono text-[11px]">
+                        Order {rec.orderNumber}
+                      </span>
+                    )}
+                    {recAttachments.length > 0 && (
                       <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
                         <FileText className="w-3 h-3" />
-                        {rec.billFileType === 'pdf' ? 'PDF' : isHi ? 'फोटो' : 'Photo'}
+                        {recAttachments.length === 1
+                          ? recAttachments[0].fileType === 'pdf'
+                            ? 'PDF'
+                            : isHi
+                              ? 'फोटो'
+                              : 'Photo'
+                          : isHi
+                            ? `${recAttachments.length} बिल`
+                            : `${recAttachments.length} Bills`}
                       </span>
                     )}
                   </div>
@@ -1154,7 +1319,8 @@ export function PoReceivePanel({
                   )}
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </section>
@@ -1176,7 +1342,13 @@ export function PoReceivePanel({
                   {previewReceipt.grnNumber}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  {[previewReceipt.supplierName, previewReceipt.billNumber ? `Bill #${previewReceipt.billNumber}` : '', previewReceipt.billDate]
+                  {[
+                    previewReceipt.supplierName,
+                    previewReceipt.billNumber ? `Bill #${previewReceipt.billNumber}` : '',
+                    previewReceipt.poNumber ? `PO ${previewReceipt.poNumber}` : '',
+                    previewReceipt.orderNumber ? `Order ${previewReceipt.orderNumber}` : '',
+                    previewReceipt.billDate,
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                 </p>
@@ -1190,20 +1362,45 @@ export function PoReceivePanel({
               </button>
             </div>
             <div className="p-4 overflow-y-auto space-y-4">
-              {previewReceipt.billDataUrl && (
+              {previewAttachments.length > 0 && (() => {
+                const safeIdx = Math.min(activePreviewIdx, previewAttachments.length - 1);
+                const activeAtt = previewAttachments[safeIdx];
+                const activeBlobUrl = previewBlobUrls[activeAtt.id];
+                return (
                 <div className="border border-slate-200 dark:border-slate-700 rounded-md overflow-hidden bg-slate-50 dark:bg-slate-900">
+                  {previewAttachments.length > 1 && (
+                    <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/70 flex flex-wrap items-center gap-1.5">
+                      {previewAttachments.map((att, idx) => (
+                        <button
+                          key={att.id}
+                          type="button"
+                          onClick={() => setActivePreviewIdx(idx)}
+                          className={`px-2.5 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                            idx === safeIdx
+                              ? 'bg-blue-700 text-white'
+                              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <FileText className="w-3 h-3 shrink-0" />
+                          <span className="truncate max-w-[140px]">
+                            {isHi ? `बिल ${idx + 1}` : `Bill ${idx + 1}`}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200 truncate">
                       <FileText className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
                       <span className="truncate">
-                        {previewReceipt.billFileName ||
-                          (previewReceipt.billFileType === 'pdf' ? 'bill.pdf' : 'bill.jpg')}
+                        {activeAtt.fileName ||
+                          (activeAtt.fileType === 'pdf' ? 'bill.pdf' : 'bill.jpg')}
                       </span>
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
-                      {previewBlobUrl && (
+                      {activeBlobUrl && (
                         <a
-                          href={previewBlobUrl}
+                          href={activeBlobUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="rs-btn-secondary h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1"
@@ -1213,10 +1410,10 @@ export function PoReceivePanel({
                         </a>
                       )}
                       <a
-                        href={previewBlobUrl || previewReceipt.billDataUrl}
+                        href={activeBlobUrl || activeAtt.dataUrl}
                         download={
-                          previewReceipt.billFileName ||
-                          `${previewReceipt.grnNumber}.${previewReceipt.billFileType === 'pdf' ? 'pdf' : 'jpg'}`
+                          activeAtt.fileName ||
+                          `${previewReceipt.grnNumber}_${safeIdx + 1}.${activeAtt.fileType === 'pdf' ? 'pdf' : 'jpg'}`
                         }
                         className="rs-btn-primary h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1"
                       >
@@ -1225,12 +1422,12 @@ export function PoReceivePanel({
                       </a>
                     </div>
                   </div>
-                  {previewReceipt.billFileType === 'pdf' ? (
-                    previewBlobUrl ? (
+                  {activeAtt.fileType === 'pdf' ? (
+                    activeBlobUrl ? (
                       <>
                         <iframe
-                          title={previewReceipt.billFileName || 'Bill PDF'}
-                          src={previewBlobUrl}
+                          title={activeAtt.fileName || 'Bill PDF'}
+                          src={activeBlobUrl}
                           className="w-full h-[380px] border-0 bg-white"
                         />
                         <p className="px-3 py-1.5 text-[11px] text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-700">
@@ -1248,13 +1445,14 @@ export function PoReceivePanel({
                     )
                   ) : (
                     <img
-                      src={previewBlobUrl || previewReceipt.billDataUrl}
-                      alt={previewReceipt.billFileName || 'Bill photo'}
+                      src={activeBlobUrl || activeAtt.dataUrl}
+                      alt={activeAtt.fileName || 'Bill photo'}
                       className="w-full max-h-[420px] object-contain"
                     />
                   )}
                 </div>
-              )}
+                );
+              })()}
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="rs-table-head text-[11px] font-semibold uppercase text-slate-600 dark:text-slate-300">

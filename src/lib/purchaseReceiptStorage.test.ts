@@ -5,6 +5,7 @@ import {
   buildGrnReferenceNote,
   findExactPartForGrn,
   generateGrnNumber,
+  getReceiptAttachments,
   resolveGrnPartAutofill,
   validateGrnItems,
 } from './purchaseReceiptStorage.ts';
@@ -26,7 +27,7 @@ test('generateGrnNumber increments sequence per IST date', () => {
   assert.equal(next, 'GRN-20261229-0008');
 });
 
-test('buildGrnReferenceNote combines GRN, Bill, PO, and supplier safely', () => {
+test('buildGrnReferenceNote combines GRN, Bill, PO, Order, and supplier safely', () => {
   const note = buildGrnReferenceNote({
     grnNumber: 'GRN-20261229-0001',
     billNumber: 'INV-42',
@@ -34,6 +35,18 @@ test('buildGrnReferenceNote combines GRN, Bill, PO, and supplier safely', () => 
     supplierName: 'Global Spares Ltd',
   });
   assert.equal(note, 'GRN-20261229-0001 · Bill #INV-42 · PO PO-2026-0003 · Global Spares Ltd');
+
+  const noteWithOrder = buildGrnReferenceNote({
+    grnNumber: 'GRN-20261229-0001',
+    billNumber: 'INV-42',
+    poNumber: 'PO-2026-0003',
+    orderNumber: 'ORD-7788',
+    supplierName: 'Global Spares Ltd',
+  });
+  assert.equal(
+    noteWithOrder,
+    'GRN-20261229-0001 · Bill #INV-42 · PO PO-2026-0003 · Order ORD-7788 · Global Spares Ltd'
+  );
 });
 
 test('validateGrnItems enforces rack, new-part description, and calculates decimal totals', () => {
@@ -214,3 +227,28 @@ test('findExactPartForGrn and resolveGrnPartAutofill fill description and best a
   // Unknown part returns null
   assert.equal(resolveGrnPartAutofill('UNKNOWN-1', parts, balances, racks), null);
 });
+
+test('getReceiptAttachments supports multiple bills and legacy single-bill fallback', () => {
+  assert.deepEqual(getReceiptAttachments({}), []);
+
+  const legacy = getReceiptAttachments({
+    billDataUrl: 'data:application/pdf;base64,AAAA',
+    billFileName: 'inv1.pdf',
+    billFileType: 'pdf',
+  });
+  assert.equal(legacy.length, 1);
+  assert.equal(legacy[0].fileName, 'inv1.pdf');
+  assert.equal(legacy[0].fileType, 'pdf');
+
+  const multi = getReceiptAttachments({
+    billAttachments: [
+      { id: 'b1', fileName: 'page1.jpg', fileType: 'image', dataUrl: 'data:image/jpeg;base64,AA' },
+      { id: 'b2', fileName: 'page2.jpg', fileType: 'image', dataUrl: 'data:image/jpeg;base64,BB' },
+      { id: 'b3', fileName: 'invoice.pdf', fileType: 'pdf', dataUrl: 'data:application/pdf;base64,CC' },
+    ],
+    billDataUrl: 'data:image/jpeg;base64,AA',
+  });
+  assert.equal(multi.length, 3);
+  assert.equal(multi[2].fileName, 'invoice.pdf');
+});
+
