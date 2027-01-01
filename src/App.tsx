@@ -3809,6 +3809,8 @@ export default function App() {
       <AppShell
         t={t}
         language={language}
+        theme={theme}
+        onChangeTheme={handleChangeTheme}
         activeSection={activeSection}
         onSelectSection={navigateToSection}
         user={userProfile}
@@ -3952,10 +3954,15 @@ export default function App() {
           <DashboardView
             t={t}
             language={language}
+            userName={userProfile.displayName}
+            organizationName={
+              settings?.organizationName ?? currentOrganization?.storeName ?? t('appName')
+            }
             parts={parts}
             racks={racks}
             balances={activeBalances}
             movements={movements}
+            vehicleEntries={vehicleEntries}
             onNavigate={navigateToSection}
             onNavigateToInventoryParts={() => {
               setInventorySubTab('parts');
@@ -3964,6 +3971,14 @@ export default function App() {
             onNavigateToFsn={(mode) => {
               setFsnFilterRequest(mode);
               setActiveSection('fsnAgeing');
+            }}
+            onFocusRack={(rackId) => {
+              setFocusedRackRequest((prev) => ({
+                rackId,
+                nonce: (prev?.nonce ?? 0) + 1,
+              }));
+              setInventorySubTab('racks');
+              setActiveSection('inventory');
             }}
             onQuickSearchInventory={handleQuickSearchInventory}
             onOpenScanner={() => setScannerOpen(true)}

@@ -154,11 +154,11 @@ export function NotificationCenter({
         onClick={() => setIsOpen(!isOpen)}
         aria-label={t('notificationsTitle')}
         aria-expanded={isOpen}
-        className="rs-btn-secondary relative min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-300"
+        className="rs-btn-secondary relative h-9 w-9 rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-200 transition-all duration-300 ease-in-out"
       >
         <Bell className="w-4 h-4" />
         {totalAlerts > 0 && (
-          <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-600 text-white text-[10px] font-mono font-bold flex items-center justify-center tabular-nums ring-2 ring-white dark:ring-slate-900">
+          <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-orange-500 text-white text-[10px] font-mono font-bold flex items-center justify-center tabular-nums ring-2 ring-white dark:ring-[#0d1321] shadow-sm shadow-orange-500/40">
             {totalAlerts > 99 ? '99+' : totalAlerts}
           </span>
         )}
@@ -167,21 +167,21 @@ export function NotificationCenter({
       <AnimatePresence>
         {isOpen && (
           <motion.div
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.15, ease: RS_EASE }}
+            initial={{ opacity: 0, y: -4, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+            transition={{ duration: 0.18, ease: RS_EASE }}
             style={{ transformOrigin: 'top right' }}
-            className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl z-50 overflow-hidden"
+            className="rs-glass-panel absolute right-0 mt-2 w-80 sm:w-96 rounded-xl z-50 overflow-hidden"
           >
-            <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-800/40">
+            <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between bg-slate-50/80 dark:bg-slate-900/60">
               <div className="flex items-center gap-2">
-                <Bell className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <Bell className="w-4 h-4 text-orange-500 dark:text-orange-400" />
                 <h3 className="text-xs font-semibold tracking-tight text-slate-800 dark:text-slate-100">
                   {t('notificationsAndAlertsTitle')}
                 </h3>
                 {totalAlerts > 0 && (
-                  <span className="text-xs font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-400">
+                  <span className="text-xs font-mono font-semibold tabular-nums text-orange-600 dark:text-orange-400">
                     · {totalAlerts}
                   </span>
                 )}

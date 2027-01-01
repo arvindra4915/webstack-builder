@@ -14,21 +14,23 @@ import {
   ExternalLink,
   FileSpreadsheet,
   History,
-  Layers,
   LayoutDashboard,
   Lock,
   LogOut,
+  MapPin,
   Menu,
+  Moon,
   Package,
   RefreshCw,
   Rows3,
+  ScanLine,
   Search,
   Settings,
   ShieldCheck,
+  Sun,
   Truck,
   Unlock,
   Users,
-  Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -41,7 +43,13 @@ import {
   isAdminRole,
   isPlatformOwnerRole,
 } from '../lib/inventoryService.ts';
-import type { Language, NavSection, UserProfile, UserRole } from '../types/rackstock.ts';
+import type {
+  Language,
+  NavSection,
+  ThemeMode,
+  UserProfile,
+  UserRole,
+} from '../types/rackstock.ts';
 import { RS_EASE } from './MotionPrimitives.tsx';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { NotificationCenter } from './NotificationCenter.tsx';
@@ -50,6 +58,8 @@ import { AdsterraBanner } from './AdsterraBanner.tsx';
 interface AppShellProps {
   t: (key: TranslationKey) => string;
   language?: Language;
+  theme?: ThemeMode;
+  onChangeTheme?: (nextTheme: ThemeMode) => void;
   activeSection: NavSection;
   onSelectSection: (section: NavSection) => void;
   user: UserProfile;
@@ -135,6 +145,25 @@ const MOBILE_PRIMARY_IDS: NavSection[] = [
   'vehicleRegister',
 ];
 
+function RackStockLogoMark({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect x="3" y="3" width="3" height="18" rx="1" fill="currentColor" />
+      <rect x="18" y="3" width="3" height="18" rx="1" fill="currentColor" />
+      <rect x="5" y="7" width="14" height="2.4" rx="0.8" fill="currentColor" />
+      <rect x="5" y="13" width="14" height="2.4" rx="0.8" fill="currentColor" />
+      <rect x="5" y="18.6" width="14" height="2.4" rx="0.8" fill="currentColor" opacity="0.85" />
+      <rect x="7.5" y="3.5" width="4" height="3.5" rx="0.8" fill="#ffffff" opacity="0.9" />
+      <rect x="12.5" y="9.4" width="4" height="3.6" rx="0.8" fill="#ffffff" opacity="0.82" />
+    </svg>
+  );
+}
+
 function roleLabel(role: UserRole, t: (key: TranslationKey) => string): string {
   if (role === 'PLATFORM_OWNER') return t('rolePlatformOwner');
   if (role === 'STORE_ADMIN') return t('roleStoreAdmin');
@@ -142,9 +171,20 @@ function roleLabel(role: UserRole, t: (key: TranslationKey) => string): string {
   return t('roleStoreStaff');
 }
 
+function isEffectiveDark(theme: ThemeMode): boolean {
+  if (theme === 'dark') return true;
+  if (theme === 'light') return false;
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+  return false;
+}
+
 export function AppShell({
   t,
   language = 'en',
+  theme = 'system',
+  onChangeTheme,
   activeSection,
   onSelectSection,
   user,
@@ -163,7 +203,7 @@ export function AppShell({
   deadStockCount = 0,
   syncing,
   onSyncNow,
-  onOpenScanner: _onOpenScanner,
+  onOpenScanner,
   onSignOut,
   backupStatus,
   isPinLocked = false,
@@ -176,6 +216,13 @@ export function AppShell({
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [backupBannerDismissed, setBackupBannerDismissed] = useState(false);
+
+  const darkActive = isEffectiveDark(theme);
+
+  const handleToggleTheme = () => {
+    if (!onChangeTheme) return;
+    onChangeTheme(darkActive ? 'light' : 'dark');
+  };
 
   const visibleNav = ALL_NAV_ITEMS.filter((item) => {
     if (!item.access) return true;
@@ -200,7 +247,11 @@ export function AppShell({
   const getItemBadge = (id: NavSection): { count: number; danger?: boolean } | null => {
     if (id === 'platform' && pendingStoresCount > 0) return { count: pendingStoresCount };
     if (id === 'users' && pendingApprovalsCount > 0) return { count: pendingApprovalsCount };
-    if (id === 'adjustmentRequests' && isAdminRole(user.role) && pendingAdjustmentRequestsCount > 0) {
+    if (
+      id === 'adjustmentRequests' &&
+      isAdminRole(user.role) &&
+      pendingAdjustmentRequestsCount > 0
+    ) {
       return { count: pendingAdjustmentRequestsCount };
     }
     if (id === 'reorderPo' && lowStockCount > 0) return { count: lowStockCount };
@@ -243,43 +294,48 @@ export function AppShell({
     .join('');
 
   return (
-    <div className="min-h-screen w-full max-w-full min-w-0 overflow-x-clip flex flex-col lg:flex-row rs-canvas-bg text-slate-900 dark:text-slate-100">
-      {/* Desktop Left Sidebar — Option 2 OEM DMS steel-blue styling */}
+    <div className="min-h-screen w-full max-w-full min-w-0 overflow-x-clip flex flex-col lg:flex-row rs-canvas-bg text-slate-900 dark:text-white">
+      {/* Desktop Left Sidebar */}
       {desktopSidebarOpen && (
-        <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white dark:bg-[#111827] border-r border-slate-300 dark:border-slate-800 print:hidden">
-          {/* Brand Wordmark & Uploaded Workshop Logo */}
-          <div className="h-14 px-4 flex items-center gap-2.5 border-b border-slate-300 dark:border-slate-800 shrink-0">
+        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen rs-glass-panel border-y-0 border-l-0 border-r border-slate-200 dark:border-white/[0.08] print:hidden">
+          {/* Brand Logo */}
+          <div className="h-16 px-4 flex items-center gap-3 border-b border-slate-200/80 dark:border-white/[0.07] shrink-0">
             {organizationLogoUrl ? (
               <img
                 src={organizationLogoUrl}
                 alt=""
-                className="w-7 h-7 rounded object-contain bg-white border border-slate-200 dark:border-slate-700 shrink-0"
+                className="w-9 h-9 rounded-xl object-contain bg-white border border-slate-200 dark:border-white/10 shrink-0 shadow-sm"
               />
             ) : (
-              <div className="w-7 h-7 rounded bg-blue-700 dark:bg-blue-600 text-white flex items-center justify-center shrink-0">
-                <Layers className="w-4 h-4" aria-hidden="true" />
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-orange-500 to-orange-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-orange-500/25">
+                <RackStockLogoMark className="w-5 h-5" />
               </div>
             )}
             <button
               type="button"
               onClick={() => onSelectSection('dashboard')}
-              className="font-display text-[15px] font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate text-left hover:text-blue-700 dark:hover:text-blue-400 transition-colors"
+              className="min-w-0 text-left group"
             >
-              {organizationName || t('appName')}
+              <span className="block font-display text-[17px] font-bold tracking-tight text-slate-900 dark:text-white group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors duration-300 leading-tight truncate">
+                {t('appName')}
+              </span>
+              <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate leading-tight">
+                {organizationName || (language === 'hi' ? 'स्पेयर पार्ट्स सिस्टम' : 'Spare Parts Inventory')}
+              </span>
             </button>
           </div>
 
           {/* Navigation Groups */}
-          <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
+          <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
             {groups.map((grp) => {
               const items = visibleNav.filter((n) => n.group === grp.id);
               if (items.length === 0) return null;
               return (
                 <div key={grp.id}>
-                  <p className="px-2.5 mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400 dark:text-slate-500">
                     {t(grp.titleKey)}
                   </p>
-                  <nav className="space-y-0.5">
+                  <nav className="space-y-1">
                     {items.map((item) => {
                       const Icon = item.icon;
                       const active = activeSection === item.id;
@@ -289,22 +345,24 @@ export function AppShell({
                           key={item.id}
                           href={getSectionHref(item.id)}
                           onClick={(e) => handleNavLinkClick(e, item.id)}
-                          className={`relative w-full min-h-[36px] px-2.5 py-1.5 rounded-md flex items-center gap-2.5 text-[13px] transition-colors whitespace-nowrap no-underline ${
+                          className={`group relative w-full min-h-[38px] px-3 py-2 rounded-lg flex items-center gap-3 text-[13px] transition-all duration-300 ease-in-out whitespace-nowrap no-underline ${
                             active
-                              ? 'text-blue-700 dark:text-blue-300 font-semibold'
-                              : 'text-slate-700 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-slate-100 dark:hover:bg-slate-800/70 font-medium'
+                              ? 'text-orange-600 dark:text-orange-400 font-semibold'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/90 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.05] font-medium'
                           }`}
                         >
                           {active && (
                             <motion.span
                               layoutId="rs-sidebar-active"
-                              transition={{ duration: 0.18, ease: 'easeOut' }}
-                              className="absolute inset-0 rounded-md bg-blue-50 dark:bg-blue-950/60 border-l-2 border-blue-700 dark:border-blue-400 -z-0"
+                              transition={{ duration: 0.22, ease: RS_EASE }}
+                              className="absolute inset-0 rounded-lg bg-orange-500/10 dark:bg-orange-500/[0.14] border border-orange-500/25 dark:border-orange-400/25 shadow-sm shadow-orange-500/5 -z-0"
                             />
                           )}
                           <Icon
-                            className={`relative z-10 w-4 h-4 shrink-0 ${
-                              active ? 'text-blue-700 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'
+                            className={`relative z-10 w-[18px] h-[18px] shrink-0 transition-transform duration-300 ease-in-out group-hover:scale-105 ${
+                              active
+                                ? 'text-orange-500 dark:text-orange-400'
+                                : 'text-slate-400 group-hover:text-slate-700 dark:text-slate-500 dark:group-hover:text-slate-200'
                             }`}
                             aria-hidden="true"
                           />
@@ -314,10 +372,10 @@ export function AppShell({
                           {badge && (
                             <span
                               title={String(badge.count)}
-                              className={`relative z-10 px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-bold leading-none shrink-0 ${
+                              className={`relative z-10 px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-bold leading-none shrink-0 ${
                                 badge.danger
-                                  ? 'bg-rose-600 text-white'
-                                  : 'bg-amber-600 text-white'
+                                  ? 'bg-rose-500 text-white'
+                                  : 'bg-orange-500 text-white'
                               }`}
                             >
                               {formatBadgeCount(badge.count)}
@@ -331,87 +389,81 @@ export function AppShell({
               );
             })}
 
-            {/* Connectivity & Sync Status */}
-            <div className="px-1 pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
-              <div className="px-2.5 py-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-xs space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-medium">
-                    {isOnline ? (
-                      <>
-                        <Wifi className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                        <span className="text-emerald-700 dark:text-emerald-400">
-                          {t('onlineLabel')}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <WifiOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                        <span className="text-amber-700 dark:text-amber-400">
-                          {t('offlineLabel')}
-                        </span>
-                      </>
-                    )}
-                  </span>
-                  {pendingCount > 0 && (
-                    <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400 font-semibold">
-                      {pendingCount}
-                    </span>
-                  )}
+            {/* Hardware Scanner Connection Badge + Sync Status */}
+            <div className="pt-3 border-t border-slate-200/80 dark:border-white/[0.07] space-y-2.5">
+              <button
+                type="button"
+                onClick={onOpenScanner}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-slate-900/55 hover:border-orange-500/40 dark:hover:border-blue-500/40 transition-all duration-300 ease-in-out flex items-center gap-2.5 text-left group"
+              >
+                <div className="w-8 h-8 rounded-lg bg-emerald-500/12 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <ScanLine className="w-4 h-4 group-hover:scale-105 transition-transform duration-300" />
                 </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {language === 'hi' ? 'स्कैनर तैयार [USB/BT]' : 'Scanner Ready [USB/BT]'}
+                  </p>
+                  <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    <span>{language === 'hi' ? 'कैमरा / बारकोड खोलें' : 'Tap to scan barcode'}</span>
+                  </p>
+                </div>
+              </button>
 
-                {pendingCount > 0 && isOnline && (
-                  <button
-                    type="button"
-                    disabled={syncing}
-                    onClick={onSyncNow}
-                    className="rs-btn-primary w-full h-7 px-2 rounded-md text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${syncing ? 'animate-spin' : ''}`} />
-                    <span>{syncing ? t('syncing') : t('syncNow')}</span>
-                  </button>
-                )}
+              {pendingCount > 0 && isOnline && (
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={onSyncNow}
+                  className="rs-btn-primary w-full h-8 px-2.5 rounded-lg text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                  <span>
+                    {syncing ? t('syncing') : `${t('syncNow')} (${pendingCount})`}
+                  </span>
+                </button>
+              )}
 
-                {backupStatus && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSelectSection(isAdminRole(user.role) ? 'backup' : 'excel')
-                    }
-                    className="w-full pt-1.5 border-t border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
-                    title={t('viewBackupStatus')}
-                  >
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        backupStatus.hasUnsavedChanges
-                          ? 'bg-amber-500'
-                          : backupStatus.lastBackupAt
-                            ? 'bg-emerald-500'
-                            : 'bg-slate-400'
-                      }`}
-                    />
-                    <span className="truncate">
-                      {t('lastBackupLabel')}{' '}
-                      {formatRelativeBackupTime(backupStatus.lastBackupAt, language)}
-                    </span>
-                  </button>
-                )}
-              </div>
+              {backupStatus && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSelectSection(isAdminRole(user.role) ? 'backup' : 'excel')
+                  }
+                  className="w-full px-3 py-1.5 rounded-lg flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-white/[0.04] transition-colors duration-300"
+                  title={t('viewBackupStatus')}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      backupStatus.hasUnsavedChanges
+                        ? 'bg-orange-500'
+                        : backupStatus.lastBackupAt
+                          ? 'bg-emerald-500'
+                          : 'bg-slate-400'
+                    }`}
+                  />
+                  <span className="truncate">
+                    {t('lastBackupLabel')}{' '}
+                    {formatRelativeBackupTime(backupStatus.lastBackupAt, language)}
+                  </span>
+                </button>
+              )}
 
               <PWAInstallButton t={t} compact />
             </div>
           </div>
 
           {/* User Footer */}
-          <div className="p-3 border-t border-slate-300 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="p-3 border-t border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div
                 aria-hidden="true"
-                className="w-8 h-8 rounded bg-blue-700/10 dark:bg-blue-500/20 text-xs font-display font-bold text-blue-700 dark:text-blue-300 flex items-center justify-center shrink-0"
+                className="w-9 h-9 rounded-lg bg-gradient-to-br from-blue-600 to-purple-600 text-xs font-display font-bold text-white flex items-center justify-center shrink-0 shadow-sm"
               >
                 {userInitials}
               </div>
               <div className="min-w-0">
-                <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                <p className="text-[13px] font-semibold text-slate-900 dark:text-white truncate">
                   {user.displayName}
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -424,7 +476,7 @@ export function AppShell({
               onClick={onSignOut}
               aria-label={t('signOut')}
               title={t('signOut')}
-              className="rs-btn-secondary h-8 w-8 rounded-md flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 dark:text-slate-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 shrink-0"
+              className="rs-btn-secondary h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:text-slate-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 shrink-0"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -434,14 +486,15 @@ export function AppShell({
 
       {/* Main Column */}
       <div className="flex-1 w-full max-w-full min-w-0 flex flex-col">
-        {/* Compact Mobile Sticky Header (48px) */}
-        <header className="lg:hidden rs-navbar sticky top-0 z-30 w-full max-w-full h-12 px-3 sm:px-5 gap-3 bg-white dark:bg-[#111827] border-b border-slate-300 dark:border-slate-800 print:hidden">
-          <div className="flex items-center gap-2 min-w-0">
+        {/* Mobile Sticky Header (52px) */}
+        <header className="lg:hidden rs-navbar rs-glass-panel sticky top-0 z-30 w-full max-w-full h-[52px] px-3 sm:px-4 gap-2.5 border-x-0 border-t-0 print:hidden">
+          <div className="flex items-center gap-2.5 min-w-0">
             {activeSection !== 'dashboard' ? (
               <button
                 type="button"
                 onClick={() => onSelectSection('dashboard')}
-                className="rs-btn-secondary w-8 h-8 rounded-md flex items-center justify-center text-slate-700 dark:text-slate-300 shrink-0"
+                aria-label={t('navDashboard')}
+                className="rs-btn-secondary w-9 h-9 rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0"
                 title={t('navDashboard')}
               >
                 <ArrowLeft className="w-4 h-4" />
@@ -450,28 +503,59 @@ export function AppShell({
               <img
                 src={organizationLogoUrl}
                 alt=""
-                className="w-7 h-7 rounded object-contain bg-white border border-slate-200 dark:border-slate-700 shrink-0"
+                className="w-8 h-8 rounded-lg object-contain bg-white border border-slate-200 dark:border-white/10 shrink-0"
               />
-            ) : null}
-            <span className="font-display text-[15px] font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">
-              {t(activeNavDef.labelKey)}
+            ) : (
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-orange-500 to-orange-600 text-white flex items-center justify-center shrink-0 shadow-sm shadow-orange-500/25">
+                <RackStockLogoMark className="w-4 h-4" />
+              </div>
+            )}
+            <span className="font-display text-[15px] font-bold tracking-tight text-slate-900 dark:text-white truncate">
+              {activeSection === 'dashboard' ? t('appName') : t(activeNavDef.labelKey)}
             </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {!isOnline && (
               <span
-                className="text-xs font-medium text-amber-700 dark:text-amber-400 inline-flex items-center gap-1 mr-1"
+                className="text-xs font-medium text-amber-600 dark:text-amber-400 inline-flex items-center"
                 title={t('offlineLabel')}
               >
-                <WifiOff className="w-3.5 h-3.5" />
+                <WifiOff className="w-4 h-4" />
               </span>
+            )}
+            {onChangeTheme && (
+              <button
+                type="button"
+                onClick={handleToggleTheme}
+                aria-label={darkActive ? 'Switch to light mode' : 'Switch to dark mode'}
+                title={darkActive ? 'Light Mode' : 'Dark Mode'}
+                className="relative h-8 w-[58px] p-0.5 rounded-full bg-slate-200/90 dark:bg-slate-800/90 border border-slate-300/80 dark:border-white/15 flex items-center shrink-0 transition-all duration-300 ease-in-out shadow-inner"
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full shadow-sm transition-transform duration-300 ease-in-out flex items-center justify-center ${
+                    darkActive
+                      ? 'translate-x-[26px] bg-gradient-to-br from-blue-500 to-purple-600 text-white shadow-blue-500/40'
+                      : 'translate-x-0 bg-gradient-to-br from-orange-400 to-orange-500 text-white shadow-orange-500/40'
+                  }`}
+                >
+                  {darkActive ? (
+                    <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                </span>
+                <span className="w-full flex items-center justify-between px-1.5 text-slate-400 dark:text-slate-500 pointer-events-none">
+                  <Sun className="w-3 h-3 opacity-60" aria-hidden="true" />
+                  <Moon className="w-3 h-3 opacity-60" aria-hidden="true" />
+                </span>
+              </button>
             )}
             {isPinLocked && onOpenUnlockModal && (
               <button
                 type="button"
                 onClick={onOpenUnlockModal}
                 aria-label={t('unlockBtn')}
-                className="rs-btn-primary w-8 h-8 rounded-md flex items-center justify-center shrink-0"
+                className="rs-btn-primary w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
               >
                 <Unlock className="w-4 h-4" />
               </button>
@@ -481,54 +565,111 @@ export function AppShell({
               user={user}
               pendingStoresCount={pendingStoresCount}
               pendingApprovalsCount={pendingApprovalsCount}
+              pendingAdjustmentRequestsCount={
+                isAdminRole(user.role) ? pendingAdjustmentRequestsCount : 0
+              }
               lowStockCount={lowStockCount ?? 0}
               onNavigate={onSelectSection}
             />
           </div>
         </header>
 
-        {/* Desktop Compact Contextual Top Bar (56px) */}
-        <header className="hidden lg:flex rs-navbar w-full max-w-full h-14 px-4 sm:px-5 gap-4 bg-white dark:bg-[#111827] border-b border-slate-300 dark:border-slate-800 sticky top-0 z-20 print:hidden">
+        {/* Desktop Top Navigation Bar (64px) — zero overflow-x-auto so badges/dropdowns never clip */}
+        <header className="hidden lg:flex rs-navbar rs-glass-panel w-full max-w-full h-16 px-5 gap-4 border-x-0 border-t-0 sticky top-0 z-20 print:hidden">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setDesktopSidebarOpen((prev) => !prev)}
               aria-label={t('toggleSidebar')}
-              className="rs-btn-secondary w-8 h-8 rounded-md flex items-center justify-center text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 shrink-0"
+              className="rs-btn-secondary w-9 h-9 rounded-lg flex items-center justify-center text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white shrink-0"
               title={t('toggleSidebar')}
             >
               <Menu className="w-4 h-4" />
             </button>
-            <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm min-w-0">
-              <button
-                type="button"
-                onClick={() => onSelectSection('dashboard')}
-                className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 whitespace-nowrap shrink-0 transition-colors"
-              >
-                {organizationName || t('appName')}
-              </button>
-              <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-                /
-              </span>
-              <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {t(activeNavDef.labelKey)}
-              </span>
-            </nav>
-          </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {onOpenCommandPalette && (
+            {onOpenCommandPalette ? (
               <button
                 type="button"
                 onClick={onOpenCommandPalette}
-                title={language === 'hi' ? 'क्विक सर्च (Ctrl+K)' : 'Quick Jump (Ctrl+K)'}
-                className="rs-btn-secondary h-8 px-2.5 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+                title={language === 'hi' ? 'क्विक सर्च (Ctrl+K)' : 'Quick Search (Ctrl+K)'}
+                className="rs-input h-10 w-full max-w-md px-3.5 rounded-xl text-[13px] text-slate-500 dark:text-slate-400 flex items-center gap-2.5 text-left hover:border-orange-400/50 dark:hover:border-blue-500/40 transition-all duration-300 min-w-0"
               >
-                <Search className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                <span>{language === 'hi' ? 'खोजें...' : 'Search...'}</span>
-                <kbd className="hidden xl:inline-block px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[10px] font-mono leading-none">
-                  Ctrl+K
+                <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" aria-hidden="true" />
+                <span className="truncate flex-1">
+                  {language === 'hi'
+                    ? 'पार्ट्स, SKU, रैक लोकेशन खोजें...'
+                    : 'Search parts, SKUs, rack locations...'}
+                </span>
+                <kbd className="hidden xl:inline-flex items-center px-1.5 py-0.5 rounded-md border border-slate-200 dark:border-white/10 bg-slate-100/80 dark:bg-slate-800/80 text-[10px] font-mono text-slate-500 dark:text-slate-400 leading-none shrink-0">
+                  Ctrl + K
                 </kbd>
+              </button>
+            ) : (
+              <span className="font-semibold text-sm text-slate-900 dark:text-white truncate">
+                {t(activeNavDef.labelKey)}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {/* Location indicator */}
+            <div className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0">
+              <MapPin className="w-3.5 h-3.5 text-orange-500 shrink-0" aria-hidden="true" />
+              <span className="max-w-[160px] truncate">{organizationName || t('appName')}</span>
+            </div>
+
+            {/* Live Connection Status */}
+            <div
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 border ${
+                isOnline
+                  ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-400'
+                  : 'bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-400'
+              }`}
+              title={isOnline ? t('onlineLabel') : t('offlineLabel')}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isOnline ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              />
+              <span>
+                {isOnline
+                  ? language === 'hi'
+                    ? 'कनेक्टेड'
+                    : 'Connected'
+                  : t('offlineLabel')}
+              </span>
+            </div>
+
+            {/* Prominent Light / Dark Mode Switch */}
+            {onChangeTheme && (
+              <button
+                type="button"
+                onClick={handleToggleTheme}
+                aria-label={darkActive ? 'Switch to light mode' : 'Switch to dark mode'}
+                title={darkActive ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                className="relative h-9 px-1 rounded-full bg-slate-200/90 dark:bg-slate-800/90 border border-slate-300/90 dark:border-white/15 inline-flex items-center gap-1 shrink-0 transition-all duration-300 ease-in-out shadow-inner hover:border-orange-400/60 dark:hover:border-blue-400/50"
+              >
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 h-7 rounded-full text-[11px] font-semibold transition-all duration-300 ease-in-out ${
+                    !darkActive
+                      ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-sm shadow-orange-500/35'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden xl:inline">{language === 'hi' ? 'लाइट' : 'Light'}</span>
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 h-7 rounded-full text-[11px] font-semibold transition-all duration-300 ease-in-out ${
+                    darkActive
+                      ? 'bg-gradient-to-r from-blue-500 to-purple-600 text-white shadow-sm shadow-blue-500/35'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden xl:inline">{language === 'hi' ? 'डार्क' : 'Dark'}</span>
+                </span>
               </button>
             )}
 
@@ -546,10 +687,10 @@ export function AppShell({
                       : 'Switch to Compact rows'
                 }
                 aria-label={tableDensity === 'compact' ? 'Comfortable rows' : 'Compact rows'}
-                className={`h-8 w-8 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                className={`h-9 w-9 rounded-lg flex items-center justify-center shrink-0 transition-all duration-300 ${
                   tableDensity === 'compact'
-                    ? 'bg-blue-50 dark:bg-blue-950/60 border border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300'
-                    : 'rs-btn-secondary text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                    ? 'bg-orange-500/12 border border-orange-500/30 text-orange-600 dark:text-orange-400'
+                    : 'rs-btn-secondary text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                 }`}
               >
                 <Rows3 className="w-4 h-4" />
@@ -560,55 +701,22 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => onSelectSection('platform')}
-                className="h-8 px-2.5 rounded-md bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/70 dark:hover:bg-amber-900/70 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="h-9 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 border border-amber-300 dark:border-amber-700/50 text-amber-900 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" aria-hidden="true" />
-                <span>
-                  {pendingStoresCount} {t('pendingStoresAlert')}
-                </span>
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <span>{formatBadgeCount(pendingStoresCount)}</span>
               </button>
             )}
 
             {pendingApprovalsCount > 0 && (
               <button
                 type="button"
-                title={String(pendingApprovalsCount)}
+                title={t('pendingApprovalsAlert')}
                 onClick={() => onSelectSection('users')}
-                className="h-8 px-2.5 rounded-md bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/70 dark:hover:bg-amber-900/70 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="h-9 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 border border-amber-300 dark:border-amber-700/50 text-amber-900 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
               >
-                <Bell className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" aria-hidden="true" />
-                <span>
-                  {formatBadgeCount(pendingApprovalsCount)} {t('pendingApprovalsAlert')}
-                </span>
-              </button>
-            )}
-
-            {backupStatus && (
-              <button
-                type="button"
-                onClick={() => onSelectSection(isAdminRole(user.role) ? 'backup' : 'excel')}
-                className="rs-btn-secondary h-8 px-2.5 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                title={
-                  backupStatus.lastBackupAt
-                    ? `${t('lastBackupPrefix')} ${new Date(backupStatus.lastBackupAt).toLocaleString(
-                        language === 'hi' ? 'hi-IN' : undefined
-                      )}`
-                    : t('noBackupDownloaded')
-                }
-              >
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    backupStatus.hasUnsavedChanges
-                      ? 'bg-amber-500'
-                      : backupStatus.lastBackupAt
-                        ? 'bg-emerald-500'
-                        : 'bg-slate-400'
-                  }`}
-                />
-                <span>
-                  {t('backupShortPrefix')}{' '}
-                  {formatRelativeBackupTime(backupStatus.lastBackupAt, language)}
-                </span>
+                <Bell className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <span>{formatBadgeCount(pendingApprovalsCount)}</span>
               </button>
             )}
 
@@ -617,7 +725,7 @@ export function AppShell({
                 <button
                   type="button"
                   onClick={onOpenUnlockModal}
-                  className="rs-btn-primary h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="rs-btn-primary h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{t('unlockBtn')}</span>
@@ -630,27 +738,11 @@ export function AppShell({
                   onClick={onLockSession}
                   aria-label={t('lockSession')}
                   title={t('lockSessionReadOnly')}
-                  className="rs-btn-secondary w-8 h-8 rounded-md flex items-center justify-center text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 shrink-0"
+                  className="rs-btn-secondary w-9 h-9 rounded-lg flex items-center justify-center text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white shrink-0"
                 >
                   <Lock className="w-4 h-4" />
                 </button>
               )
-            )}
-
-            {!isPinLocked && (
-              <button
-                type="button"
-                onClick={() => onSelectSection('adjustmentRequests')}
-                className="rs-btn-primary h-8 px-3 rounded-md text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{t('navAdjustmentRequests')}</span>
-                {isAdminRole(user.role) && pendingAdjustmentRequestsCount > 0 && (
-                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-mono font-bold inline-flex items-center justify-center tabular-nums">
-                    {formatBadgeCount(pendingAdjustmentRequestsCount)}
-                  </span>
-                )}
-              </button>
             )}
 
             <NotificationCenter
@@ -658,19 +750,39 @@ export function AppShell({
               user={user}
               pendingStoresCount={pendingStoresCount}
               pendingApprovalsCount={pendingApprovalsCount}
-              pendingAdjustmentRequestsCount={isAdminRole(user.role) ? pendingAdjustmentRequestsCount : 0}
+              pendingAdjustmentRequestsCount={
+                isAdminRole(user.role) ? pendingAdjustmentRequestsCount : 0
+              }
               lowStockCount={lowStockCount ?? 0}
               onNavigate={onSelectSection}
             />
+
+            {/* User Profile Pill */}
+            <div className="hidden xl:flex items-center gap-2 pl-2 border-l border-slate-200 dark:border-white/10 shrink-0">
+              <div
+                aria-hidden="true"
+                className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-purple-600 text-[11px] font-display font-bold text-white flex items-center justify-center shrink-0"
+              >
+                {userInitials}
+              </div>
+              <div className="min-w-0 leading-tight">
+                <p className="text-xs font-semibold text-slate-900 dark:text-white max-w-[120px] truncate">
+                  {user.displayName}
+                </p>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 max-w-[120px] truncate">
+                  {roleLabel(user.role, t)}
+                </p>
+              </div>
+            </div>
           </div>
         </header>
 
         {/* Live Status Banners */}
         {!isOnline && (
-          <div className="bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 px-4 sm:px-5 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 print:hidden">
+          <div className="bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/60 px-4 sm:px-6 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 print:hidden">
             <span>{t('offlineBanner')}</span>
             {pendingCount > 0 && (
-              <span className="font-mono tabular-nums font-medium whitespace-nowrap shrink-0">
+              <span className="font-mono tabular-nums font-semibold whitespace-nowrap shrink-0">
                 {t('pendingSyncCount')}: {pendingCount}
               </span>
             )}
@@ -678,7 +790,7 @@ export function AppShell({
         )}
 
         {quotaExceeded && (
-          <div className="bg-rose-50 dark:bg-rose-950/50 border-b border-rose-200 dark:border-rose-900 px-4 sm:px-5 py-2 text-xs text-rose-950 dark:text-rose-100 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
+          <div className="bg-rose-50 dark:bg-rose-950/50 border-b border-rose-200 dark:border-rose-900 px-4 sm:px-6 py-2 text-xs text-rose-950 dark:text-rose-100 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
             <div className="flex items-start gap-2 min-w-0 flex-1">
               <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
@@ -692,7 +804,7 @@ export function AppShell({
                 href={FIRESTORE_UPGRADE_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded bg-rose-700 hover:bg-rose-800 text-white font-semibold transition-colors inline-flex items-center gap-1"
+                className="px-2.5 py-1 rounded-md bg-rose-700 hover:bg-rose-800 text-white font-semibold transition-colors inline-flex items-center gap-1"
               >
                 <span>{language === 'hi' ? 'अपग्रेड' : 'Upgrade'}</span>
                 <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -701,7 +813,7 @@ export function AppShell({
                 href={FIRESTORE_PRICING_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded border border-rose-300 dark:border-rose-800 hover:bg-rose-100/70 dark:hover:bg-rose-900/40 font-medium transition-colors"
+                className="px-2.5 py-1 rounded-md border border-rose-300 dark:border-rose-800 hover:bg-rose-100/70 dark:hover:bg-rose-900/40 font-medium transition-colors"
               >
                 {language === 'hi' ? 'विवरण' : 'Details'}
               </a>
@@ -710,7 +822,7 @@ export function AppShell({
                   type="button"
                   onClick={onDismissQuotaNotice}
                   aria-label={t('close')}
-                  className="p-1 rounded text-rose-700 dark:text-rose-300 hover:bg-rose-200/50 dark:hover:bg-rose-900/40"
+                  className="p-1 rounded-md text-rose-700 dark:text-rose-300 hover:bg-rose-200/50 dark:hover:bg-rose-900/40"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -720,7 +832,7 @@ export function AppShell({
         )}
 
         {isPinLocked && (
-          <div className="bg-blue-50 dark:bg-blue-950/60 border-b border-blue-200 dark:border-blue-900 px-4 sm:px-5 py-2 text-xs text-blue-950 dark:text-blue-200 flex items-center justify-between gap-3 print:hidden">
+          <div className="bg-blue-50 dark:bg-blue-950/50 border-b border-blue-200 dark:border-blue-800/60 px-4 sm:px-6 py-2 text-xs text-blue-950 dark:text-blue-200 flex items-center justify-between gap-3 print:hidden">
             <span className="inline-flex items-center gap-2 font-medium">
               <Lock className="w-3.5 h-3.5 shrink-0" />
               <span>{t('sessionLockedBanner')}</span>
@@ -729,7 +841,7 @@ export function AppShell({
               <button
                 type="button"
                 onClick={onOpenUnlockModal}
-                className="px-3 py-1 rounded bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                className="rs-btn-primary px-3 py-1 rounded-md text-xs font-semibold whitespace-nowrap shrink-0"
               >
                 {t('unlockBtn')}
               </button>
@@ -737,10 +849,13 @@ export function AppShell({
           </div>
         )}
 
-        {backupStatus?.hasUnsavedChanges && !backupBannerDismissed && !isPinLocked && (
-          <div className="bg-amber-50/90 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-900/60 px-4 sm:px-5 py-1.5 text-xs text-amber-950 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
+        {activeSection !== 'dashboard' &&
+          backupStatus?.hasUnsavedChanges &&
+          !backupBannerDismissed &&
+          !isPinLocked && (
+          <div className="bg-orange-50/90 dark:bg-orange-950/25 border-b border-orange-200 dark:border-orange-500/25 px-4 sm:px-6 py-1.5 text-xs text-orange-950 dark:text-orange-200 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
             <div className="flex items-center gap-2 min-w-0">
-              <DatabaseBackup className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
+              <DatabaseBackup className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400 shrink-0" />
               <span>
                 {t('backupBannerPrefix')} ({formatRelativeBackupTime(backupStatus.lastBackupAt, language)}).
               </span>
@@ -750,7 +865,7 @@ export function AppShell({
                 <button
                   type="button"
                   onClick={() => onSelectSection('backup')}
-                  className="px-2 py-0.5 rounded bg-amber-600/15 hover:bg-amber-600/25 text-amber-950 dark:text-amber-100 font-semibold transition-colors"
+                  className="px-2 py-0.5 rounded-md bg-orange-500/15 hover:bg-orange-500/25 text-orange-900 dark:text-orange-200 font-semibold transition-colors"
                 >
                   {t('jsonBackupBtn')}
                 </button>
@@ -758,7 +873,7 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => onSelectSection('excel')}
-                className="px-2 py-0.5 rounded border border-amber-300 dark:border-amber-800 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 font-medium transition-colors"
+                className="px-2 py-0.5 rounded-md border border-orange-300 dark:border-orange-500/40 hover:bg-orange-100/70 dark:hover:bg-orange-900/30 font-medium transition-colors"
               >
                 {t('excelExportBtn')}
               </button>
@@ -766,7 +881,7 @@ export function AppShell({
                 type="button"
                 onClick={() => setBackupBannerDismissed(true)}
                 aria-label={t('dismissBackupReminder')}
-                className="p-0.5 rounded text-amber-700 dark:text-amber-400 hover:bg-amber-200/50 dark:hover:bg-amber-900/40"
+                className="p-0.5 rounded-md text-orange-700 dark:text-orange-400 hover:bg-orange-200/50 dark:hover:bg-orange-900/40"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -775,13 +890,13 @@ export function AppShell({
         )}
 
         {user.role === 'STORE_STAFF' && !isPinLocked && (
-          <div className="bg-slate-200/60 dark:bg-slate-900 border-b border-slate-300 dark:border-slate-800 px-4 sm:px-5 py-1.5 text-xs text-slate-700 dark:text-slate-400 print:hidden">
+          <div className="bg-slate-100/80 dark:bg-slate-900/60 border-b border-slate-200 dark:border-white/[0.06] px-4 sm:px-6 py-1.5 text-xs text-slate-600 dark:text-slate-400 print:hidden">
             {t('readOnlyBanner')}
           </div>
         )}
 
         {/* Content Viewport */}
-        <main className="flex-1 w-full max-w-full min-w-0 px-3.5 sm:px-5 py-5 lg:py-6 pb-[calc(126px+env(safe-area-inset-bottom,0px))] lg:pb-8 print:p-0">
+        <main className="flex-1 w-full max-w-full min-w-0 px-3.5 sm:px-6 py-5 lg:py-6 pb-[calc(126px+env(safe-area-inset-bottom,0px))] lg:pb-8 print:p-0">
           {children}
         </main>
 
@@ -791,7 +906,7 @@ export function AppShell({
       {/* Mobile Fixed Bottom Navigation (56px, 5 slots) */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-[#111827] border-t border-slate-300 dark:border-slate-800 pb-safe print:hidden"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 rs-glass-panel border-x-0 border-b-0 pb-safe print:hidden"
       >
         <div className="grid grid-cols-5 h-14">
           {(
@@ -809,17 +924,17 @@ export function AppShell({
                 key={tab.id}
                 href={getSectionHref(tab.id)}
                 onClick={(e) => handleNavLinkClick(e, tab.id, true)}
-                className={`relative min-w-0 min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors active:scale-95 no-underline ${
+                className={`relative min-w-0 min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors duration-200 active:scale-95 no-underline ${
                   active
-                    ? 'text-blue-700 dark:text-blue-400'
+                    ? 'text-orange-600 dark:text-orange-400'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {active && (
                   <motion.span
                     layoutId="rs-mobile-nav-indicator"
-                    transition={{ duration: 0.15, ease: 'easeOut' }}
-                    className="pointer-events-none absolute top-0 left-3 right-3 h-0.5 bg-blue-700 dark:bg-blue-400"
+                    transition={{ duration: 0.2, ease: RS_EASE }}
+                    className="pointer-events-none absolute top-0 left-3.5 right-3.5 h-0.5 rounded-full bg-orange-500"
                   />
                 )}
                 <span className="pointer-events-none relative inline-flex">
@@ -827,7 +942,7 @@ export function AppShell({
                   {tab.id === 'inventory' && lowLubricantCount > 0 && (
                     <span
                       title={String(lowLubricantCount)}
-                      className="absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-600 text-white text-[9px] font-mono font-bold flex items-center justify-center tabular-nums"
+                      className="absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-orange-500 text-white text-[9px] font-mono font-bold flex items-center justify-center tabular-nums"
                     >
                       {formatBadgeCount(lowLubricantCount)}
                     </span>
@@ -843,17 +958,17 @@ export function AppShell({
           <button
             type="button"
             onClick={() => setMobileMoreOpen((prev) => !prev)}
-            className={`relative min-w-0 min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors active:scale-95 ${
+            className={`relative min-w-0 min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors duration-200 active:scale-95 ${
               mobileMoreOpen || !MOBILE_PRIMARY_IDS.includes(activeSection)
-                ? 'text-blue-700 dark:text-blue-400'
+                ? 'text-orange-600 dark:text-orange-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
             {(mobileMoreOpen || !MOBILE_PRIMARY_IDS.includes(activeSection)) && (
               <motion.span
                 layoutId="rs-mobile-nav-indicator"
-                transition={{ duration: 0.15, ease: 'easeOut' }}
-                className="absolute top-0 left-3 right-3 h-0.5 bg-blue-700 dark:bg-blue-400"
+                transition={{ duration: 0.2, ease: RS_EASE }}
+                className="absolute top-0 left-3.5 right-3.5 h-0.5 rounded-full bg-orange-500"
               />
             )}
             <Menu className="w-5 h-5" aria-hidden="true" />
@@ -869,8 +984,8 @@ export function AppShell({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.15, ease: 'easeOut' }}
-            className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50"
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/60 backdrop-blur-sm"
             role="dialog"
             aria-modal="true"
             onClick={(e) => {
@@ -881,23 +996,23 @@ export function AppShell({
               initial={{ y: '100%' }}
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
-              transition={{ duration: 0.15, ease: RS_EASE }}
-              className="w-full bg-white dark:bg-[#111827] rounded-t-lg border-t border-slate-300 dark:border-slate-700 max-h-[82vh] flex flex-col"
+              transition={{ duration: 0.22, ease: RS_EASE }}
+              className="w-full rs-glass-panel rounded-t-2xl border-b-0 border-x-0 max-h-[82vh] flex flex-col"
             >
               <div className="pt-2.5 pb-1 flex justify-center">
-                <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
+                <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600" />
               </div>
 
-              <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between">
                 <div className="flex items-center gap-3 min-w-0">
                   <div
                     aria-hidden="true"
-                    className="w-8 h-8 rounded bg-blue-700/10 dark:bg-blue-500/20 text-xs font-display font-bold text-blue-700 dark:text-blue-300 flex items-center justify-center shrink-0"
+                    className="w-9 h-9 rounded-lg bg-gradient-to-br from-blue-600 to-purple-600 text-xs font-display font-bold text-white flex items-center justify-center shrink-0"
                   >
                     {userInitials}
                   </div>
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                       {user.displayName}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
@@ -909,7 +1024,7 @@ export function AppShell({
                   type="button"
                   onClick={() => setMobileMoreOpen(false)}
                   aria-label={t('close')}
-                  className="min-h-[40px] min-w-[40px] rounded-md flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/[0.08] transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -927,10 +1042,10 @@ export function AppShell({
                         key={item.id}
                         href={getSectionHref(item.id)}
                         onClick={(e) => handleNavLinkClick(e, item.id, true)}
-                        className={`w-full min-h-[44px] px-3.5 py-2 rounded-md flex items-center gap-3 text-sm font-medium transition-colors no-underline ${
+                        className={`w-full min-h-[44px] px-3.5 py-2 rounded-lg flex items-center gap-3 text-sm font-medium transition-all duration-200 no-underline ${
                           active
-                            ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
-                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            ? 'bg-orange-500/12 text-orange-600 dark:text-orange-400 border border-orange-500/25'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.05]'
                         }`}
                       >
                         <Icon className="pointer-events-none w-4 h-4 shrink-0" aria-hidden="true" />
@@ -940,8 +1055,8 @@ export function AppShell({
                         {badge && (
                           <span
                             title={String(badge.count)}
-                            className={`pointer-events-none px-1.5 py-0.5 rounded text-white text-xs font-mono tabular-nums font-bold ${
-                              badge.danger ? 'bg-rose-600' : 'bg-amber-600'
+                            className={`pointer-events-none px-1.5 py-0.5 rounded-md text-white text-xs font-mono tabular-nums font-bold ${
+                              badge.danger ? 'bg-rose-500' : 'bg-orange-500'
                             }`}
                           >
                             {formatBadgeCount(badge.count)}
@@ -951,7 +1066,19 @@ export function AppShell({
                     );
                   })}
 
-                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenScanner();
+                      setMobileMoreOpen(false);
+                    }}
+                    className="rs-btn-secondary w-full min-h-[44px] px-4 py-2 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2"
+                  >
+                    <ScanLine className="w-4 h-4 text-emerald-500" aria-hidden="true" />
+                    <span>{language === 'hi' ? 'बारकोड स्कैनर खोलें' : 'Scanner Ready [USB/BT]'}</span>
+                  </button>
+
                   {pendingCount > 0 && isOnline && (
                     <button
                       type="button"
@@ -960,7 +1087,7 @@ export function AppShell({
                         onSyncNow();
                         setMobileMoreOpen(false);
                       }}
-                      className="rs-btn-primary w-full min-h-[44px] px-4 py-2 rounded-md text-white text-sm font-medium inline-flex items-center justify-center gap-2"
+                      className="rs-btn-primary w-full min-h-[44px] px-4 py-2 rounded-lg text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
                     >
                       <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
                       <span>
@@ -974,7 +1101,7 @@ export function AppShell({
                   <button
                     type="button"
                     onClick={onSignOut}
-                    className="rs-btn-secondary w-full min-h-[44px] px-4 py-2 rounded-md text-sm font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center justify-center gap-2"
+                    className="rs-btn-secondary w-full min-h-[44px] px-4 py-2 rounded-lg text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center justify-center gap-2"
                   >
                     <LogOut className="w-4 h-4" aria-hidden="true" />
                     <span>{t('signOut')}</span>

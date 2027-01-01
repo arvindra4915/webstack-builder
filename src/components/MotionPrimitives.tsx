@@ -86,16 +86,23 @@ export function StaggerItem({ children, className }: StaggerGroupProps) {
 interface AnimatedCounterProps {
   value: number;
   durationMs?: number;
+  animateOnMount?: boolean;
   format?: (n: number) => string;
 }
 
 export function AnimatedCounter({
   value,
-  durationMs = 300,
+  durationMs = 450,
+  animateOnMount = false,
   format = (n) => Math.round(n).toLocaleString(),
 }: AnimatedCounterProps) {
-  const [display, setDisplay] = useState<number>(value);
-  const prevRef = useRef<number>(value);
+  const shouldStartZero =
+    animateOnMount &&
+    value > 0 &&
+    typeof window !== 'undefined' &&
+    !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const [display, setDisplay] = useState<number>(shouldStartZero ? 0 : value);
+  const prevRef = useRef<number>(shouldStartZero ? 0 : value);
 
   useEffect(() => {
     const startVal = prevRef.current;
