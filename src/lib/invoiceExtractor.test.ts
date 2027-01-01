@@ -226,3 +226,45 @@ test('parseInvoiceOcrText extracts supplier, invoice no., date, PO, order no., a
   assert.equal(parsed.items[1].unit, 'SET');
   assert.equal(parsed.items[1].unitRate, 620);
 });
+
+test('parseInvoiceOcrText extracts exact fields from Tata Motors DMS tax invoice + gate pass layout', () => {
+  const dmsInvoice = `
+    TAX INVOICE
+    Issued under GST Invoice Rules Original :For Recipient
+    Duplicate :For Supplier
+    IRN: 55c3b762f657b6ba5f0731b01be59c5049acfd9ebe7715e28a0be31af8248eb3
+    Customer Name : 2089603-Sv&Pa-Thikri-LtaMtr Invoice No : IINDIN2627007308
+    Place of Supply : Madhya Pradesh Invoice Date : 01/01/2027
+    Customer GSTIN : 23AAKFL1333P1Z6 Job Card/Sales Order No : CPOTC-IndMot-IN-2627-000540
+    Job Card/Sales Order Date : 01/01/2027
+    Service Request Type : CPOTC
+    Tender Number : Customer P.O. No : CPPUR-LtaMtr-AA1-2627-001098
+    HSN/SAC Part/Job Particulars Type UoM Float Qty Rate Total Amt
+    1 8708.99.00 271526200182 PLANET CARRIER ASSY BS6-PH2 AC Paid N 1 27,924.00 27,924.00 0.00 1,116.96 4 22,717.84 9 2,044.60 9 2,044.60 26,807.04
+    2 8708.40.00 271526204632 ENGAGING GEAR RANGE 63T/45T G1150 Paid N 1 4,413.00 4,413.00 0.00 441.30 10 3,365.84 9 302.93 9 302.93 3,971.70
+    Grand Total : 30,779.00
+    For 2089354-Sv&Pa-Indore-IndMot
+    * GATE PASS *
+    Customer Name : 2089603-Sv&Pa-Thikri-LtaMtr Invoice Ref. : IINDIN2627007308 Dated 01/01/2027
+    Account Name : 2089354-Sv&Pa-Indore-IndMot Invoice Amount : Rs.30,779.00
+    Job Card / Order ref : CPOTC-IndMot-IN-2627-000540 Dated 01/01/2027
+  `;
+
+  const parsed = parseInvoiceOcrText(dmsInvoice, []);
+  assert.equal(parsed.supplierName, '2089354-Sv&Pa-Indore-IndMot');
+  assert.equal(parsed.billNumber, 'IINDIN2627007308');
+  assert.equal(parsed.billDate, '2027-01-01');
+  assert.equal(parsed.poNumber, 'CPPUR-LtaMtr-AA1-2627-001098');
+  assert.equal(parsed.orderNumber, 'CPOTC-IndMot-IN-2627-000540');
+  assert.equal(parsed.items.length, 2);
+
+  assert.equal(parsed.items[0].partNumber, '271526200182');
+  assert.equal(parsed.items[0].description, 'PLANET CARRIER ASSY BS6-PH2 AC');
+  assert.equal(parsed.items[0].quantity, 1);
+  assert.equal(parsed.items[0].unitRate, 27924);
+
+  assert.equal(parsed.items[1].partNumber, '271526204632');
+  assert.equal(parsed.items[1].description, 'ENGAGING GEAR RANGE 63T/45T G1150');
+  assert.equal(parsed.items[1].quantity, 1);
+  assert.equal(parsed.items[1].unitRate, 4413);
+});

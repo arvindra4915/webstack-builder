@@ -61,7 +61,10 @@ const KNOWN_UNITS = new Set([
 ]);
 
 const SKIP_SUPPLIER_RE =
-  /^(?:tax\s+invoice|invoice|gst\s+invoice|cash\s+memo|delivery\s+challan|challan|original|duplicate|triplicate|buyer|bill\s+to|ship\s+to|consignee|customer|gstin|pan\s*:|state\s*:|date|dated|invoice\s+no|bill\s+no|page\s+\d|subject\s+to|terms|e\.?\s*&\s*o\.?\s*e|irn\s*:|ack\s*(?:no|date)|e-?way|vehicle\s+no|mobile|phone|tel|email|www\.|http)/i;
+  /^(?:tax\s+invoice|invoice|issued\s+under|gst\s+invoice|cash\s+memo|delivery\s+challan|challan|original|duplicate|triplicate|buyer|bill\s+to|ship\s+to|consignee|customer|account\s+name|vehicle\s*\/?\s*order|gate\s+pass|\*\s*gate\s+pass|gstin|pan\s*:|state\s*:|date|dated|invoice\s+no|bill\s+no|page\s+\d|subject\s+to|terms|e\.?\s*&\s*o\.?\s*e|irn\s*:|ack\s*(?:no|date)|e-?way|vehicle\s+no|mobile|phone|tel|email|www\.|http|for\s+(?:recipient|supplier|insurance|usage))/i;
+
+const DMS_TRAILING_COL_RE =
+  /\s+(?:Paid|Warranty|AMC|FMS|Goodwill|Free|FOC|Insurance)(?:\s+[YN])?\s*$/i;
 
 const SUMMARY_LINE_RE =
   /\b(?:sub\s*-?\s*total|grand\s+total|net\s+total|total\s+amount|total\s+qty|total\s*:|cgst|sgst|igst|utgst|round\s*off|taxable\s+(?:value|amount)|amount\s+in\s+words|bank\s+details|ifsc|a\/c\s+no|authorised\s+signatory|authorized\s+signatory|declaration|hsn\s+summary)\b/i;
@@ -192,12 +195,51 @@ export function looksLikeHsnCode(token: string): boolean {
 }
 
 function extractSupplierName(lines: string[]): string {
-  const headerSlice = lines.slice(0, 14);
+  // Pass 1: Explicit seller / dealer labels common in Tata Motors & automotive DMS invoices
+  // (e.g., "Account Name : 2089354-Sv&Pa-Indore-IndMot" or "For 2089354-Sv&Pa-Indore-IndMot").
+  for (const line of lines) {
+    const acctMatch = line.match(
+      /\bAccount\s+Name\s*:\s*([A-Za-z0-9][A-Za-z0-9&.,'()/-]{3,80}?)(?=\s+(?:Invoice|Bill|Date|Amount|Rs\.?|Job|Order|Gate\s+Pass|PAN|GSTIN)|$)/i
+    );
+    if (acctMatch && acctMatch[1]) {
+      const val = acctMatch[1].trim();
+      if (!SKIP_SUPPLIER_RE.test(val) && val.length >= 4) return val.slice(0, 120);
+    }
+  }
+
+  for (const line of lines) {
+    const forDealerMatch = line.match(
+      /\bFor\s+(\d{4,}-[A-Za-z0-9&.,'()/-]{3,80})(?=\s+(?:Customer|Authorized|Prepared|Date|Gate|\*)|$)/i
+    );
+    if (forDealerMatch && forDealerMatch[1]) {
+      return forDealerMatch[1].trim().slice(0, 120);
+    }
+  }
+
+  for (const line of lines) {
+    const forCompanyMatch = line.match(
+      /^For\s+([A-Za-z0-9][A-Za-z0-9&.,'()/-]+(?:\s+[A-Za-z0-9&.,'()/-]+){0,6})\s*$/i
+    );
+    if (forCompanyMatch && forCompanyMatch[1]) {
+      const val = forCompanyMatch[1].trim();
+      if (
+        val.length >= 4 &&
+        !/^(?:recipient|supplier|office|original|duplicate|triplicate|insurance|usage)/i.test(val) &&
+        !SKIP_SUPPLIER_RE.test(val)
+      ) {
+        return val.slice(0, 120);
+      }
+    }
+  }
+
+  // Pass 2: Standard vendor header lines on top of GST invoices
+  const headerSlice = lines.slice(0, 16);
   let fallback = '';
 
   for (const line of headerSlice) {
     if (line.length < 3 || line.length > 90) continue;
     if (SKIP_SUPPLIER_RE.test(line)) continue;
+    if (/\b(?:original|duplicate|triplicate)\s*:/i.test(line)) continue;
     if (/^\d[\d\s./-]*$/.test(line)) continue;
     if (/\b\d{2}[A-Z]{5}\d{4}[A-Z]\dZ[A-Z\d]\b/i.test(line)) continue; // GSTIN line
     if (/@/.test(line)) continue;
@@ -206,7 +248,7 @@ function extractSupplierName(lines: string[]): string {
     const cleaned = line
       .replace(/^(?:m\/s\.?|supplier\s*name?|vendor\s*name?|seller|from)\s*[:.-]?\s*/i, '')
       .trim();
-    if (cleaned.length < 3) continue;
+    if (cleaned.length < 3 || SKIP_SUPPLIER_RE.test(cleaned)) continue;
 
     // Prefer lines containing typical Indian business identifiers
     if (
@@ -350,7 +392,7 @@ export function parseInvoiceOcrText(
   const supplierName = extractSupplierName(lines);
 
   const billNumber = extractLabeledValue(lines, [
-    /\b(?:tax\s+)?(?:invoice|inv\.?|bill)\s*(?:no\.?|number|#)\s*[:.-]?\s*([A-Z0-9][A-Z0-9/_-]{1,35})/i,
+    /\b(?:tax\s+)?(?:invoice|inv\.?|bill)\s*(?:no\.?|number|ref\.?|#)\s*[:.-]?\s*([A-Z0-9][A-Z0-9/_-]{1,35})/i,
     /\binv\s*#\s*([A-Z0-9][A-Z0-9/_-]{1,35})/i,
   ]);
 
@@ -375,11 +417,13 @@ export function parseInvoiceOcrText(
   }
 
   const poNumber = extractLabeledValue(lines, [
-    /\b(?:p\.?\s*o\.?|purchase\s+order)\s*(?:no\.?|number|#)?\s*[:.-]?\s*([A-Z0-9][A-Z0-9/_-]{1,35})/i,
+    /\b(?:customer\s+)?(?:p\.?\s*o\.?|purchase\s+order)\s*(?:no\.?|number|#)\s*[:.-]?\s*([A-Z0-9][A-Z0-9/_-]{2,40})/i,
+    /\b(?:p\.?\s*o\.?|purchase\s+order)\s*[:.-]?\s*([A-Z0-9][A-Z0-9/_-]{2,40})/i,
   ]);
 
   const orderNumber = extractLabeledValue(lines, [
-    /\b(?:buyer(?:'s)?\s+order|sales\s+order|ord\.?|order)\s*(?:no\.?|number|#)\s*[:.-]?\s*([A-Z0-9][A-Z0-9/_-]{1,35})/i,
+    /\bjob\s*card\s*\/\s*(?:sales\s+)?order\s*(?:no\.?|number|ref\.?|#)\s*[:.-]?\s*([A-Z0-9][A-Z0-9/_-]{2,40})/i,
+    /\b(?:buyer(?:'s)?\s+order|sales\s+order|ord\.?|order)\s*(?:no\.?|number|ref\.?|#)\s*[:.-]?\s*([A-Z0-9][A-Z0-9/_-]{2,40})/i,
   ]);
 
   const catalogMap = buildCatalogLookup(catalogParts);
@@ -483,7 +527,13 @@ export function parseInvoiceOcrText(
     if (!/\d/.test(tailStr)) continue;
 
     const parsedNums = extractTrailingQtyRateUnit(tailStr);
-    const description = descParts.join(' ').replace(/[-–:|]+$/, '').trim() || candidatePn;
+    const cleanedDesc = descParts
+      .join(' ')
+      .replace(/[-–:|]+$/, '')
+      .replace(DMS_TRAILING_COL_RE, '')
+      .replace(DMS_TRAILING_COL_RE, '')
+      .trim();
+    const description = cleanedDesc || candidatePn;
 
     seenParts.add(candidatePn);
     items.push({
