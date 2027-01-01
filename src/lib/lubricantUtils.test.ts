@@ -617,4 +617,56 @@ test('findMatchingActiveDrums, part links, suggestions, and oil_drum rack/moveme
   assert.ok(makeOilDispenseMovementId('y'.repeat(200)).length <= 128);
 });
 
+test('editing Pack Capacity preserves remaining oil stock and recalculates percentage against new capacity', () => {
+  let drum = createLubricantDrumRecord({
+    organizationId: 'org-1',
+    oilGrade: '10W30 Engine Oil',
+    partNumber: 'TMGOCK410W30',
+    containerId: 'DRM-10W30-02',
+    capacityLitres: 290,
+    unitLabel: 'L',
+    rackLocation: 'OIL-ROOM',
+    openedDate: '2026-12-12',
+    unitRate: 423,
+    createdBy: 'Arvind',
+  });
 
+  drum = dispenseFromDrum(drum, {
+    quantityLitres: 173,
+    date: '2026-12-13',
+    vehicleOrJobCard: 'RJ14-GC-9999',
+    issuedBy: 'Arvind',
+  });
+  assert.equal(computeDrumMetrics(drum).displayRemainingLitres, 117);
+
+  // Reduce Pack Capacity from 290 L to 210 L while keeping 117 L remaining stock intact
+  const edited = updateLubricantDrumDetails(drum, {
+    oilGrade: drum.oilGrade,
+    containerId: drum.containerId,
+    partNumber: drum.partNumber,
+    capacityLitres: 210,
+    openingStockLitres: 173 + 117,
+    unitLabel: 'L',
+    rackLocation: drum.rackLocation,
+    openedDate: drum.openedDate,
+    unitRate: drum.unitRate,
+  });
+
+  assert.equal(edited.capacityLitres, 210);
+  assert.equal(edited.openingStockLitres, 290);
+  assert.equal(edited.remainingLitres, 117);
+  const editedMetrics = computeDrumMetrics(edited);
+  assert.equal(editedMetrics.displayRemainingLitres, 117);
+  assert.equal(editedMetrics.remainingPercent, 55.71);
+  assert.equal(Math.round(editedMetrics.remainingPercent), 56);
+
+  // Subsequent dispense reduces from the preserved 117 L remaining stock
+  const afterIssue = dispenseFromDrum(edited, {
+    quantityLitres: 10,
+    date: '2026-12-14',
+    vehicleOrJobCard: 'RJ14-GC-1000',
+    issuedBy: 'Arvind',
+  });
+  assert.equal(afterIssue.remainingLitres, 107);
+  assert.equal(computeDrumMetrics(afterIssue).remainingPercent, 50.95);
+});

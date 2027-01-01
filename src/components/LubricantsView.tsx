@@ -442,9 +442,7 @@ export function LubricantsView({
     setUnitLabel(drum.unitLabel || 'L');
     setContainerId(drum.containerId);
     setPartNumberInput(drum.partNumber || '');
-    setOpeningSyncedToCapacity(
-      drum.status !== 'CLOSED' && metrics.openingStockLitres >= drum.capacityLitres - 0.001
-    );
+    setOpeningSyncedToCapacity(false);
     setCapacityInput(String(drum.capacityLitres));
     setRemainingTargetInput(String(metrics.displayRemainingLitres));
     setRackLocation(drum.rackLocation || 'OIL-BAY-1');
@@ -463,30 +461,8 @@ export function LubricantsView({
     setCapacityInput(nextVal);
     if (openFormError) setOpenFormError(null);
 
-    const parsedCap = roundLubricantQty(Number(nextVal));
-    if (!editingDrum) {
-      if (openingSyncedToCapacity) {
-        setRemainingTargetInput(nextVal);
-      }
-      return;
-    }
-
-    if (editingDrum.status === 'CLOSED') {
-      return;
-    }
-
-    if (!Number.isFinite(parsedCap) || parsedCap <= 0) {
-      return;
-    }
-
-    const alreadyIssued = computeDrumMetrics(editingDrum).totalIssuedLitres;
-    const currentRem = Number(remainingTargetInput);
-    const safeRem = Number.isFinite(currentRem) && currentRem >= 0 ? roundLubricantQty(currentRem) : 0;
-
-    if (openingSyncedToCapacity || roundLubricantQty(alreadyIssued + safeRem) > parsedCap + 0.001) {
-      const adjustedRem = Math.max(0, roundLubricantQty(parsedCap - alreadyIssued));
-      setOpeningSyncedToCapacity(true);
-      setRemainingTargetInput(String(adjustedRem));
+    if (!editingDrum && openingSyncedToCapacity) {
+      setRemainingTargetInput(nextVal);
     }
   };
 
@@ -512,18 +488,8 @@ export function LubricantsView({
     }
 
     const alreadyIssued = editingDrum ? computeDrumMetrics(editingDrum).totalIssuedLitres : 0;
-    if (editingDrum && editingDrum.status === 'ACTIVE' && cap + 0.001 < alreadyIssued) {
-      setOpenFormError(
-        `${t('lubErrCapacityBelowIssued')} (${alreadyIssued.toFixed(2)} ${unitText(unitLabel)})`
-      );
-      return;
-    }
-
-    const nextOpeningBaseline =
-      editingDrum?.status === 'CLOSED'
-        ? Math.min(cap, roundLubricantQty(alreadyIssued + targetRem))
-        : roundLubricantQty(alreadyIssued + targetRem);
-    if (editingDrum?.status !== 'CLOSED' && nextOpeningBaseline > cap + 0.001) {
+    const nextOpeningBaseline = roundLubricantQty(alreadyIssued + targetRem);
+    if (!editingDrum && nextOpeningBaseline > cap + 0.001) {
       const maxRem = Math.max(0, roundLubricantQty(cap - alreadyIssued));
       setOpenFormError(
         `${t('lubErrRemainingExceedsCapacity')} (Max: ${maxRem.toFixed(2)} ${unitText(unitLabel)})`
@@ -1836,7 +1802,6 @@ export function LubricantsView({
 
               {(() => {
                 const previewCap = Math.max(0, roundLubricantQty(Number(capacityInput) || 0));
-                const isClosedEdit = editingDrum?.status === 'CLOSED';
                 const previewIssued = editingDrum
                   ? computeDrumMetrics(editingDrum).totalIssuedLitres
                   : 0;
@@ -1844,21 +1809,14 @@ export function LubricantsView({
                   0,
                   roundLubricantQty(Number(remainingTargetInput) || 0)
                 );
-                const maxAllowedRem = Math.max(0, roundLubricantQty(previewCap - previewIssued));
-                const capacityBelowIssued =
-                  Boolean(editingDrum) &&
-                  !isClosedEdit &&
-                  previewCap > 0 &&
-                  previewCap + 0.001 < previewIssued;
                 const previewBaseline = roundLubricantQty(previewIssued + previewRemInput);
                 const exceedsCap =
-                  !isClosedEdit &&
-                  !capacityBelowIssued &&
-                  previewCap > 0 &&
-                  previewBaseline > previewCap + 0.001;
+                  !editingDrum && previewCap > 0 && previewBaseline > previewCap + 0.001;
                 const previewMetrics = computeDrumMetrics({
                   capacityLitres: previewCap,
-                  openingStockLitres: Math.min(previewCap, previewBaseline),
+                  openingStockLitres: editingDrum
+                    ? previewBaseline
+                    : Math.min(previewCap, previewBaseline),
                   dispenseLogs: editingDrum?.dispenseLogs ?? [],
                   status: editingDrum?.status ?? 'ACTIVE',
                   actualLeftoverLitres: editingDrum?.actualLeftoverLitres,
@@ -1869,10 +1827,9 @@ export function LubricantsView({
                   editingDrum?.status ?? 'ACTIVE'
                 );
                 const u = unitText(unitLabel);
-                const shownRem =
-                  capacityBelowIssued || exceedsCap
-                    ? previewMetrics.displayRemainingLitres
-                    : previewRemInput;
+                const shownRem = exceedsCap
+                  ? previewMetrics.displayRemainingLitres
+                  : previewRemInput;
 
                 return (
                   <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
@@ -1917,18 +1874,16 @@ export function LubricantsView({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p
                         className={`text-[11px] ${
-                          capacityBelowIssued || exceedsCap
+                          exceedsCap
                             ? 'text-rose-600 dark:text-rose-400 font-semibold'
                             : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
-                        {capacityBelowIssued
-                          ? `${t('lubErrCapacityBelowIssued')} (${previewIssued.toFixed(2)} ${u})`
-                          : exceedsCap
-                            ? `${t('lubErrRemainingExceedsCapacity')} (Max: ${maxAllowedRem.toFixed(2)} ${u})`
-                            : editingDrum && previewIssued > 0
-                              ? `${t('lubCurrentIssuedNotePrefix')} ${previewIssued.toFixed(2)} ${u} · ${t('lubOpeningQtyHint')}`
-                              : t('lubOpeningQtyHint')}
+                        {exceedsCap
+                          ? `${t('lubErrRemainingExceedsCapacity')} (Max: ${previewCap.toFixed(2)} ${u})`
+                          : editingDrum && previewIssued > 0
+                            ? `${t('lubCurrentIssuedNotePrefix')} ${previewIssued.toFixed(2)} ${u}`
+                            : t('lubOpeningQtyHint')}
                       </p>
                       {exceedsCap && (
                         <button
@@ -1936,11 +1891,11 @@ export function LubricantsView({
                           onClick={() => {
                             if (openFormError) setOpenFormError(null);
                             setOpeningSyncedToCapacity(true);
-                            setRemainingTargetInput(String(maxAllowedRem));
+                            setRemainingTargetInput(String(previewCap));
                           }}
                           className="text-[11px] font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline shrink-0"
                         >
-                          {maxAllowedRem.toFixed(2)} {u}
+                          {previewCap.toFixed(2)} {u}
                         </button>
                       )}
                     </div>

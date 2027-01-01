@@ -847,7 +847,7 @@ service cloud.firestore {
             )
           )
         ) &&
-        (!('openingStockLitres' in data) || (data.openingStockLitres is number && data.openingStockLitres >= 0 && data.openingStockLitres <= data.capacityLitres)) &&
+        (!('openingStockLitres' in data) || (data.openingStockLitres is number && data.openingStockLitres >= 0 && data.openingStockLitres <= 10000000)) &&
         (!('actualLeftoverLitres' in data) || (data.actualLeftoverLitres is number && data.actualLeftoverLitres >= 0 && data.actualLeftoverLitres <= 10000000)) &&
         (!('theoreticalRemainingLitres' in data) || (data.theoreticalRemainingLitres is number && data.theoreticalRemainingLitres >= -10000000 && data.theoreticalRemainingLitres <= 10000000)) &&
         (!('varianceLitres' in data) || (data.varianceLitres is number && data.varianceLitres >= -10000000 && data.varianceLitres <= 10000000)) &&

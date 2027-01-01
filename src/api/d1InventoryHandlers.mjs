@@ -107,7 +107,7 @@ function resolveDrumBaselineLitres(drum) {
     Number.isFinite(Number(drum.openingStockLitres))
   ) {
     const rawOpening = Math.max(0, roundLubricantQty(Number(drum.openingStockLitres)));
-    return capacityLitres > 0 ? Math.min(capacityLitres, rawOpening) : rawOpening;
+    return rawOpening;
   }
   return capacityLitres;
 }
@@ -195,9 +195,10 @@ function normalizeDrumPayload(orgId, actor, drum, docId) {
     drum.openingStockLitres !== null &&
     Number.isFinite(Number(drum.openingStockLitres));
   const clampedOpening = hasPartialOpening
-    ? Math.max(0, Math.min(capacityLitres, roundLubricantQty(Number(drum.openingStockLitres))))
+    ? Math.max(0, Math.min(10_000_000, roundLubricantQty(Number(drum.openingStockLitres))))
     : capacityLitres;
-  const baselineLitres = clampedOpening < capacityLitres ? clampedOpening : capacityLitres;
+  const hasCustomBaseline = Math.abs(clampedOpening - capacityLitres) > 0.001;
+  const baselineLitres = hasCustomBaseline ? clampedOpening : capacityLitres;
 
   const status = drum.status === 'CLOSED' ? 'CLOSED' : 'ACTIVE';
   const remainingLitres =
@@ -219,7 +220,7 @@ function normalizeDrumPayload(orgId, actor, drum, docId) {
     ...(drum.partId ? { partId: String(drum.partId).trim().slice(0, 128) } : {}),
     containerId,
     capacityLitres,
-    ...(clampedOpening < capacityLitres ? { openingStockLitres: clampedOpening } : {}),
+    ...(hasCustomBaseline ? { openingStockLitres: clampedOpening } : {}),
     unitLabel,
     rackLocation,
     openedDate,

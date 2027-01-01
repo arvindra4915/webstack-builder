@@ -180,7 +180,7 @@ export function resolveDrumBaselineLitres(
     Number.isFinite(Number(drum.openingStockLitres))
   ) {
     const rawOpening = Math.max(0, roundLubricantQty(Number(drum.openingStockLitres)));
-    return capacityLitres > 0 ? Math.min(capacityLitres, rawOpening) : rawOpening;
+    return rawOpening;
   }
   return capacityLitres;
 }
@@ -660,18 +660,16 @@ export function updateLubricantDrumDetails(
     Number.isFinite(Number(input.openingStockLitres))
   ) {
     const rawOpening = roundLubricantQty(Number(input.openingStockLitres));
-    if (rawOpening < 0 || rawOpening > capacityLitres + 0.001) {
-      throw new Error(
-        `Current / Opening quantity (${rawOpening}) cannot exceed Pack Capacity (${capacityLitres}) or be negative.`
-      );
+    if (rawOpening < 0) {
+      throw new Error('Current / Opening quantity cannot be negative.');
     }
-    baselineLitres = Math.min(capacityLitres, Math.max(0, rawOpening));
+    baselineLitres = Math.max(0, rawOpening);
   } else if (
     drum.openingStockLitres !== undefined &&
     drum.openingStockLitres !== null &&
     Number.isFinite(Number(drum.openingStockLitres))
   ) {
-    baselineLitres = Math.min(capacityLitres, Math.max(0, roundLubricantQty(Number(drum.openingStockLitres))));
+    baselineLitres = Math.max(0, roundLubricantQty(Number(drum.openingStockLitres)));
   }
 
   const existingLogs = Array.isArray(drum.dispenseLogs) ? drum.dispenseLogs : [];
@@ -741,7 +739,7 @@ export function updateLubricantDrumDetails(
       topUpLogs: updatedTopUpLogs,
       updatedAtIso: nowIso,
     };
-    if (baselineLitres < capacityLitres) {
+    if (Math.abs(baselineLitres - capacityLitres) > 0.001) {
       closedResult.openingStockLitres = baselineLitres;
     } else {
       delete closedResult.openingStockLitres;
@@ -766,7 +764,7 @@ export function updateLubricantDrumDetails(
     topUpLogs: updatedTopUpLogs,
     updatedAtIso: nowIso,
   };
-  if (baselineLitres < capacityLitres) {
+  if (Math.abs(baselineLitres - capacityLitres) > 0.001) {
     activeResult.openingStockLitres = baselineLitres;
   } else {
     delete activeResult.openingStockLitres;
@@ -1534,9 +1532,10 @@ export function buildLubricantFirestorePayload(
     drum.openingStockLitres !== null &&
     Number.isFinite(Number(drum.openingStockLitres));
   const clampedOpening = hasPartialOpening
-    ? Math.max(0, Math.min(capacityLitres, roundLubricantQty(Number(drum.openingStockLitres))))
+    ? Math.max(0, Math.min(10_000_000, roundLubricantQty(Number(drum.openingStockLitres))))
     : capacityLitres;
-  const baselineLitres = clampedOpening < capacityLitres ? clampedOpening : capacityLitres;
+  const hasCustomBaseline = Math.abs(clampedOpening - capacityLitres) > 0.001;
+  const baselineLitres = hasCustomBaseline ? clampedOpening : capacityLitres;
 
   const status = drum.status === 'CLOSED' ? 'CLOSED' : 'ACTIVE';
   const rawRemaining =
@@ -1577,7 +1576,7 @@ export function buildLubricantFirestorePayload(
     updatedAtIso: updatedAtIso.length >= 4 ? updatedAtIso : nowIso,
   };
 
-  if (clampedOpening < capacityLitres) {
+  if (hasCustomBaseline) {
     payload.openingStockLitres = clampedOpening;
   }
   if (drum.partId && String(drum.partId).trim()) {
