@@ -6,6 +6,7 @@ import {
 } from '../api/invoiceExtractor.mjs';
 import { buildGrnItemsFromExtraction } from './invoiceExtractionHelpers.ts';
 import {
+  extractItemsFromPositionedPdfRows,
   looksLikeHsnCode,
   normalizeInvoiceDateString,
   parseInvoiceOcrText,
@@ -267,4 +268,78 @@ test('parseInvoiceOcrText extracts exact fields from Tata Motors DMS tax invoice
   assert.equal(parsed.items[1].description, 'ENGAGING GEAR RANGE 63T/45T G1150');
   assert.equal(parsed.items[1].quantity, 1);
   assert.equal(parsed.items[1].unitRate, 4413);
+});
+
+test('extractItemsFromPositionedPdfRows reads Part#, Particulars, Qty, Rate accurately including 10-digit part numbers and ignores tax Rate%', () => {
+  const rows = [
+    {
+      y: 500,
+      items: [
+        { x: 18, y: 500, w: 20, str: 'S.No' },
+        { x: 45, y: 500, w: 30, str: 'HSN/SAC' },
+        { x: 90, y: 500, w: 28, str: 'Part#' },
+        { x: 160, y: 500, w: 45, str: 'Particulars' },
+        { x: 280, y: 500, w: 18, str: 'Qty' },
+        { x: 320, y: 500, w: 20, str: 'Rate' },
+        { x: 380, y: 500, w: 20, str: 'Disc' },
+        { x: 440, y: 500, w: 20, str: 'Rate' }, // CGST Rate % (must be ignored!)
+        { x: 495, y: 500, w: 20, str: 'Rate' }, // SGST Rate % (must be ignored!)
+      ],
+    },
+    {
+      y: 480,
+      items: [
+        { x: 20, y: 480, w: 6, str: '1' },
+        { x: 44, y: 480, w: 36, str: '8708.99.00' },
+        { x: 86, y: 480, w: 45, str: '2715262001' }, // 10-digit OEM part number
+        { x: 155, y: 480, w: 70, str: 'PLANET CARRIER ASSY' },
+        { x: 285, y: 480, w: 8, str: '2' },
+        { x: 315, y: 480, w: 35, str: '27,924.00' },
+        { x: 385, y: 480, w: 8, str: '4' },
+        { x: 445, y: 480, w: 6, str: '9' },
+        { x: 500, y: 480, w: 6, str: '9' },
+      ],
+    },
+    {
+      y: 470,
+      items: [
+        { x: 155, y: 470, w: 40, str: 'BS6-PH2 AC' }, // Wrapped description line
+      ],
+    },
+    {
+      y: 450,
+      items: [
+        { x: 20, y: 450, w: 6, str: 'Grand Total :' },
+        { x: 315, y: 450, w: 35, str: '55,848.00' },
+      ],
+    },
+  ];
+
+  const items = extractItemsFromPositionedPdfRows([rows], []);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].partNumber, '2715262001');
+  assert.equal(items[0].description, 'PLANET CARRIER ASSY BS6-PH2 AC');
+  assert.equal(items[0].quantity, 2);
+  assert.equal(items[0].unitRate, 27924);
+});
+
+test('parseInvoiceOcrText reads supplier directly above Authorized Signature even without For prefix', () => {
+  const sample = `
+    TAX INVOICE
+    Invoice No: INV-8899
+    Invoice Date: 02/01/2027
+    Part# Particulars Qty Rate
+    1 2715262001 CLUTCH PLATE 2 1450.00
+    Total 2900.00
+    Indore Diesel & Auto Parts
+    Authorized Signature
+  `;
+  const parsed = parseInvoiceOcrText(sample, []);
+  assert.equal(parsed.supplierName, 'Indore Diesel & Auto Parts');
+  assert.equal(parsed.billNumber, 'INV-8899');
+  assert.equal(parsed.billDate, '2027-01-02');
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].partNumber, '2715262001');
+  assert.equal(parsed.items[0].quantity, 2);
+  assert.equal(parsed.items[0].unitRate, 1450);
 });

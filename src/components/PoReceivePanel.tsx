@@ -506,7 +506,11 @@ export function PoReceivePanel({
     setFormError(null);
   };
 
-  const scanSingleAttachment = async (att: PurchaseReceiptAttachment) => {
+  const scanSingleAttachment = async (
+    att: PurchaseReceiptAttachment,
+    options?: { overwriteExisting?: boolean }
+  ) => {
+    const overwrite = Boolean(options?.overwriteExisting);
     setScanningBillIds((prev) => (prev.includes(att.id) ? prev : [...prev, att.id]));
     setScanStatus({
       tone: 'info',
@@ -532,28 +536,28 @@ export function PoReceivePanel({
       const currentHeader = headerRef.current;
       let filledHeaderFields = 0;
 
-      if (!currentHeader.supplierName.trim() && data.supplierName) {
+      if ((overwrite || !currentHeader.supplierName.trim()) && data.supplierName) {
         headerRef.current.supplierName = data.supplierName;
         setSupplierName(data.supplierName);
         filledHeaderFields += 1;
       }
-      if (!currentHeader.billNumber.trim() && data.billNumber) {
+      if ((overwrite || !currentHeader.billNumber.trim()) && data.billNumber) {
         headerRef.current.billNumber = data.billNumber;
         setBillNumber(data.billNumber);
         filledHeaderFields += 1;
       }
-      if (!billDateTouchedRef.current && data.billDate) {
+      if ((overwrite || !billDateTouchedRef.current) && data.billDate) {
         headerRef.current.billDate = data.billDate;
         setBillDate(data.billDate);
         billDateTouchedRef.current = true;
         filledHeaderFields += 1;
       }
-      if (!currentHeader.poNumber.trim() && data.poNumber) {
+      if ((overwrite || !currentHeader.poNumber.trim()) && data.poNumber) {
         headerRef.current.poNumber = data.poNumber;
         setPoNumber(data.poNumber);
         filledHeaderFields += 1;
       }
-      if (!currentHeader.orderNumber.trim() && data.orderNumber) {
+      if ((overwrite || !currentHeader.orderNumber.trim()) && data.orderNumber) {
         headerRef.current.orderNumber = data.orderNumber;
         setOrderNumber(data.orderNumber);
         filledHeaderFields += 1;
@@ -1067,7 +1071,7 @@ export function PoReceivePanel({
                       <button
                         type="button"
                         disabled={isScanning}
-                        onClick={() => void scanSingleAttachment(att)}
+                        onClick={() => void scanSingleAttachment(att, { overwriteExisting: true })}
                         title={
                           isHi
                             ? 'इस बिल को दोबारा स्कैन करके भरें'

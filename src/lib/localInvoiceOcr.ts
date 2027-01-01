@@ -1,6 +1,9 @@
 import type { ExtractedInvoiceData } from './invoiceExtractionHelpers.ts';
-import { parseInvoiceOcrText } from './invoiceOcrParser.ts';
-import type { CatalogPartLite } from './invoiceOcrParser.ts';
+import {
+  extractItemsFromPositionedPdfRows,
+  parseInvoiceOcrText,
+} from './invoiceOcrParser.ts';
+import type { CatalogPartLite, PositionedPdfRow } from './invoiceOcrParser.ts';
 
 function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   const commaIdx = dataUrl.indexOf(',');
@@ -91,7 +94,11 @@ async function runTesseractOcr(
 async function extractPdfTextOrRender(
   dataUrl: string,
   onProgress?: (label: string) => void
-): Promise<{ text: string; mode: 'local_pdf' | 'local_ocr' }> {
+): Promise<{
+  text: string;
+  pageRows: PositionedPdfRow[][];
+  mode: 'local_pdf' | 'local_ocr';
+}> {
   onProgress?.('Reading PDF text...');
   const [pdfjsLib, workerUrlMod] = await Promise.all([
     import('pdfjs-dist'),
@@ -104,24 +111,26 @@ async function extractPdfTextOrRender(
   const pdf = await loadingTask.promise;
 
   const pageLines: string[] = [];
+  const allPageRows: PositionedPdfRow[][] = [];
   const maxPages = Math.min(pdf.numPages, 4);
 
   for (let pageNo = 1; pageNo <= maxPages; pageNo += 1) {
     const page = await pdf.getPage(pageNo);
     const content = await page.getTextContent();
 
-    // Group text items by visual Y coordinate so invoice columns stay on the same line
-    const rows: Array<{ y: number; items: Array<{ x: number; str: string }> }> = [];
+    // Group text items by visual Y coordinate keeping exact X & width for column alignment
+    const rows: PositionedPdfRow[] = [];
     for (const rawItem of content.items) {
       if (!('str' in rawItem) || !rawItem.str || !rawItem.str.trim()) continue;
       const transform = rawItem.transform as number[];
       const x = transform?.[4] ?? 0;
       const y = transform?.[5] ?? 0;
+      const w = typeof rawItem.width === 'number' && rawItem.width > 0 ? rawItem.width : undefined;
       const existingRow = rows.find((r) => Math.abs(r.y - y) <= 4);
       if (existingRow) {
-        existingRow.items.push({ x, str: rawItem.str });
+        existingRow.items.push({ x, y, w, str: rawItem.str.trim() });
       } else {
-        rows.push({ y, items: [{ x, str: rawItem.str }] });
+        rows.push({ y, items: [{ x, y, w, str: rawItem.str.trim() }] });
       }
     }
 
@@ -130,11 +139,12 @@ async function extractPdfTextOrRender(
       row.items.sort((a, b) => a.x - b.x);
       pageLines.push(row.items.map((it) => it.str).join(' '));
     }
+    allPageRows.push(rows);
   }
 
   const combinedText = pageLines.join('\n').trim();
   if (combinedText.length >= 25) {
-    return { text: combinedText, mode: 'local_pdf' };
+    return { text: combinedText, pageRows: allPageRows, mode: 'local_pdf' };
   }
 
   // Scanned image-only PDF fallback: render page 1 (and page 2 if present) to canvas and run OCR
@@ -153,11 +163,11 @@ async function extractPdfTextOrRender(
     const text = await runTesseractOcr(canvas, onProgress);
     if (text.trim()) ocrTexts.push(text);
   }
-  return { text: ocrTexts.join('\n'), mode: 'local_ocr' };
+  return { text: ocrTexts.join('\n'), pageRows: [], mode: 'local_ocr' };
 }
 
 /**
- * Zero-API-key client-side fallback extractor using pdfjs-dist (local PDF text)
+ * Zero-API-key client-side fallback extractor using pdfjs-dist (column-aligned PDF text)
  * and Tesseract.js (on-device image OCR). Lazy-loaded only when invoked.
  */
 export async function extractInvoiceLocally(params: {
@@ -169,9 +179,16 @@ export async function extractInvoiceLocally(params: {
   const knownParts = params.knownParts || [];
 
   if (params.fileType === 'pdf' || params.dataUrl.startsWith('data:application/pdf')) {
-    const { text, mode } = await extractPdfTextOrRender(params.dataUrl, params.onProgress);
+    const { text, pageRows, mode } = await extractPdfTextOrRender(params.dataUrl, params.onProgress);
+    const parsed = parseInvoiceOcrText(text, knownParts);
+    if (mode === 'local_pdf' && pageRows.length > 0) {
+      const columnItems = extractItemsFromPositionedPdfRows(pageRows, knownParts);
+      if (columnItems.length > 0) {
+        parsed.items = columnItems;
+      }
+    }
     return {
-      data: parseInvoiceOcrText(text, knownParts),
+      data: parsed,
       source: mode,
     };
   }

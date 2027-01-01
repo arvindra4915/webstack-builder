@@ -70,17 +70,17 @@ const INVOICE_RESPONSE_SCHEMA = {
 const INVOICE_SYSTEM_INSTRUCTION = `You are an expert OCR extractor for Indian automotive spare-parts purchase invoices (GST Tax Invoices, bills, challans, Tata Motors DMS invoices, and OEM packing lists).
 Extract only facts clearly printed on the document.
 Rules:
-1. supplierName: The seller/vendor/dealer name (NOT the buyer/customer "Customer Name" / "Bill To" workshop name). On Tata Motors / automotive DMS invoices, read it from "Account Name :" (on the Gate Pass page) or "For <dealer-code-name>" near the signature/header (e.g. "2089354-Sv&Pa-Indore-IndMot").
+1. supplierName: The seller/vendor/dealer name printed directly above "Authorized signatory" / "Authorized signature" (often starting with "For ..."), or under "Account Name :" on the Gate Pass page (e.g. "2089354-Sv&Pa-Indore-IndMot"). NEVER pick the buyer/customer "Customer Name" / "Bill To" workshop name.
 2. billNumber: The "Invoice No" / "Bill No" / "Invoice Ref.".
 3. billDate: From "Invoice Date" / "Bill Date", converted to YYYY-MM-DD (Indian invoices usually use DD/MM/YYYY or DD-MM-YYYY or DD-MMM-YYYY). Leave "" if unclear.
 4. poNumber: Look for "Customer P.O. No", "PO No", "P.O. No", "Purchase Order" (e.g. "CPPUR-..."). Leave "" if absent.
 5. orderNumber: Look for "Job Card/Sales Order No", "Job Card / Order ref", "Order No", "Buyer's Order No", "Ord No" (e.g. "CPOTC-..."). Leave "" if absent. If only one order/PO reference exists, put it in the matching label.
-6. items: Extract every spare part / oil / consumable row in the table:
-   - partNumber: Exact OEM / manufacturer part code ("Part/Job Code"). Preserve letters/digits, strip extra spaces. NEVER put HSN/SAC codes like 8708.99.00, 8708.40.00, 8421, 2710 in partNumber!
-   - description: Clean part description ("Particulars" only; omit trailing table columns like "Paid", "N", "Y", "Warranty").
-   - quantity: Numeric billed quantity ("Qty").
-   - unit: Uppercase short unit (PCS, NOS, SET, LTR, KG, etc.; default "PCS" if blank or unclear).
-   - unitRate: Numeric rate per unit ("Rate", before tax/discount; 0 if not clearly shown).
+6. items: Extract every spare part / oil / consumable row from the invoice table columns:
+   - partNumber: Exact code from the "Part#" / "Part/Job Code" / "Part No" column (strip extra spaces). NEVER put HSN/SAC codes like 8708.99.00, 8708.40.00, 8421, 2710 in partNumber!
+   - description: Clean text from the "Particulars" / "Description" column only (omit trailing table columns like "Paid", "N", "Y", "Warranty").
+   - quantity: Numeric value from the "Qty" column.
+   - unit: Uppercase short unit from "UoM"/"Unit" (PCS, NOS, SET, LTR, KG, etc.; default "PCS" if blank or unclear).
+   - unitRate: Numeric price from the item "Rate" / "Unit Price" column (NOT the CGST/SGST tax "Rate %" column; 0 if unreadable).
 7. Do NOT invent or guess missing items. Return empty string "" for unknown text fields and empty array [] if no line items are visible.`;
 
 /**
