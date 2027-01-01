@@ -243,7 +243,7 @@ export function AppShell({
     .join('');
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row rs-canvas-bg text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen w-full max-w-full min-w-0 overflow-x-clip flex flex-col lg:flex-row rs-canvas-bg text-slate-900 dark:text-slate-100">
       {/* Desktop Left Sidebar — Option 2 OEM DMS steel-blue styling */}
       {desktopSidebarOpen && (
         <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white dark:bg-[#111827] border-r border-slate-300 dark:border-slate-800 print:hidden">
@@ -433,9 +433,9 @@ export function AppShell({
       )}
 
       {/* Main Column */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 w-full max-w-full min-w-0 flex flex-col">
         {/* Compact Mobile Sticky Header (48px) */}
-        <header className="lg:hidden sticky top-0 z-30 h-12 px-3 sm:px-5 flex items-center justify-between gap-3 bg-white dark:bg-[#111827] border-b border-slate-300 dark:border-slate-800 print:hidden">
+        <header className="lg:hidden rs-navbar sticky top-0 z-30 w-full max-w-full h-12 px-3 sm:px-5 gap-3 bg-white dark:bg-[#111827] border-b border-slate-300 dark:border-slate-800 print:hidden">
           <div className="flex items-center gap-2 min-w-0">
             {activeSection !== 'dashboard' ? (
               <button
@@ -488,8 +488,8 @@ export function AppShell({
         </header>
 
         {/* Desktop Compact Contextual Top Bar (56px) */}
-        <header className="hidden lg:flex h-14 px-4 sm:px-5 items-center justify-between gap-4 bg-white dark:bg-[#111827] border-b border-slate-300 dark:border-slate-800 sticky top-0 z-20 print:hidden">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="hidden lg:flex rs-navbar w-full max-w-full overflow-x-auto h-14 px-4 sm:px-5 gap-4 bg-white dark:bg-[#111827] border-b border-slate-300 dark:border-slate-800 sticky top-0 z-20 print:hidden">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setDesktopSidebarOpen((prev) => !prev)}
@@ -781,7 +781,7 @@ export function AppShell({
         )}
 
         {/* Content Viewport */}
-        <main className="flex-1 w-full px-3.5 sm:px-5 py-5 lg:py-6 pb-[calc(126px+env(safe-area-inset-bottom,0px))] lg:pb-8 print:p-0">
+        <main className="flex-1 w-full max-w-full min-w-0 px-3.5 sm:px-5 py-5 lg:py-6 pb-[calc(126px+env(safe-area-inset-bottom,0px))] lg:pb-8 print:p-0">
           {children}
         </main>
 
@@ -809,7 +809,7 @@ export function AppShell({
                 key={tab.id}
                 href={getSectionHref(tab.id)}
                 onClick={(e) => handleNavLinkClick(e, tab.id, true)}
-                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors active:scale-95 no-underline ${
+                className={`relative min-w-0 min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors active:scale-95 no-underline ${
                   active
                     ? 'text-blue-700 dark:text-blue-400'
                     : 'text-slate-500 dark:text-slate-400'
@@ -843,7 +843,7 @@ export function AppShell({
           <button
             type="button"
             onClick={() => setMobileMoreOpen((prev) => !prev)}
-            className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors active:scale-95 ${
+            className={`relative min-w-0 min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors active:scale-95 ${
               mobileMoreOpen || !MOBILE_PRIMARY_IDS.includes(activeSection)
                 ? 'text-blue-700 dark:text-blue-400'
                 : 'text-slate-500 dark:text-slate-400'

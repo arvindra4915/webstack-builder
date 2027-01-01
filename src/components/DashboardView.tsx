@@ -233,7 +233,7 @@ export function DashboardView({
   };
 
   return (
-    <div className="space-y-4 sm:space-y-5">
+    <div className="w-full max-w-full min-w-0 space-y-4 sm:space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
           {t('dashboardTitle')}
@@ -260,12 +260,12 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Single-elevation 4-column KPI Strip */}
-      <section className="rs-surface rounded-md overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200 dark:divide-slate-800">
+      {/* Mobile-first responsive KPI Grid (1 col -> 2 col @ 768px -> 3 col @ 1200px) */}
+      <section className="rs-surface rounded-md overflow-hidden rs-dashboard-grid gap-px bg-slate-200 dark:bg-slate-800">
         <button
           type="button"
           onClick={() => onNavigateToInventoryParts?.()}
-          className="p-5 text-left transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+          className="min-w-0 bg-white dark:bg-[#111827] p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
         >
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t('kpiTotalParts')}
@@ -284,7 +284,7 @@ export function DashboardView({
           </p>
         </button>
 
-        <div className="p-5 transition-colors duration-150">
+        <div className="min-w-0 bg-white dark:bg-[#111827] p-4 sm:p-5 transition-colors duration-150">
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t('kpiTotalUnits')}
           </p>
@@ -299,7 +299,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('reorderPo')}
-          className="p-5 text-left transition-colors duration-150 hover:bg-amber-50/50 dark:hover:bg-amber-950/20 cursor-pointer"
+          className="min-w-0 bg-white dark:bg-[#111827] p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-amber-50/50 dark:hover:bg-amber-950/20 cursor-pointer"
         >
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t('kpiLowStock')}
@@ -315,7 +315,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('reorderPo')}
-          className="p-5 text-left transition-colors duration-150 hover:bg-rose-50/50 dark:hover:bg-rose-950/20 cursor-pointer"
+          className="min-w-0 bg-white dark:bg-[#111827] p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-rose-50/50 dark:hover:bg-rose-950/20 cursor-pointer"
         >
           <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t('kpiOutOfStock')}
@@ -556,11 +556,11 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200 dark:divide-slate-800">
+        <div className="rs-dashboard-grid gap-px bg-slate-200 dark:bg-slate-800">
           <button
             type="button"
             onClick={() => onNavigateToFsn?.('FAST')}
-            className="p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 cursor-pointer"
+            className="min-w-0 bg-white dark:bg-[#111827] p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 cursor-pointer"
           >
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {t('fastMoving30d')}
@@ -572,7 +572,7 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => onNavigateToFsn?.('SLOW')}
-            className="p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-blue-50/40 dark:hover:bg-blue-950/20 cursor-pointer"
+            className="min-w-0 bg-white dark:bg-[#111827] p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-blue-50/40 dark:hover:bg-blue-950/20 cursor-pointer"
           >
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {t('slowMoving30d')}
@@ -584,7 +584,7 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => onNavigateToFsn?.('DEAD')}
-            className="p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-rose-50/50 dark:hover:bg-rose-950/20 cursor-pointer"
+            className="min-w-0 bg-white dark:bg-[#111827] p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-rose-50/50 dark:hover:bg-rose-950/20 cursor-pointer"
           >
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {t('fsnKpiDead')}
@@ -596,7 +596,7 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => onNavigate('reorderPo')}
-            className="p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-amber-50/50 dark:hover:bg-amber-950/20 cursor-pointer"
+            className="min-w-0 bg-white dark:bg-[#111827] p-4 sm:p-5 text-left transition-colors duration-150 hover:bg-amber-50/50 dark:hover:bg-amber-950/20 cursor-pointer"
           >
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {t('reorderSuggested')}
@@ -611,7 +611,7 @@ export function DashboardView({
       {/* Two-column Split: Low Stock Alerts + Recent Movements */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
         {/* Minimum Stock Alerts */}
-        <section className="lg:col-span-6 rs-surface rounded-md overflow-hidden">
+        <section className="lg:col-span-6 min-w-0 max-w-full rs-surface rounded-md overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-slate-100 uppercase tracking-wide">
               {t('lowStockAlertsTitle')}
@@ -674,7 +674,7 @@ export function DashboardView({
         </section>
 
         {/* Recent Stock Movements */}
-        <section className="lg:col-span-6 rs-surface rounded-md overflow-hidden">
+        <section className="lg:col-span-6 min-w-0 max-w-full rs-surface rounded-md overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex items-center justify-between gap-3">
             <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-slate-100 uppercase tracking-wide">
               {t('recentMovementsTitle')}

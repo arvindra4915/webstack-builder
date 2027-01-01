@@ -442,7 +442,9 @@ export function LubricantsView({
     setUnitLabel(drum.unitLabel || 'L');
     setContainerId(drum.containerId);
     setPartNumberInput(drum.partNumber || '');
-    setOpeningSyncedToCapacity(false);
+    setOpeningSyncedToCapacity(
+      drum.status !== 'CLOSED' && metrics.openingStockLitres >= drum.capacityLitres - 0.001
+    );
     setCapacityInput(String(drum.capacityLitres));
     setRemainingTargetInput(String(metrics.displayRemainingLitres));
     setRackLocation(drum.rackLocation || 'OIL-BAY-1');
@@ -455,6 +457,37 @@ export function LubricantsView({
     setDuplicateExistingDrum(null);
     setOpenFormError(null);
     setOpenModalVisible(true);
+  };
+
+  const handleCapacityInputChange = (nextVal: string) => {
+    setCapacityInput(nextVal);
+    if (openFormError) setOpenFormError(null);
+
+    const parsedCap = roundLubricantQty(Number(nextVal));
+    if (!editingDrum) {
+      if (openingSyncedToCapacity) {
+        setRemainingTargetInput(nextVal);
+      }
+      return;
+    }
+
+    if (editingDrum.status === 'CLOSED') {
+      return;
+    }
+
+    if (!Number.isFinite(parsedCap) || parsedCap <= 0) {
+      return;
+    }
+
+    const alreadyIssued = computeDrumMetrics(editingDrum).totalIssuedLitres;
+    const currentRem = Number(remainingTargetInput);
+    const safeRem = Number.isFinite(currentRem) && currentRem >= 0 ? roundLubricantQty(currentRem) : 0;
+
+    if (openingSyncedToCapacity || roundLubricantQty(alreadyIssued + safeRem) > parsedCap + 0.001) {
+      const adjustedRem = Math.max(0, roundLubricantQty(parsedCap - alreadyIssued));
+      setOpeningSyncedToCapacity(true);
+      setRemainingTargetInput(String(adjustedRem));
+    }
   };
 
   const handleSubmitOpenDrum = async (e: FormEvent) => {
@@ -479,9 +512,22 @@ export function LubricantsView({
     }
 
     const alreadyIssued = editingDrum ? computeDrumMetrics(editingDrum).totalIssuedLitres : 0;
-    const nextOpeningBaseline = roundLubricantQty(alreadyIssued + targetRem);
-    if (nextOpeningBaseline > cap + 0.001) {
-      setOpenFormError(t('lubErrRemainingExceedsCapacity'));
+    if (editingDrum && editingDrum.status === 'ACTIVE' && cap + 0.001 < alreadyIssued) {
+      setOpenFormError(
+        `${t('lubErrCapacityBelowIssued')} (${alreadyIssued.toFixed(2)} ${unitText(unitLabel)})`
+      );
+      return;
+    }
+
+    const nextOpeningBaseline =
+      editingDrum?.status === 'CLOSED'
+        ? Math.min(cap, roundLubricantQty(alreadyIssued + targetRem))
+        : roundLubricantQty(alreadyIssued + targetRem);
+    if (editingDrum?.status !== 'CLOSED' && nextOpeningBaseline > cap + 0.001) {
+      const maxRem = Math.max(0, roundLubricantQty(cap - alreadyIssued));
+      setOpenFormError(
+        `${t('lubErrRemainingExceedsCapacity')} (Max: ${maxRem.toFixed(2)} ${unitText(unitLabel)})`
+      );
       return;
     }
 
@@ -1271,7 +1317,7 @@ export function LubricantsView({
 
                     {/* Visual Progress Bar & Litre Readout */}
                     <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
-                      <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                         <div>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">
                             {t('lubCapacityLabel')}
@@ -1288,7 +1334,7 @@ export function LubricantsView({
                             {metrics.totalIssuedLitres.toFixed(2)} {u}
                           </p>
                         </div>
-                        <div className="text-right">
+                        <div className="sm:text-right">
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">
                             {t('lubRemainingLabel')}
                           </p>
@@ -1741,13 +1787,7 @@ export function LubricantsView({
                         <button
                           key={presetCap}
                           type="button"
-                          onClick={() => {
-                            const nextVal = String(presetCap);
-                            setCapacityInput(nextVal);
-                            if (!editingDrum && openingSyncedToCapacity) {
-                              setRemainingTargetInput(nextVal);
-                            }
-                          }}
+                          onClick={() => handleCapacityInputChange(String(presetCap))}
                           className={`min-h-[36px] px-3 py-1 rounded-md border font-mono text-xs font-semibold transition-all duration-150 ${
                             activeCap
                               ? 'bg-blue-700 border-blue-700 text-white'
@@ -1764,13 +1804,7 @@ export function LubricantsView({
                       min={0.01}
                       step="any"
                       value={capacityInput}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setCapacityInput(val);
-                        if (!editingDrum && openingSyncedToCapacity) {
-                          setRemainingTargetInput(val);
-                        }
-                      }}
+                      onChange={(e) => handleCapacityInputChange(e.target.value)}
                       placeholder={t('lubCustomCapacityPlaceholder')}
                       className="rs-input flex-1 min-w-[90px] min-h-[36px] px-2.5 py-1 rounded-md text-xs font-mono tabular-nums"
                     />
@@ -1802,6 +1836,7 @@ export function LubricantsView({
 
               {(() => {
                 const previewCap = Math.max(0, roundLubricantQty(Number(capacityInput) || 0));
+                const isClosedEdit = editingDrum?.status === 'CLOSED';
                 const previewIssued = editingDrum
                   ? computeDrumMetrics(editingDrum).totalIssuedLitres
                   : 0;
@@ -1809,8 +1844,18 @@ export function LubricantsView({
                   0,
                   roundLubricantQty(Number(remainingTargetInput) || 0)
                 );
+                const maxAllowedRem = Math.max(0, roundLubricantQty(previewCap - previewIssued));
+                const capacityBelowIssued =
+                  Boolean(editingDrum) &&
+                  !isClosedEdit &&
+                  previewCap > 0 &&
+                  previewCap + 0.001 < previewIssued;
                 const previewBaseline = roundLubricantQty(previewIssued + previewRemInput);
-                const exceedsCap = previewCap > 0 && previewBaseline > previewCap + 0.001;
+                const exceedsCap =
+                  !isClosedEdit &&
+                  !capacityBelowIssued &&
+                  previewCap > 0 &&
+                  previewBaseline > previewCap + 0.001;
                 const previewMetrics = computeDrumMetrics({
                   capacityLitres: previewCap,
                   openingStockLitres: Math.min(previewCap, previewBaseline),
@@ -1824,6 +1869,10 @@ export function LubricantsView({
                   editingDrum?.status ?? 'ACTIVE'
                 );
                 const u = unitText(unitLabel);
+                const shownRem =
+                  capacityBelowIssued || exceedsCap
+                    ? previewMetrics.displayRemainingLitres
+                    : previewRemInput;
 
                 return (
                   <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
@@ -1839,6 +1888,7 @@ export function LubricantsView({
                           step="any"
                           value={remainingTargetInput}
                           onChange={(e) => {
+                            if (openFormError) setOpenFormError(null);
                             setOpeningSyncedToCapacity(false);
                             setRemainingTargetInput(e.target.value);
                           }}
@@ -1851,7 +1901,7 @@ export function LubricantsView({
                             {t('lubPreviewLevelLabel')}
                           </span>
                           <span className={`font-bold ${previewIndicator.textClass}`}>
-                            {previewRemInput.toFixed(2)} / {previewCap.toFixed(2)} {u} (
+                            {shownRem.toFixed(2)} / {previewCap.toFixed(2)} {u} (
                             {previewMetrics.remainingPercent.toFixed(0)}%)
                           </span>
                         </div>
@@ -1864,19 +1914,36 @@ export function LubricantsView({
                       </div>
                     </div>
 
-                    <p
-                      className={`text-[11px] ${
-                        exceedsCap
-                          ? 'text-rose-600 dark:text-rose-400 font-semibold'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {exceedsCap
-                        ? t('lubErrRemainingExceedsCapacity')
-                        : editingDrum && previewIssued > 0
-                          ? `${t('lubCurrentIssuedNotePrefix')} ${previewIssued.toFixed(2)} ${u} · ${t('lubOpeningQtyHint')}`
-                          : t('lubOpeningQtyHint')}
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p
+                        className={`text-[11px] ${
+                          capacityBelowIssued || exceedsCap
+                            ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {capacityBelowIssued
+                          ? `${t('lubErrCapacityBelowIssued')} (${previewIssued.toFixed(2)} ${u})`
+                          : exceedsCap
+                            ? `${t('lubErrRemainingExceedsCapacity')} (Max: ${maxAllowedRem.toFixed(2)} ${u})`
+                            : editingDrum && previewIssued > 0
+                              ? `${t('lubCurrentIssuedNotePrefix')} ${previewIssued.toFixed(2)} ${u} · ${t('lubOpeningQtyHint')}`
+                              : t('lubOpeningQtyHint')}
+                      </p>
+                      {exceedsCap && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (openFormError) setOpenFormError(null);
+                            setOpeningSyncedToCapacity(true);
+                            setRemainingTargetInput(String(maxAllowedRem));
+                          }}
+                          className="text-[11px] font-semibold text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline shrink-0"
+                        >
+                          {maxAllowedRem.toFixed(2)} {u}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })()}
@@ -2234,7 +2301,7 @@ export function LubricantsView({
                 const u = unitText(closeTarget.unitLabel || 'L');
                 return (
                   <>
-                    <div className="grid grid-cols-3 gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs">
                       <div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
                           {t('lubCapacityLabel')}
@@ -2251,7 +2318,7 @@ export function LubricantsView({
                           {closePreview.totalIssuedLitres.toFixed(2)} {u}
                         </p>
                       </div>
-                      <div className="text-right">
+                      <div className="sm:text-right">
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
                           {t('lubTheoreticalRemLabel')}
                         </p>

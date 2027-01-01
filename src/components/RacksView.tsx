@@ -892,7 +892,7 @@ export function RacksView({
               </div>
             </div>
           ) : (
-            <StaggerGroup className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+            <StaggerGroup className="rs-dashboard-grid gap-5">
               {filteredRacks.map((rack) => {
                 const rackBalances = balancesByRackId.get(rack.id) ?? [];
                 const totalUnits = rackBalances.reduce((s, b) => s + b.currentBalance, 0);
@@ -1183,7 +1183,7 @@ export function RacksView({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3 shrink-0">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 w-full sm:w-auto sm:shrink-0">
               <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70">
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
                   {t('distinctParts')}
