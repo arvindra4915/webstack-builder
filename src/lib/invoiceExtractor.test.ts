@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  parseInvoiceDataUrl,
+  sanitizeExtractedInvoice,
+} from '../api/invoiceExtractor.mjs';
+import { buildGrnItemsFromExtraction } from './invoiceExtractionHelpers.ts';
+import {
+  looksLikeHsnCode,
+  normalizeInvoiceDateString,
+  parseInvoiceOcrText,
+} from './invoiceOcrParser.ts';
+import type { Part, Rack, StockBalance } from '../types/rackstock.ts';
+
+test('parseInvoiceDataUrl accepts image and PDF base64 data URLs and rejects invalid ones', () => {
+  const img = parseInvoiceDataUrl('data:image/jpg;base64,aGVsbG8=');
+  assert.equal(img.mimeType, 'image/jpeg');
+  assert.equal(img.isPdf, false);
+  assert.equal(img.base64Data, 'aGVsbG8=');
+
+  const pdf = parseInvoiceDataUrl('data:application/pdf;base64,JVBERi0xLjQK');
+  assert.equal(pdf.mimeType, 'application/pdf');
+  assert.equal(pdf.isPdf, true);
+
+  assert.throws(() => parseInvoiceDataUrl('https://example.com/a.jpg'));
+  assert.throws(() => parseInvoiceDataUrl('data:text/plain;base64,AAAA'));
+  assert.throws(() => parseInvoiceDataUrl('data:image/png,notbase64'));
+});
+
+test('sanitizeExtractedInvoice normalizes Indian DD/MM/YYYY dates and filters invalid rows', () => {
+  const cleaned = sanitizeExtractedInvoice({
+    supplierName: '  Bharat\nAuto   Spares ',
+    billNumber: 'INV/2026/099',
+    billDate: '19/12/2026',
+    poNumber: 'PO-44',
+    orderNumber: 'ORD-88',
+    items: [
+      {
+        partNumber: ' 252518130101 ',
+        description: 'Oil Filter',
+        quantity: 3.5,
+        unit: 'nos',
+        unitRate: 420.567,
+      },
+      {
+        partNumber: '',
+        description: '',
+        quantity: 2,
+        unit: 'PCS',
+        unitRate: 100,
+      },
+      {
+        partNumber: 'NEW-PART-1',
+        description: '',
+        quantity: -4,
+        unit: '',
+        unitRate: 0,
+      },
+    ],
+  });
+
+  assert.equal(cleaned.supplierName, 'Bharat Auto Spares');
+  assert.equal(cleaned.billNumber, 'INV/2026/099');
+  assert.equal(cleaned.billDate, '2026-12-19');
+  assert.equal(cleaned.poNumber, 'PO-44');
+  assert.equal(cleaned.orderNumber, 'ORD-88');
+  assert.equal(cleaned.items.length, 2);
+  assert.equal(cleaned.items[0].partNumber, '252518130101');
+  assert.equal(cleaned.items[0].unit, 'NOS');
+  assert.equal(cleaned.items[0].unitRate, 420.57);
+  assert.equal(cleaned.items[1].description, 'NEW-PART-1');
+  assert.equal(cleaned.items[1].quantity, 1);
+  assert.equal(cleaned.items[1].unit, 'PCS');
+  assert.equal(cleaned.items[1].unitRate, undefined);
+});
+
+test('buildGrnItemsFromExtraction matches existing catalog parts and flags unknown rows for edit', () => {
+  const parts: Part[] = [
+    {
+      id: 'p_filter',
+      workspaceId: 'w1',
+      partNumber: 'OF-100',
+      description: 'OIL FILTER ELEMENT',
+      barcode: '',
+      category: 'Filters',
+      unit: 'NOS',
+      partMinStock: 2,
+      unitPrice: 350,
+      alternatePartNos: ['ALT-OF-100'],
+      createdBy: 'u1',
+      createdAt: null,
+      updatedAt: null,
+    },
+  ];
+  const racks: Rack[] = [
+    {
+      id: 'r_a1',
+      workspaceId: 'w1',
+      code: 'A1',
+      name: 'Rack A1',
+      zone: '',
+      notes: '',
+      active: true,
+      createdBy: 'u1',
+      createdAt: null,
+      updatedAt: null,
+    },
+  ];
+  const balances: StockBalance[] = [
+    {
+      id: 'b1',
+      workspaceId: 'w1',
+      partId: 'p_filter',
+      partNumber: 'OF-100',
+      partDescription: 'OIL FILTER ELEMENT',
+      barcode: '',
+      rackId: 'r_a1',
+      rackCode: 'A1',
+      totalIn: 10,
+      totalOut: 2,
+      currentBalance: 8,
+      rackMinStock: 1,
+      updatedBy: 'u1',
+      createdAt: null,
+      updatedAt: null,
+    },
+  ];
+
+  const result = buildGrnItemsFromExtraction(
+    [
+      {
+        partNumber: 'alt-of-100',
+        description: 'OCR Oil Fltr',
+        quantity: 4,
+        unit: 'PCS',
+        unitRate: 300,
+      },
+      {
+        partNumber: 'TYPO-999',
+        description: 'Brake Shoe Set',
+        quantity: 2,
+        unit: 'SET',
+        unitRate: 500,
+      },
+    ],
+    parts,
+    balances,
+    racks,
+    'test'
+  );
+
+  assert.equal(result.matchedCount, 1);
+  assert.equal(result.unmatchedCount, 1);
+
+  assert.equal(result.rows[0].isNewPart, false);
+  assert.equal(result.rows[0].partId, 'p_filter');
+  assert.equal(result.rows[0].partNumber, 'OF-100');
+  assert.equal(result.rows[0].description, 'OIL FILTER ELEMENT');
+  assert.equal(result.rows[0].rackCode, 'A1');
+  assert.equal(result.rows[0].unitRate, 300);
+  assert.equal(result.rows[0].lineTotal, 1200);
+
+  assert.equal(result.rows[1].isNewPart, true);
+  assert.equal(result.rows[1].partId, undefined);
+  assert.equal(result.rows[1].partNumber, 'TYPO-999');
+  assert.equal(result.rows[1].description, 'Brake Shoe Set');
+  assert.equal(result.rows[1].rackCode, 'A1');
+  assert.equal(result.rows[1].lineTotal, 1000);
+});
+
+test('normalizeInvoiceDateString handles DD/MM/YYYY, DD-MMM-YYYY, and ISO formats', () => {
+  assert.equal(normalizeInvoiceDateString('19/12/2026'), '2026-12-19');
+  assert.equal(normalizeInvoiceDateString('01-Jan-2027'), '2027-01-01');
+  assert.equal(normalizeInvoiceDateString('5.3.26'), '2026-03-05');
+  assert.equal(normalizeInvoiceDateString('2026-12-29'), '2026-12-29');
+  assert.equal(normalizeInvoiceDateString('invalid text'), '');
+});
+
+test('looksLikeHsnCode detects HSN/SAC codes without falsely rejecting OEM part codes', () => {
+  assert.equal(looksLikeHsnCode('8708'), true);
+  assert.equal(looksLikeHsnCode('842123'), true);
+  assert.equal(looksLikeHsnCode('87089900'), true);
+  assert.equal(looksLikeHsnCode('252518130101'), false);
+  assert.equal(looksLikeHsnCode('OF-100'), false);
+});
+
+test('parseInvoiceOcrText extracts supplier, invoice no., date, PO, order no., and catalog + new parts', () => {
+  const sampleInvoice = `
+    TAX INVOICE
+    ORIGINAL FOR RECIPIENT
+    Shree Ram Auto Spares Pvt. Ltd.
+    GSTIN: 24ABCDE1234F1Z5
+    Invoice No: INV-2027-045
+    Invoice Date: 01-Jan-2027
+    PO No: PO-9001
+    Buyer's Order No: ORD-7788
+    Part No Description HSN/SAC Qty Rate Amount
+    1. 252518130101 OIL FILTER ELEMENT 8421 4 NOS 350.00 1400.00
+    2. BRK-442 FRONT BRAKE PAD 8708 2 SET 620.00 1240.00
+    Total Amount 2640.00
+  `;
+
+  const parsed = parseInvoiceOcrText(sampleInvoice, [
+    {
+      partNumber: '252518130101',
+      description: 'OIL FILTER ELEMENT',
+      unit: 'NOS',
+      unitPrice: 340,
+    },
+  ]);
+
+  assert.equal(parsed.supplierName, 'Shree Ram Auto Spares Pvt. Ltd.');
+  assert.equal(parsed.billNumber, 'INV-2027-045');
+  assert.equal(parsed.billDate, '2027-01-01');
+  assert.equal(parsed.poNumber, 'PO-9001');
+  assert.equal(parsed.orderNumber, 'ORD-7788');
+  assert.equal(parsed.items.length, 2);
+
+  assert.equal(parsed.items[0].partNumber, '252518130101');
+  assert.equal(parsed.items[0].quantity, 4);
+  assert.equal(parsed.items[0].unit, 'NOS');
+  assert.equal(parsed.items[0].unitRate, 350);
+
+  assert.equal(parsed.items[1].partNumber, 'BRK-442');
+  assert.equal(parsed.items[1].quantity, 2);
+  assert.equal(parsed.items[1].unit, 'SET');
+  assert.equal(parsed.items[1].unitRate, 620);
+});

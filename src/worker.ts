@@ -10,6 +10,7 @@ export interface WorkerEnv {
   ASSETS: WorkerAssetBinding;
   DB?: unknown;
   FIREBASE_PROJECT_ID?: string;
+  GEMINI_API_KEY?: string;
 }
 
 const SEO_STATIC_CONTENT_TYPES: Record<string, string> = {
@@ -51,6 +52,7 @@ export default {
     if (url.pathname.startsWith('/api/')) {
       return handleD1ApiRequest(request, env.DB, {
         projectId: env.FIREBASE_PROJECT_ID || firebaseConfig.projectId,
+        geminiApiKey: env.GEMINI_API_KEY,
       });
     }
 

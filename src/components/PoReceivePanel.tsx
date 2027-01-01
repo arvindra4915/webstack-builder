@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Camera,
   CheckCircle2,
   Download,
   ExternalLink,
   Eye,
   FileText,
+  Loader2,
   PackagePlus,
   Plus,
   Printer,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -20,6 +23,10 @@ import { triggerPrintableIframePrint } from '../lib/dailyReportPrint.ts';
 import { getIstDateIso } from '../lib/dateUtils.ts';
 import { useBarcodeInputHandlers } from '../lib/hidBarcode.ts';
 import { makeIdempotencyKey } from '../lib/inventoryService.ts';
+import {
+  buildGrnItemsFromExtraction,
+  requestInvoiceExtraction,
+} from '../lib/invoiceExtractorClient.ts';
 import { partMatchesSearchQuery } from '../lib/partLinkingUtils.ts';
 import {
   buildGrnPrintableHtml,
@@ -118,7 +125,28 @@ export function PoReceivePanel({
   const [billAttachments, setBillAttachments] = useState<PurchaseReceiptAttachment[]>([]);
   const [uploadingBills, setUploadingBills] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [scanningBillIds, setScanningBillIds] = useState<string[]>([]);
+  const [scanStatus, setScanStatus] = useState<{
+    tone: 'info' | 'success' | 'warning';
+    message: string;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const billDateTouchedRef = useRef(false);
+  const headerRef = useRef({
+    supplierName: '',
+    billNumber: '',
+    billDate: '',
+    poNumber: '',
+    orderNumber: '',
+  });
+  headerRef.current = {
+    supplierName,
+    billNumber,
+    billDate,
+    poNumber,
+    orderNumber,
+  };
 
   const [items, setItems] = useState<PurchaseReceiptItem[]>([]);
   const [partSearch, setPartSearch] = useState('');
@@ -478,6 +506,115 @@ export function PoReceivePanel({
     setFormError(null);
   };
 
+  const scanSingleAttachment = async (att: PurchaseReceiptAttachment) => {
+    setScanningBillIds((prev) => (prev.includes(att.id) ? prev : [...prev, att.id]));
+    setScanStatus({
+      tone: 'info',
+      message: isHi
+        ? `"${att.fileName}" से बिल की जानकारी और पार्ट्स पढ़े जा रहे हैं...`
+        : `Reading details & parts from "${att.fileName}"...`,
+    });
+
+    try {
+      const { data, source } = await requestInvoiceExtraction({
+        dataUrl: att.dataUrl,
+        fileName: att.fileName,
+        fileType: att.fileType,
+        knownParts: parts,
+        onProgress: (label) => {
+          setScanStatus({
+            tone: 'info',
+            message: `${att.fileName}: ${label}`,
+          });
+        },
+      });
+
+      const currentHeader = headerRef.current;
+      let filledHeaderFields = 0;
+
+      if (!currentHeader.supplierName.trim() && data.supplierName) {
+        headerRef.current.supplierName = data.supplierName;
+        setSupplierName(data.supplierName);
+        filledHeaderFields += 1;
+      }
+      if (!currentHeader.billNumber.trim() && data.billNumber) {
+        headerRef.current.billNumber = data.billNumber;
+        setBillNumber(data.billNumber);
+        filledHeaderFields += 1;
+      }
+      if (!billDateTouchedRef.current && data.billDate) {
+        headerRef.current.billDate = data.billDate;
+        setBillDate(data.billDate);
+        billDateTouchedRef.current = true;
+        filledHeaderFields += 1;
+      }
+      if (!currentHeader.poNumber.trim() && data.poNumber) {
+        headerRef.current.poNumber = data.poNumber;
+        setPoNumber(data.poNumber);
+        filledHeaderFields += 1;
+      }
+      if (!currentHeader.orderNumber.trim() && data.orderNumber) {
+        headerRef.current.orderNumber = data.orderNumber;
+        setOrderNumber(data.orderNumber);
+        filledHeaderFields += 1;
+      }
+
+      const { rows, matchedCount, unmatchedCount } = buildGrnItemsFromExtraction(
+        data.items,
+        parts,
+        balances,
+        sortedRacks
+      );
+
+      if (rows.length > 0) {
+        setItems((prev) => [...prev, ...rows]);
+        setFormError(null);
+      }
+
+      const modeBadge =
+        source === 'ai'
+          ? 'AI'
+          : source === 'local_pdf'
+            ? isHi
+              ? 'फ्री लोकल PDF'
+              : 'Free Local PDF'
+            : isHi
+              ? 'फ्री लोकल OCR'
+              : 'Free Local OCR';
+
+      if (rows.length === 0 && filledHeaderFields === 0) {
+        const msg = isHi
+          ? `"${att.fileName}" (${modeBadge}) से कोई साफ़ जानकारी नहीं मिली — कृपया हाथ से भरें या साफ़ फोटो लगाएं।`
+          : `No clear fields found in "${att.fileName}" (${modeBadge}) — please enter manually or upload a clearer image.`;
+        setScanStatus({ tone: 'warning', message: msg });
+        onShowToast?.(msg, 'info');
+      } else {
+        const verifyNote =
+          source === 'ai'
+            ? ''
+            : isHi
+              ? ' कृपया नंबर जांच लें।'
+              : ' Please double-check values.';
+        const msg = isHi
+          ? `"${att.fileName}" (${modeBadge}) से ${filledHeaderFields} विवरण और ${rows.length} पार्ट भरे गए (${matchedCount} स्टॉक से मैच${unmatchedCount > 0 ? `, ${unmatchedCount} जांचें/एडिट करें` : ''})।${verifyNote}`
+          : `Auto-filled ${filledHeaderFields} detail(s) & ${rows.length} part(s) from "${att.fileName}" (${modeBadge}: ${matchedCount} matched${unmatchedCount > 0 ? `, ${unmatchedCount} to review/edit` : ''}).${verifyNote}`;
+        setScanStatus({ tone: 'success', message: msg });
+        onShowToast?.(msg, 'success');
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : isHi
+            ? 'बिल स्कैन नहीं हो पाया — आप हाथ से विवरण भर सकते हैं।'
+            : 'Could not scan invoice automatically — you can fill details manually.';
+      setScanStatus({ tone: 'warning', message: msg });
+      onShowToast?.(msg, 'error');
+    } finally {
+      setScanningBillIds((prev) => prev.filter((id) => id !== att.id));
+    }
+  };
+
   const handleBillFilesChange = async (fileList: FileList | null) => {
     setUploadError(null);
     if (!fileList || fileList.length === 0) return;
@@ -533,6 +670,50 @@ export function PoReceivePanel({
     } finally {
       setUploadingBills(false);
     }
+
+    // Automatically extract invoice fields & line items sequentially so multi-bill uploads don't race.
+    for (const att of added) {
+      await scanSingleAttachment(att);
+    }
+  };
+
+  const handleRowPartNumberChange = (rowId: string, rawValue: string) => {
+    const nextPn = rawValue.toUpperCase();
+    const trimmed = nextPn.trim();
+    const resolved = trimmed
+      ? resolveGrnPartAutofill(trimmed, parts, balances, sortedRacks)
+      : null;
+
+    setItems((prev) =>
+      prev.map((row) => {
+        if (row.id !== rowId) return row;
+        if (resolved?.part) {
+          const nextRate =
+            row.unitRate !== undefined && Number.isFinite(row.unitRate) && row.unitRate > 0
+              ? row.unitRate
+              : resolved.unitPrice;
+          const qty = Number(row.receivedQty) || 0;
+          return {
+            ...row,
+            partNumber: nextPn,
+            partId: resolved.part.id,
+            isNewPart: false,
+            description: resolved.description || row.description,
+            unit: resolved.unit || row.unit || 'PCS',
+            rackId: resolved.rackId,
+            rackCode: resolved.rackCode || row.rackCode,
+            unitRate: nextRate,
+            lineTotal: nextRate !== undefined ? Math.round(qty * nextRate * 100) / 100 : 0,
+          };
+        }
+        return {
+          ...row,
+          partNumber: nextPn,
+          partId: undefined,
+          isNewPart: true,
+        };
+      })
+    );
   };
 
   const updateRow = (id: string, patch: Partial<PurchaseReceiptItem>) => {
@@ -660,6 +841,8 @@ export function PoReceivePanel({
       setOrderNumber('');
       setNotes('');
       setBillAttachments([]);
+      setScanStatus(null);
+      billDateTouchedRef.current = false;
 
       onShowToast?.(
         isHi
@@ -756,7 +939,10 @@ export function PoReceivePanel({
             <input
               type="date"
               value={billDate}
-              onChange={(e) => setBillDate(e.target.value)}
+              onChange={(e) => {
+                billDateTouchedRef.current = true;
+                setBillDate(e.target.value);
+              }}
               className="rs-input w-full h-9 px-3 rounded-md text-sm font-mono"
             />
           </div>
@@ -833,6 +1019,7 @@ export function PoReceivePanel({
                   onClick={() => {
                     setBillAttachments([]);
                     setUploadError(null);
+                    setScanStatus(null);
                   }}
                   className="h-9 px-2.5 rounded-md text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1"
                 >
@@ -843,42 +1030,91 @@ export function PoReceivePanel({
             </div>
             {billAttachments.length > 0 && (
               <div className="mt-2.5 flex flex-wrap gap-2">
-                {billAttachments.map((att, idx) => (
-                  <div
-                    key={att.id}
-                    className="group relative flex items-center gap-2 pl-1.5 pr-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 max-w-full"
-                  >
-                    {att.fileType === 'image' ? (
-                      <img
-                        src={att.dataUrl}
-                        alt={att.fileName}
-                        className="w-8 h-8 rounded object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                      />
-                    ) : (
-                      <div className="w-8 h-8 rounded bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 flex items-center justify-center shrink-0">
-                        <FileText className="w-4 h-4 text-blue-700 dark:text-blue-400" />
-                      </div>
-                    )}
-                    <div className="min-w-0 max-w-[140px]">
-                      <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
-                        #{idx + 1} · {att.fileName}
-                      </p>
-                      <p className="text-[10px] uppercase font-mono text-slate-500 dark:text-slate-400">
-                        {att.fileType === 'pdf' ? 'PDF' : isHi ? 'फोटो' : 'Photo'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBillAttachments((prev) => prev.filter((item) => item.id !== att.id))
-                      }
-                      aria-label={`${isHi ? 'हटाएं' : 'Remove'} ${att.fileName}`}
-                      className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 shrink-0"
+                {billAttachments.map((att, idx) => {
+                  const isScanning = scanningBillIds.includes(att.id);
+                  return (
+                    <div
+                      key={att.id}
+                      className="group relative flex items-center gap-2 pl-1.5 pr-1.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 max-w-full"
                     >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
+                      {att.fileType === 'image' ? (
+                        <img
+                          src={att.dataUrl}
+                          alt={att.fileName}
+                          className="w-8 h-8 rounded object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-8 h-8 rounded bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 flex items-center justify-center shrink-0">
+                          <FileText className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+                        </div>
+                      )}
+                      <div className="min-w-0 max-w-[130px]">
+                        <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                          #{idx + 1} · {att.fileName}
+                        </p>
+                        <p className="text-[10px] uppercase font-mono text-slate-500 dark:text-slate-400">
+                          {isScanning
+                            ? isHi
+                              ? 'स्कैन जारी...'
+                              : 'Scanning...'
+                            : att.fileType === 'pdf'
+                              ? 'PDF'
+                              : isHi
+                                ? 'फोटो'
+                                : 'Photo'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isScanning}
+                        onClick={() => void scanSingleAttachment(att)}
+                        title={
+                          isHi
+                            ? 'इस बिल को दोबारा स्कैन करके भरें'
+                            : 'Re-scan this bill to auto-fill'
+                        }
+                        aria-label={`${isHi ? 'स्कैन करें' : 'Scan'} ${att.fileName}`}
+                        className="p-1 rounded text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 disabled:opacity-50 shrink-0"
+                      >
+                        {isScanning ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBillAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                        }
+                        aria-label={`${isHi ? 'हटाएं' : 'Remove'} ${att.fileName}`}
+                        className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {scanStatus && (
+              <div
+                className={`mt-2 px-2.5 py-2 rounded-md border text-[11px] flex items-start gap-2 ${
+                  scanStatus.tone === 'info'
+                    ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
+                    : scanStatus.tone === 'success'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                      : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+                }`}
+              >
+                {scanStatus.tone === 'info' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 mt-0.5" />
+                ) : scanStatus.tone === 'success' ? (
+                  <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                )}
+                <span>{scanStatus.message}</span>
               </div>
             )}
             {uploadError && (
@@ -886,8 +1122,8 @@ export function PoReceivePanel({
             )}
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
               {isHi
-                ? `एक साथ 2–3 या अधिकतम ${MAX_BILL_ATTACHMENTS} बिल फोटो/PDF जोड़ सकते हैं। फोटो अपने आप कंप्रेस होती है; PDF अधिकतम 2 MB।`
-                : `Attach 2, 3, or up to ${MAX_BILL_ATTACHMENTS} bill photos/PDFs. Photos auto-compress; PDF up to 2 MB each.`}
+                ? `बिल फोटो/PDF अपलोड करते ही सप्लायर, बिल नं., तारीख, PO, ऑर्डर नं. और पार्ट्स अपने आप भर जाते हैं। गलत डिटेक्ट होने पर नीचे से एडिट कर सकते हैं (अधिकतम ${MAX_BILL_ATTACHMENTS} बिल)।`
+                : `Uploading a bill auto-fills supplier, invoice no., date, PO, order no., and parts. You can edit any field or part number below (up to ${MAX_BILL_ATTACHMENTS} bills).`}
             </p>
           </div>
           <div>
@@ -1109,19 +1345,43 @@ export function PoReceivePanel({
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {items.map((row) => (
                     <tr key={row.id} className="rs-table-row">
-                      <td className="py-2 px-3">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
-                            {row.partNumber}
-                          </span>
-                          {row.isNewPart && (
-                            <span className="px-1 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                              NEW
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[220px]">
-                          {row.description}
+                      <td className="py-2 px-3 min-w-[200px]">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={row.partNumber}
+                              onChange={(e) => handleRowPartNumberChange(row.id, e.target.value)}
+                              placeholder={isHi ? 'पार्ट नंबर' : 'Part No.'}
+                              aria-label={isHi ? 'पार्ट नंबर' : 'Part Number'}
+                              className="rs-input h-7 px-2 rounded text-xs font-mono font-bold uppercase w-full min-w-[125px]"
+                            />
+                            {row.isNewPart ? (
+                              <span
+                                title={
+                                  isHi
+                                    ? 'स्टॉक में नहीं मिला — नया पार्ट बनेगा या पार्ट नंबर सुधारें'
+                                    : 'Not matched in stock — will create new part or fix part no.'
+                                }
+                                className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-[10px] font-semibold text-amber-800 dark:text-amber-300 whitespace-nowrap shrink-0"
+                              >
+                                {isHi ? 'नया/जांचें' : 'NEW'}
+                              </span>
+                            ) : (
+                              <CheckCircle2
+                                className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0"
+                                aria-label={isHi ? 'स्टॉक से मैच' : 'Matched in stock'}
+                              />
+                            )}
+                          </div>
+                          <input
+                            type="text"
+                            value={row.description}
+                            onChange={(e) => updateRow(row.id, { description: e.target.value })}
+                            placeholder={isHi ? 'विवरण लिखें' : 'Description'}
+                            aria-label={isHi ? 'विवरण' : 'Description'}
+                            className="rs-input h-7 px-2 rounded text-[11px] text-slate-700 dark:text-slate-200 w-full min-w-[160px]"
+                          />
                         </div>
                       </td>
                       <td className="py-2 px-3">

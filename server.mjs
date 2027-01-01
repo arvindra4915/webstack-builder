@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,7 +44,7 @@ app.get('/healthz', (_req, res) => {
   res.status(200).json({ ok: true });
 });
 
-app.use('/api', express.raw({ type: '*/*', limit: '5mb' }), async (req, res) => {
+app.use('/api', express.raw({ type: '*/*', limit: '6mb' }), async (req, res) => {
   try {
     const method = (req.method || 'GET').toUpperCase();
     const headers = new Headers();
@@ -64,6 +65,7 @@ app.use('/api', express.raw({ type: '*/*', limit: '5mb' }), async (req, res) => 
     });
     const apiRes = await handleD1ApiRequest(webReq, getNodeDb(), {
       projectId: getFirebaseProjectId(),
+      geminiApiKey: process.env.GEMINI_API_KEY,
     });
     res.status(apiRes.status);
     apiRes.headers.forEach((value, key) => {

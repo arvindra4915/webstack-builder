@@ -128,29 +128,31 @@
   transform: translate3d(0, -1px, 0);
 }
 
-/* Horizontal Flexbox navbar alignment */
-.rs-navbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: nowrap;
-}
-
-/* Mobile-first responsive dashboard card grid: 1 col -> 2 col (768px) -> 3 col (1200px) */
-.rs-dashboard-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-}
-
-@media (min-width: 768px) {
-  .rs-dashboard-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@layer components {
+  /* Horizontal Flexbox navbar alignment */
+  .rs-navbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: nowrap;
   }
-}
 
-@media (min-width: 1200px) {
+  /* Mobile-first responsive dashboard card grid: 1 col -> 2 col (768px) -> 3 col (1200px) */
   .rs-dashboard-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  @media (min-width: 768px) {
+    .rs-dashboard-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 1200px) {
+    .rs-dashboard-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
 }
 

@@ -59,7 +59,7 @@ test('2. public/_headers, public/robots.txt, and public/manifest.json match stri
   assert.match(headers, /Strict-Transport-Security:\s*max-age=31536000; includeSubDomains; preload/);
   assert.match(
     headers,
-    /Content-Security-Policy:\s*default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https:\/\/apis\.google\.com https:\/\/abscloud\.org https:\/\/bauval\.org; style-src 'self' 'unsafe-inline' https:\/\/fonts\.googleapis\.com; font-src 'self' https:\/\/fonts\.gstatic\.com; img-src 'self' data: blob: https:; frame-src 'self' blob: https:\/\/accounts\.google\.com https:\/\/\*\.firebaseapp\.com https:\/\/\*\.web\.app https:\/\/abscloud\.org https:\/\/bauval\.org; connect-src 'self' https:\/\/firestore\.googleapis\.com https:\/\/identitytoolkit\.googleapis\.com https:\/\/securetoken\.googleapis\.com https:\/\/www\.googleapis\.com https:\/\/apis\.google\.com https:\/\/accounts\.google\.com https:\/\/\*\.firebaseio\.com https:\/\/\*\.firebaseapp\.com https:\/\/abscloud\.org https:\/\/bauval\.org; frame-ancestors 'none'; base-uri 'self'; form-action 'self';/
+    /Content-Security-Policy:\s*default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https:\/\/apis\.google\.com https:\/\/cdn\.jsdelivr\.net https:\/\/abscloud\.org https:\/\/bauval\.org; worker-src 'self' blob: https:\/\/cdn\.jsdelivr\.net; style-src 'self' 'unsafe-inline' https:\/\/fonts\.googleapis\.com; font-src 'self' https:\/\/fonts\.gstatic\.com; img-src 'self' data: blob: https:; frame-src 'self' blob: https:\/\/accounts\.google\.com https:\/\/\*\.firebaseapp\.com https:\/\/\*\.web\.app https:\/\/abscloud\.org https:\/\/bauval\.org; connect-src 'self' https:\/\/firestore\.googleapis\.com https:\/\/identitytoolkit\.googleapis\.com https:\/\/securetoken\.googleapis\.com https:\/\/www\.googleapis\.com https:\/\/apis\.google\.com https:\/\/accounts\.google\.com https:\/\/\*\.firebaseio\.com https:\/\/\*\.firebaseapp\.com https:\/\/cdn\.jsdelivr\.net https:\/\/abscloud\.org https:\/\/bauval\.org; frame-ancestors 'none'; base-uri 'self'; form-action 'self';/
   );
 
   assert.match(headers, /\/sitemap\.xml[\s\S]*Content-Type:\s*application\/xml; charset=utf-8/);
@@ -261,14 +261,13 @@ test('6. Backup tracker marks unsaved changes on mutation and clears on JSON/Exc
   assert.ok(clean.lastBackupAt);
 });
 
-test('7. Free-tier & storage safety: zero paid APIs/trackers and IndexedDB bulk storage reporting', async () => {
+test('7. Free-tier & storage safety: zero unwanted paid APIs/trackers, server-only Gemini SDK, and IndexedDB bulk storage reporting', async () => {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
   };
   const allDeps = { ...(pkgJson.dependencies ?? {}), ...(pkgJson.devDependencies ?? {}) };
   for (const forbidden of [
-    '@google/genai',
     'openai',
     '@anthropic-ai/sdk',
     'stripe',
@@ -282,6 +281,24 @@ test('7. Free-tier & storage safety: zero paid APIs/trackers and IndexedDB bulk 
       `Forbidden paid API or tracker package found in package.json: ${forbidden}`
     );
   }
+
+  // Ensure @google/genai stays strictly server-side (never imported in React client components)
+  const componentsDir = path.join(ROOT, 'src', 'components');
+  for (const entry of fs.readdirSync(componentsDir)) {
+    if (!entry.endsWith('.ts') && !entry.endsWith('.tsx')) continue;
+    const src = fs.readFileSync(path.join(componentsDir, entry), 'utf8');
+    assert.equal(
+      src.includes('@google/genai'),
+      false,
+      `Server-only @google/genai must not be imported in client component: ${entry}`
+    );
+  }
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'App.tsx'), 'utf8');
+  assert.equal(
+    appSrc.includes('@google/genai'),
+    false,
+    'Server-only @google/genai must not be imported in src/App.tsx'
+  );
 
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').toLowerCase();
   for (const tracker of [

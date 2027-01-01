@@ -31,6 +31,7 @@ import {
   getClientIp,
 } from './d1RateLimiter.mjs';
 import { verifyFirebaseIdToken } from './firebaseJwt.mjs';
+import { extractInvoiceFromDataUrl } from './invoiceExtractor.mjs';
 import {
   handleApproveStockAdjustmentRequestRpc,
   handleClearAllInventoryRpc,
@@ -1557,7 +1558,7 @@ async function handleSync(db, url, token) {
 // Main Request Dispatcher
 // ============================================================================
 
-const MAX_JSON_BODY_BYTES = 5 * 1024 * 1024;
+const MAX_JSON_BODY_BYTES = 6 * 1024 * 1024;
 
 async function readJsonBody(request) {
   const contentLength = Number(request.headers.get('content-length') || '0');
@@ -1608,6 +1609,67 @@ export async function handleD1ApiRequest(request, db, options = {}) {
       429,
       { 'Retry-After': String(ipCheck.retryAfterSec) }
     );
+  }
+
+  if (request.method === 'POST' && pathname === '/api/extract-invoice') {
+    try {
+      const authHeader = request.headers.get('authorization') || '';
+      const tokenString = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!tokenString) {
+        throw new ApiRuleError(401, 'UNAUTHENTICATED', 'Authentication Bearer token is required.');
+      }
+      let verifiedToken;
+      try {
+        verifiedToken = await verifyFirebaseIdToken(tokenString, projectId);
+      } catch (authErr) {
+        const msg =
+          authErr instanceof Error ? authErr.message : 'Invalid or expired authentication token.';
+        throw new ApiRuleError(401, 'UNAUTHENTICATED', msg);
+      }
+
+      const extractUid = String(verifiedToken?.uid ?? '').trim();
+      if (extractUid) {
+        const extractLimit = checkRateLimit(`extract:${extractUid}`, 20);
+        if (!extractLimit.allowed) {
+          return jsonResponse(
+            {
+              ok: false,
+              code: 'RATE_LIMITED',
+              message: 'Too many invoice scans in a short time. Please wait a moment and retry.',
+            },
+            429,
+            { 'Retry-After': String(extractLimit.retryAfterSec) }
+          );
+        }
+      }
+
+      const body = await readJsonBody(request);
+      const apiKey =
+        options.geminiApiKey ||
+        (typeof process !== 'undefined' ? process.env?.GEMINI_API_KEY : '');
+      const data = await extractInvoiceFromDataUrl({
+        dataUrl: body.dataUrl,
+        apiKey,
+      });
+      return jsonResponse({ ok: true, data });
+    } catch (err) {
+      if (err instanceof ApiRuleError) {
+        return jsonResponse({ ok: false, code: err.code, message: err.message }, err.status);
+      }
+      const status =
+        typeof err?.status === 'number' && err.status >= 400 && err.status < 600
+          ? err.status
+          : 400;
+      const code = typeof err?.code === 'string' ? err.code : 'INVOICE_EXTRACTION_FAILED';
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not extract invoice details automatically. You can enter them manually.';
+      if (status >= 500) {
+        console.error('[Invoice Extract Error]', err);
+      }
+      return jsonResponse({ ok: false, code, message }, status);
+    }
   }
 
   if (!db) {

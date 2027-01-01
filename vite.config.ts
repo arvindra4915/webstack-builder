@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { handleD1ApiRequest } from './src/api/d1Router.mjs';
 import { createNodeSqliteAdapter } from './src/api/nodeSqliteAdapter.mjs';
@@ -31,7 +31,9 @@ function getFirebaseProjectId(): string {
   return cachedProjectId;
 }
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  const serverEnv = loadEnv(mode, __dirname, '');
+  const devGeminiApiKey = serverEnv.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
   return {
     plugins: [
       {
@@ -69,6 +71,7 @@ export default defineConfig(() => {
                 });
                 const apiRes = await handleD1ApiRequest(webReq, getDevDb(), {
                   projectId: getFirebaseProjectId(),
+                  geminiApiKey: devGeminiApiKey,
                 });
                 res.statusCode = apiRes.status;
                 apiRes.headers.forEach((value, key) => {

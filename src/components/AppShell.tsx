@@ -488,7 +488,7 @@ export function AppShell({
         </header>
 
         {/* Desktop Compact Contextual Top Bar (56px) */}
-        <header className="hidden lg:flex rs-navbar w-full max-w-full overflow-x-auto h-14 px-4 sm:px-5 gap-4 bg-white dark:bg-[#111827] border-b border-slate-300 dark:border-slate-800 sticky top-0 z-20 print:hidden">
+        <header className="hidden lg:flex rs-navbar w-full max-w-full h-14 px-4 sm:px-5 gap-4 bg-white dark:bg-[#111827] border-b border-slate-300 dark:border-slate-800 sticky top-0 z-20 print:hidden">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
               type="button"
