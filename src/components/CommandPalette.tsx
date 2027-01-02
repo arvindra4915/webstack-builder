@@ -1,28 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ArrowLeftRight,
-  BarChart3,
-  Boxes,
-  ClipboardCheck,
-  ClipboardList,
-  Clock,
-  DatabaseBackup,
-  FileSpreadsheet,
-  History,
-  LayoutDashboard,
-  Package,
-  Search,
-  Settings,
-  Truck,
-  Users,
-  X,
-} from 'lucide-react';
+import { Camera, Package, RefreshCw, Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { TranslationKey } from '../i18n/translations.ts';
-import { isAdminRole } from '../lib/inventoryService.ts';
-import { partMatchesSearchQuery } from '../lib/partLinkingUtils.ts';
-import { compareNatural } from '../lib/sortUtils.ts';
-import type { Language, NavSection, Part, Rack, UserProfile } from '../types/rackstock.ts';
+import { useBarcodeInputHandlers } from '../lib/hidBarcode.ts';
+import {
+  partMatchesSearchQuery,
+  resolveSupersessionInfo,
+} from '../lib/partLinkingUtils.ts';
+import type {
+  Language,
+  NavSection,
+  Part,
+  Rack,
+  StockBalance,
+  UserProfile,
+} from '../types/rackstock.ts';
 import { RS_EASE } from './MotionPrimitives.tsx';
 
 interface CommandPaletteProps {
@@ -33,20 +25,13 @@ interface CommandPaletteProps {
   user: UserProfile;
   parts: Part[];
   racks: Rack[];
+  balances?: StockBalance[];
   onNavigate: (section: NavSection) => void;
   onSelectRack: (rackId: string) => void;
   onQuickSearchPart: (partNumber: string) => void;
-  onJumpOperation: (op: 'IN' | 'OUT' | 'TRANSFER', partId: string) => void;
+  onJumpOperation: (op: 'IN' | 'OUT' | 'TRANSFER', partId: string, rackId?: string) => void;
+  onOpenScanner?: () => void;
   canOperate: boolean;
-}
-
-interface CommandItem {
-  id: string;
-  group: 'nav' | 'rack' | 'part';
-  title: string;
-  subtitle?: string;
-  icon: typeof Search;
-  onSelect: () => void;
 }
 
 export function CommandPalette({
@@ -54,13 +39,11 @@ export function CommandPalette({
   onClose,
   t,
   language,
-  user,
   parts,
-  racks,
-  onNavigate,
-  onSelectRack,
+  balances = [],
   onQuickSearchPart,
   onJumpOperation,
+  onOpenScanner,
   canOperate,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
@@ -71,134 +54,67 @@ export function CommandPalette({
     if (isOpen) {
       setQuery('');
       setActiveIndex(0);
-      window.setTimeout(() => inputRef.current?.focus(), 20);
+      window.setTimeout(() => inputRef.current?.focus(), 25);
     }
   }, [isOpen]);
 
-  const items = useMemo<CommandItem[]>(() => {
-    const q = query.trim().toLowerCase();
-    const admin = isAdminRole(user.role);
-
-    const navDefs: Array<{ id: NavSection; label: string; icon: typeof Search; kw: string }> = [
-      { id: 'dashboard', label: t('navDashboard'), icon: LayoutDashboard, kw: 'home overview' },
-      { id: 'inventory', label: t('navInventory'), icon: Package, kw: 'parts catalog stock' },
-      { id: 'adjustmentRequests', label: t('navAdjustmentRequests'), icon: ClipboardCheck, kw: 'physical request approve adjust stock' },
-      { id: 'vehicleRegister', label: t('navVehicleRegister'), icon: Truck, kw: 'job card estimate vehicle' },
-      { id: 'reorderPo', label: t('navReorderPo'), icon: ClipboardList, kw: 'po low stock order' },
-      { id: 'fsnAgeing', label: t('navFsnAgeing'), icon: Clock, kw: 'dead slow fast ageing' },
-      { id: 'audit', label: t('navAuditTasks'), icon: ClipboardCheck, kw: 'physical audit oil check' },
-      { id: 'movements', label: t('navMovements'), icon: History, kw: 'ledger history' },
-      { id: 'reports', label: t('navReports'), icon: BarChart3, kw: 'analytics report' },
-      { id: 'excel', label: t('navExcel'), icon: FileSpreadsheet, kw: 'import export sheet' },
-      ...(admin
-        ? [
-            { id: 'operations' as NavSection, label: t('navOperations'), icon: ArrowLeftRight, kw: 'in out transfer adjust' },
-            { id: 'users' as NavSection, label: t('navUsers'), icon: Users, kw: 'staff approvals roles' },
-            { id: 'backup' as NavSection, label: t('navBackup'), icon: DatabaseBackup, kw: 'restore json backup' },
-          ]
-        : []),
-      { id: 'settings', label: t('navSettings'), icon: Settings, kw: 'company logo profile theme' },
-    ];
-
-    const out: CommandItem[] = [];
-
-    for (const nav of navDefs) {
-      if (!q || nav.label.toLowerCase().includes(q) || nav.kw.includes(q)) {
-        out.push({
-          id: `nav:${nav.id}`,
-          group: 'nav',
-          title: nav.label,
-          subtitle: language === 'hi' ? 'पेज खोलें' : 'Go to page',
-          icon: nav.icon,
-          onSelect: () => {
-            onNavigate(nav.id);
-            onClose();
-          },
-        });
-      }
-    }
-
-    const sortedRacks = racks
-      .slice()
-      .sort((a, b) => compareNatural(a.code, b.code))
-      .filter(
-        (r) =>
-          !q ||
-          r.code.toLowerCase().includes(q) ||
-          (r.name && r.name.toLowerCase().includes(q)) ||
-          (r.zone && r.zone.toLowerCase().includes(q))
-      )
-      .slice(0, q ? 8 : 4);
-
-    for (const r of sortedRacks) {
-      out.push({
-        id: `rack:${r.id}`,
-        group: 'rack',
-        title: `${t('rack')} ${r.code}`,
-        subtitle: [r.name !== r.code ? r.name : '', r.zone].filter(Boolean).join(' · ') || undefined,
-        icon: Boxes,
-        onSelect: () => {
-          onSelectRack(r.id);
-          onClose();
-        },
-      });
-    }
-
-    if (q.length >= 2) {
-      const matchedParts = parts
-        .filter((p) => partMatchesSearchQuery(p, q))
-        .slice(0, 8);
-      for (const p of matchedParts) {
-        out.push({
-          id: `part:${p.id}`,
-          group: 'part',
-          title: p.partNumber,
-          subtitle: p.description,
-          icon: Package,
-          onSelect: () => {
-            if (canOperate && q.startsWith('in ')) {
-              onJumpOperation('IN', p.id);
-            } else {
-              onQuickSearchPart(p.partNumber);
-            }
-            onClose();
-          },
-        });
-      }
-    }
-
-    return out;
-  }, [
-    canOperate,
+  const barcodeHandlers = useBarcodeInputHandlers({
+    value: query,
+    onValueChange: setQuery,
+    onParsed: (parsed) => setQuery(parsed.partNumber),
+    mode: 'search',
     language,
-    onClose,
-    onJumpOperation,
-    onNavigate,
-    onQuickSearchPart,
-    onSelectRack,
-    parts,
-    query,
-    racks,
-    t,
-    user.role,
-  ]);
+  });
+
+  const balByPart = useMemo(() => {
+    const map = new Map<string, StockBalance[]>();
+    for (const b of balances) {
+      const arr = map.get(b.partId);
+      if (arr) arr.push(b);
+      else map.set(b.partId, [b]);
+    }
+    return map;
+  }, [balances]);
+
+  const matches = useMemo(() => {
+    const q = query.trim();
+    if (!q || q.includes('#')) return [];
+    const found = parts.filter((p) => partMatchesSearchQuery(p, q, balByPart.get(p.id)));
+    return found.slice(0, 20).map((part) => {
+      const rackBals = (balByPart.get(part.id) ?? []).filter((b) => b.currentBalance > 0);
+      const allRackBals = balByPart.get(part.id) ?? [];
+      const total = allRackBals.reduce((acc, b) => acc + (Number(b.currentBalance) || 0), 0);
+      const supersession = resolveSupersessionInfo({ part }, parts, balances);
+      return { part, rackBals, allRackBals, total, supersession };
+    });
+  }, [balByPart, balances, parts, query]);
+
+  const querySupersession = useMemo(() => {
+    const q = query.trim();
+    if (!q || q.includes('#')) return null;
+    const info = resolveSupersessionInfo({ query: q }, parts, balances);
+    return info.isSuperseded && !info.sourcePart ? info : null;
+  }, [balances, parts, query]);
 
   useEffect(() => {
     setActiveIndex(0);
   }, [query]);
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    barcodeHandlers.onKeyDown(e);
+    if (e.defaultPrevented) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActiveIndex((prev) => (items.length === 0 ? 0 : (prev + 1) % items.length));
+      setActiveIndex((prev) => (matches.length === 0 ? 0 : (prev + 1) % matches.length));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setActiveIndex((prev) =>
-        items.length === 0 ? 0 : (prev - 1 + items.length) % items.length
+        matches.length === 0 ? 0 : (prev - 1 + matches.length) % matches.length
       );
-    } else if (e.key === 'Enter' && items[activeIndex]) {
+    } else if (e.key === 'Enter' && matches[activeIndex]) {
       e.preventDefault();
-      items[activeIndex].onSelect();
+      onQuickSearchPart(matches[activeIndex].part.partNumber);
+      onClose();
     } else if (e.key === 'Escape') {
       e.preventDefault();
       onClose();
@@ -213,99 +129,234 @@ export function CommandPalette({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.14, ease: RS_EASE }}
-          className="fixed inset-0 z-[70] flex items-start justify-center pt-[12vh] px-4 bg-slate-950/45 print:hidden"
+          className="fixed inset-0 z-[70] flex items-start justify-center pt-[8vh] sm:pt-[11vh] px-3 sm:px-4 bg-slate-950/55 backdrop-blur-xs print:hidden"
           role="dialog"
           aria-modal="true"
-          aria-label={language === 'hi' ? 'क्विक सर्च' : 'Quick Jump'}
+          aria-label={language === 'hi' ? 'पार्ट्स खोजें' : 'Search Parts'}
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
         >
           <motion.div
-            initial={{ opacity: 0, y: -8, scale: 0.99 }}
+            initial={{ opacity: 0, y: -10, scale: 0.985 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.99 }}
-            transition={{ duration: 0.14, ease: RS_EASE }}
-            className="w-full max-w-xl bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 rounded-md shadow-xl overflow-hidden"
+            exit={{ opacity: 0, y: -8, scale: 0.985 }}
+            transition={{ duration: 0.15, ease: RS_EASE }}
+            className="w-full max-w-2xl bg-white dark:bg-[#0f172a]/95 dark:backdrop-blur-xl border border-slate-200 dark:border-white/12 rounded-2xl shadow-2xl overflow-hidden"
           >
-            <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800">
-              <Search className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+            {/* Dedicated Parts Search Input */}
+            <div className="flex items-center gap-2 px-3.5 py-3 border-b border-slate-200 dark:border-white/10">
+              <Search className="w-4 h-4 text-orange-500 shrink-0" aria-hidden="true" />
               <input
                 ref={inputRef}
                 type="text"
+                inputMode="search"
+                autoComplete="off"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={barcodeHandlers.onChange}
+                onPaste={barcodeHandlers.onPaste}
                 onKeyDown={handleKeyDown}
                 placeholder={
                   language === 'hi'
-                    ? 'पार्ट नंबर, रैक (A1), या पेज खोजें...'
-                    : 'Jump to part number, rack (A1), or page...'
+                    ? 'पार्ट नंबर, नाम, बारकोड या रैक (A1) खोजें...'
+                    : 'Search part number, name, barcode, or rack (A1)...'
                 }
-                className="flex-1 bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+                className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
               />
+              {query.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    inputRef.current?.focus();
+                  }}
+                  aria-label="Clear search"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-white dark:hover:bg-white/10 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+              {onOpenScanner && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenScanner();
+                  }}
+                  title={language === 'hi' ? 'कैमरा से बारकोड स्कैन करें' : 'Scan barcode with camera'}
+                  aria-label={language === 'hi' ? 'कैमरा से बारकोड स्कैन करें' : 'Scan barcode with camera'}
+                  className="p-1.5 rounded-lg text-emerald-600 bg-emerald-500/10 hover:bg-emerald-500/20 dark:text-emerald-400 border border-emerald-500/20 transition-colors shrink-0"
+                >
+                  <Camera className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onClose}
                 aria-label={t('close')}
-                className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="px-2 py-1 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10 transition-colors shrink-0"
               >
-                <X className="w-4 h-4" />
+                {language === 'hi' ? 'बंद' : 'Close'}
               </button>
             </div>
 
-            <div className="max-h-[340px] overflow-y-auto p-1.5">
-              {items.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                  {t('noData')}
+            {/* Results Body — Pure Parts Lookup (No Page Navigation Links) */}
+            <div className="max-h-[60vh] overflow-y-auto">
+              {query.trim().length === 0 ? (
+                <div className="px-5 py-10 text-center">
+                  <div className="w-11 h-11 mx-auto rounded-2xl bg-orange-500/10 text-orange-500 flex items-center justify-center mb-3">
+                    <Package className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                    {language === 'hi'
+                      ? 'पार्ट नंबर या नाम टाइप करें'
+                      : 'Find any spare part & rack instantly'}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
+                    {language === 'hi'
+                      ? 'पार्ट नंबर, विवरण, बारकोड, वैकल्पिक नंबर या रैक कोड लिखें — तुरंत स्टॉक और रैक लोकेशन दिखेगा।'
+                      : 'Type a part number, description, barcode, alternate code, or rack location to see live stock and racks.'}
+                  </p>
+                  <p className="mt-3 text-[11px] font-mono text-slate-400 dark:text-slate-500">
+                    {parts.length.toLocaleString()}{' '}
+                    {language === 'hi' ? 'पार्ट्स उपलब्ध' : 'parts in catalog'}
+                  </p>
                 </div>
               ) : (
-                items.map((item, idx) => {
-                  const Icon = item.icon;
-                  const active = idx === activeIndex;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onMouseEnter={() => setActiveIndex(idx)}
-                      onClick={item.onSelect}
-                      className={`w-full px-3 py-2 rounded-md flex items-center gap-3 text-left transition-colors ${
-                        active
-                          ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200'
-                          : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60'
-                      }`}
-                    >
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          active ? 'text-blue-700 dark:text-blue-400' : 'text-slate-400'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-semibold truncate">{item.title}</div>
-                        {item.subtitle && (
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                            {item.subtitle}
-                          </div>
-                        )}
-                      </div>
-                      <span className="text-[10px] uppercase tracking-wider font-semibold text-slate-400 shrink-0">
-                        {item.group === 'rack'
-                          ? t('rack')
-                          : item.group === 'part'
-                            ? language === 'hi'
-                              ? 'पार्ट'
-                              : 'Part'
+                <div className="p-2 space-y-1.5">
+                  {querySupersession && (
+                    <div className="rounded-xl border border-amber-300/70 dark:border-amber-500/35 bg-amber-50 dark:bg-amber-950/35 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 min-w-0">
+                        <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          <strong className="font-mono">{query.trim()}</strong>{' '}
+                          {t('supersededByPrefix')}{' '}
+                          <strong className="font-mono">
+                            {querySupersession.replacementPartNumber}
+                          </strong>
+                          {querySupersession.replacementPart
+                            ? ` — ${querySupersession.replacementStock} ${
+                                querySupersession.replacementRackText
+                                  ? `(${querySupersession.replacementRackText})`
+                                  : ''
+                              }`
                             : ''}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
+                        </span>
+                      </div>
+                      {querySupersession.replacementPart && (
+                        <button
+                          type="button"
+                          onClick={() => setQuery(querySupersession.replacementPartNumber)}
+                          className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-semibold shrink-0"
+                        >
+                          {t('switchToReplacementBtn')}
+                        </button>
+                      )}
+                    </div>
+                  )}
 
-            <div className="px-3.5 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-              <span>↑↓ Navigate · Enter Open · Esc Close</span>
-              <span className="font-mono">Ctrl + K</span>
+                  {matches.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                      {language === 'hi'
+                        ? `"${query.trim()}" से कोई पार्ट नहीं मिला`
+                        : `No parts found matching "${query.trim()}"`}
+                    </div>
+                  ) : (
+                    matches.map(({ part, rackBals, total, supersession }, idx) => {
+                      const active = idx === activeIndex;
+                      return (
+                        <div
+                          key={part.id}
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          className={`rounded-xl px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border transition-colors ${
+                            active
+                              ? 'bg-orange-50/80 dark:bg-blue-500/12 border-orange-200 dark:border-blue-400/35'
+                              : 'bg-slate-50/60 dark:bg-white/[0.02] border-transparent hover:border-slate-200 dark:hover:border-white/10'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onQuickSearchPart(part.partNumber);
+                              onClose();
+                            }}
+                            className="min-w-0 flex-1 text-left cursor-pointer"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
+                                {part.partNumber}
+                              </span>
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-bold tabular-nums ${
+                                  total > 0
+                                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20'
+                                    : 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border border-rose-500/20'
+                                }`}
+                              >
+                                {total} {part.unit || 'NOS'}
+                              </span>
+                              {supersession.isSuperseded && (
+                                <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                  {t('badgeSuperseded')}
+                                </span>
+                              )}
+                              {supersession.hasInStockAlternate && (
+                                <span className="text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                                  {t('badgeAltAvailable')}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                              {part.description}
+                            </p>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {rackBals.length === 0 ? (
+                                <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                                  {t('noRacksStocked')}
+                                </span>
+                              ) : (
+                                rackBals.map((b) => (
+                                  <span
+                                    key={b.id}
+                                    className="inline-flex items-center px-2 py-0.5 rounded-md bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-white/10 text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200"
+                                  >
+                                    {b.rackCode}: {b.currentBalance}
+                                  </span>
+                                ))
+                              )}
+                            </div>
+                          </button>
+
+                          {canOperate && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onJumpOperation('IN', part.id, rackBals[0]?.rackId);
+                                  onClose();
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                              >
+                                {t('quickIn')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onJumpOperation('OUT', part.id, rackBals[0]?.rackId);
+                                  onClose();
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-white/10 dark:hover:bg-white/20 text-slate-800 dark:text-white text-xs font-semibold transition-colors cursor-pointer"
+                              >
+                                {t('quickOut')}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
             </div>
           </motion.div>
         </motion.div>

@@ -8,8 +8,10 @@ import {
   IndianRupee,
   List,
   PieChart,
+  Table2,
 } from 'lucide-react';
 import { getIstDateOffsetIso } from '../lib/dateUtils.ts';
+import { DailyTotalModal } from './DailyTotalModal.tsx';
 import type {
   Language,
   Movement,
@@ -243,6 +245,7 @@ export function SalesTrendsChart({
 }: SalesTrendsChartProps) {
   const [range, setRange] = useState<SalesRangeMode>('today');
   const [viewMode, setViewMode] = useState<'chart' | 'list'>('chart');
+  const [dailyTotalOpen, setDailyTotalOpen] = useState(false);
   const [activeCat, setActiveCat] = useState<SalesCategoryKey>('all');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -628,6 +631,20 @@ export function SalesTrendsChart({
               <span className="hidden sm:inline">{language === 'hi' ? 'लिस्ट' : 'List'}</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setDailyTotalOpen(true)}
+            title={
+              language === 'hi'
+                ? 'डेली टोटल शीट और ग्राफ खोलें'
+                : 'Open monthly Daily Total sheet & chart'
+            }
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#3f6f78] hover:bg-[#325960] dark:bg-teal-600/85 dark:hover:bg-teal-500 text-white shadow-sm transition-all whitespace-nowrap cursor-pointer"
+          >
+            <Table2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{language === 'hi' ? 'Daily Total' : 'Daily Total'}</span>
+          </button>
 
           {onOpenVehicleRegister && (
             <button
@@ -1166,6 +1183,14 @@ export function SalesTrendsChart({
           )}
         </div>
       )}
+
+      <DailyTotalModal
+        isOpen={dailyTotalOpen}
+        onClose={() => setDailyTotalOpen(false)}
+        language={language}
+        vehicleEntries={vehicleEntries}
+        previewMode={previewMode}
+      />
     </section>
   );
 }

@@ -7,6 +7,8 @@ import {
   ArrowLeftRight,
   BarChart3,
   Bell,
+  Camera,
+  ChevronDown,
   ClipboardCheck,
   ClipboardList,
   Clock,
@@ -89,53 +91,79 @@ interface AppShellProps {
   children: ReactNode;
 }
 
+type NavCategoryId = 'dashboard' | 'inventory' | 'sales' | 'data' | 'admin';
+
+interface NavCategoryDef {
+  id: NavCategoryId;
+  labelEn: string;
+  labelHi: string;
+  icon: typeof LayoutDashboard;
+}
+
+const NAV_CATEGORIES: NavCategoryDef[] = [
+  { id: 'dashboard', labelEn: 'Dashboard', labelHi: 'डैशबोर्ड', icon: LayoutDashboard },
+  { id: 'inventory', labelEn: 'Inventory', labelHi: 'इन्वेंट्री', icon: Package },
+  { id: 'sales', labelEn: 'Sales & Vehicles', labelHi: 'बिक्री और वाहन', icon: Truck },
+  { id: 'data', labelEn: 'Data & Files', labelHi: 'डेटा और फ़ाइलें', icon: FileSpreadsheet },
+  { id: 'admin', labelEn: 'Admin & Settings', labelHi: 'एडमिन और सेटिंग्स', icon: Settings },
+];
+
 interface NavItemDef {
   id: NavSection;
   labelKey: TranslationKey;
   icon: typeof LayoutDashboard;
-  group: 'platform' | 'core' | 'tools' | 'admin';
+  category: NavCategoryId;
   access?: 'platform_owner' | 'store_admin';
 }
 
 const ALL_NAV_ITEMS: NavItemDef[] = [
-  {
-    id: 'platform',
-    labelKey: 'navPlatform',
-    icon: ShieldCheck,
-    group: 'platform',
-    access: 'platform_owner',
-  },
-  { id: 'dashboard', labelKey: 'navDashboard', icon: LayoutDashboard, group: 'core' },
-  { id: 'inventory', labelKey: 'navInventory', icon: Package, group: 'core' },
+  // Dashboard category
+  { id: 'dashboard', labelKey: 'navDashboard', icon: LayoutDashboard, category: 'dashboard' },
+  { id: 'reports', labelKey: 'navReports', icon: BarChart3, category: 'dashboard' },
+  { id: 'movements', labelKey: 'navMovements', icon: History, category: 'dashboard' },
+
+  // Inventory category
+  { id: 'inventory', labelKey: 'navInventory', icon: Package, category: 'inventory' },
+  { id: 'reorderPo', labelKey: 'navReorderPo', icon: ClipboardList, category: 'inventory' },
+  { id: 'fsnAgeing', labelKey: 'navFsnAgeing', icon: Clock, category: 'inventory' },
+  { id: 'audit', labelKey: 'navAuditTasks', icon: ClipboardCheck, category: 'inventory' },
   {
     id: 'adjustmentRequests',
     labelKey: 'navAdjustmentRequests',
     icon: ClipboardCheck,
-    group: 'core',
+    category: 'inventory',
   },
-  { id: 'vehicleRegister', labelKey: 'navVehicleRegister', icon: Truck, group: 'core' },
-  { id: 'reorderPo', labelKey: 'navReorderPo', icon: ClipboardList, group: 'core' },
-  { id: 'fsnAgeing', labelKey: 'navFsnAgeing', icon: Clock, group: 'core' },
-  { id: 'audit', labelKey: 'navAuditTasks', icon: ClipboardCheck, group: 'core' },
-  { id: 'movements', labelKey: 'navMovements', icon: History, group: 'tools' },
-  { id: 'reports', labelKey: 'navReports', icon: BarChart3, group: 'tools' },
-  { id: 'excel', labelKey: 'navExcel', icon: FileSpreadsheet, group: 'tools' },
   {
     id: 'operations',
     labelKey: 'navOperations',
     icon: ArrowLeftRight,
-    group: 'admin',
+    category: 'inventory',
     access: 'store_admin',
   },
-  { id: 'users', labelKey: 'navUsers', icon: Users, group: 'admin', access: 'store_admin' },
+
+  // Sales & Vehicles category
+  { id: 'vehicleRegister', labelKey: 'navVehicleRegister', icon: Truck, category: 'sales' },
+
+  // Data & Files category
+  { id: 'excel', labelKey: 'navExcel', icon: FileSpreadsheet, category: 'data' },
   {
     id: 'backup',
     labelKey: 'navBackup',
     icon: DatabaseBackup,
-    group: 'admin',
+    category: 'data',
     access: 'store_admin',
   },
-  { id: 'settings', labelKey: 'navSettings', icon: Settings, group: 'admin' },
+
+  // Admin & Settings category
+  {
+    id: 'platform',
+    labelKey: 'navPlatform',
+    icon: ShieldCheck,
+    category: 'admin',
+    access: 'platform_owner',
+  },
+  { id: 'users', labelKey: 'navUsers', icon: Users, category: 'admin', access: 'store_admin' },
+  { id: 'settings', labelKey: 'navSettings', icon: Settings, category: 'admin' },
 ];
 
 const MOBILE_PRIMARY_IDS: NavSection[] = [
@@ -216,6 +244,9 @@ export function AppShell({
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [backupBannerDismissed, setBackupBannerDismissed] = useState(false);
+  const [toggledCategories, setToggledCategories] = useState<
+    Partial<Record<NavCategoryId, boolean>>
+  >({});
 
   const darkActive = isEffectiveDark(theme);
 
@@ -232,17 +263,19 @@ export function AppShell({
   });
 
   const activeNavDef =
-    ALL_NAV_ITEMS.find((n) => n.id === activeSection) ?? ALL_NAV_ITEMS[1];
+    ALL_NAV_ITEMS.find((n) => n.id === activeSection) ?? ALL_NAV_ITEMS[0];
 
-  const groups: Array<{
-    id: 'platform' | 'core' | 'tools' | 'admin';
-    titleKey: TranslationKey;
-  }> = [
-    { id: 'platform', titleKey: 'navGroupPlatform' },
-    { id: 'core', titleKey: 'navGroupCore' },
-    { id: 'tools', titleKey: 'navGroupTools' },
-    { id: 'admin', titleKey: 'navGroupAdmin' },
-  ];
+  const activeCategoryId = activeNavDef.category;
+
+  const isCategoryOpen = (id: NavCategoryId): boolean =>
+    toggledCategories[id] ?? id === activeCategoryId;
+
+  const toggleCategory = (id: NavCategoryId) => {
+    setToggledCategories((prev) => {
+      const current = prev[id] ?? id === activeCategoryId;
+      return { ...prev, [id]: !current };
+    });
+  };
 
   const getItemBadge = (id: NavSection): { count: number; danger?: boolean } | null => {
     if (id === 'platform' && pendingStoresCount > 0) return { count: pendingStoresCount };
@@ -325,66 +358,113 @@ export function AppShell({
             </button>
           </div>
 
-          {/* Navigation Groups */}
-          <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-            {groups.map((grp) => {
-              const items = visibleNav.filter((n) => n.group === grp.id);
+          {/* Collapsible Category Dropdowns */}
+          <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1.5">
+            {NAV_CATEGORIES.map((cat) => {
+              const items = visibleNav.filter((n) => n.category === cat.id);
               if (items.length === 0) return null;
+              const CatIcon = cat.icon;
+              const hasActiveChild = items.some((n) => n.id === activeSection);
+              const open = isCategoryOpen(cat.id);
+              const catBadgeCount = items.reduce(
+                (sum, n) => sum + (getItemBadge(n.id)?.count ?? 0),
+                0
+              );
+              const catHasDanger = items.some((n) => getItemBadge(n.id)?.danger);
+
               return (
-                <div key={grp.id}>
-                  <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400 dark:text-slate-500">
-                    {t(grp.titleKey)}
-                  </p>
-                  <nav className="space-y-1">
-                    {items.map((item) => {
-                      const Icon = item.icon;
-                      const active = activeSection === item.id;
-                      const badge = getItemBadge(item.id);
-                      return (
-                        <a
-                          key={item.id}
-                          href={getSectionHref(item.id)}
-                          onClick={(e) => handleNavLinkClick(e, item.id)}
-                          className={`group relative w-full min-h-[38px] px-3 py-2 rounded-lg flex items-center gap-3 text-[13px] transition-all duration-300 ease-in-out whitespace-nowrap no-underline ${
-                            active
-                              ? 'text-orange-600 dark:text-orange-400 font-semibold'
-                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/90 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.05] font-medium'
-                          }`}
-                        >
-                          {active && (
-                            <motion.span
-                              layoutId="rs-sidebar-active"
-                              transition={{ duration: 0.22, ease: RS_EASE }}
-                              className="absolute inset-0 rounded-lg bg-orange-500/10 dark:bg-orange-500/[0.14] border border-orange-500/25 dark:border-orange-400/25 shadow-sm shadow-orange-500/5 -z-0"
-                            />
-                          )}
-                          <Icon
-                            className={`relative z-10 w-[18px] h-[18px] shrink-0 transition-transform duration-300 ease-in-out group-hover:scale-105 ${
-                              active
-                                ? 'text-orange-500 dark:text-orange-400'
-                                : 'text-slate-400 group-hover:text-slate-700 dark:text-slate-500 dark:group-hover:text-slate-200'
-                            }`}
-                            aria-hidden="true"
-                          />
-                          <span className="relative z-10 truncate flex-1 text-left">
-                            {t(item.labelKey)}
-                          </span>
-                          {badge && (
-                            <span
-                              title={String(badge.count)}
-                              className={`relative z-10 px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-bold leading-none shrink-0 ${
-                                badge.danger
-                                  ? 'bg-rose-500 text-white'
-                                  : 'bg-orange-500 text-white'
-                              }`}
-                            >
-                              {formatBadgeCount(badge.count)}
-                            </span>
-                          )}
-                        </a>
-                      );
-                    })}
-                  </nav>
+                <div key={cat.id} className="rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => toggleCategory(cat.id)}
+                    aria-expanded={open}
+                    className={`group w-full min-h-[40px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-[13px] transition-all duration-200 cursor-pointer ${
+                      hasActiveChild
+                        ? 'bg-orange-500/[0.08] dark:bg-orange-500/[0.12] text-orange-600 dark:text-orange-400 font-bold'
+                        : 'text-slate-700 hover:text-slate-900 hover:bg-slate-100/90 dark:text-slate-300 dark:hover:text-white dark:hover:bg-white/[0.05] font-semibold'
+                    }`}
+                  >
+                    <CatIcon
+                      className={`w-[18px] h-[18px] shrink-0 ${
+                        hasActiveChild
+                          ? 'text-orange-500 dark:text-orange-400'
+                          : 'text-slate-400 group-hover:text-slate-700 dark:text-slate-500 dark:group-hover:text-slate-200'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate flex-1 text-left">
+                      {language === 'hi' ? cat.labelHi : cat.labelEn}
+                    </span>
+                    {!open && catBadgeCount > 0 && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-bold leading-none shrink-0 text-white ${
+                          catHasDanger ? 'bg-rose-500' : 'bg-orange-500'
+                        }`}
+                      >
+                        {formatBadgeCount(catBadgeCount)}
+                      </span>
+                    )}
+                    <ChevronDown
+                      className={`w-4 h-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+                        open ? 'rotate-180 text-orange-500 dark:text-orange-400' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  <AnimatePresence initial={false}>
+                    {open && (
+                      <motion.nav
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.18, ease: RS_EASE }}
+                        className="overflow-hidden"
+                      >
+                        <div className="ml-5 pl-2.5 my-1 border-l-2 border-slate-200/80 dark:border-white/[0.09] space-y-0.5">
+                          {items.map((item) => {
+                            const Icon = item.icon;
+                            const active = activeSection === item.id;
+                            const badge = getItemBadge(item.id);
+                            return (
+                              <a
+                                key={item.id}
+                                href={getSectionHref(item.id)}
+                                onClick={(e) => handleNavLinkClick(e, item.id)}
+                                className={`group relative w-full min-h-[34px] px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 text-[12.5px] transition-all duration-200 whitespace-nowrap no-underline ${
+                                  active
+                                    ? 'bg-orange-500/12 dark:bg-orange-500/18 text-orange-600 dark:text-orange-300 font-semibold'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.05] font-medium'
+                                }`}
+                              >
+                                <Icon
+                                  className={`w-4 h-4 shrink-0 ${
+                                    active
+                                      ? 'text-orange-500 dark:text-orange-400'
+                                      : 'text-slate-400 group-hover:text-slate-700 dark:text-slate-500 dark:group-hover:text-slate-200'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate flex-1 text-left">
+                                  {t(item.labelKey)}
+                                </span>
+                                {badge && (
+                                  <span
+                                    title={String(badge.count)}
+                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-bold leading-none shrink-0 text-white ${
+                                      badge.danger ? 'bg-rose-500' : 'bg-orange-500'
+                                    }`}
+                                  >
+                                    {formatBadgeCount(badge.count)}
+                                  </span>
+                                )}
+                              </a>
+                            );
+                          })}
+                        </div>
+                      </motion.nav>
+                    )}
+                  </AnimatePresence>
                 </div>
               );
             })}
@@ -523,18 +603,38 @@ export function AppShell({
                 <WifiOff className="w-4 h-4" />
               </span>
             )}
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                aria-label={language === 'hi' ? 'पार्ट्स खोजें' : 'Search parts'}
+                title={language === 'hi' ? 'पार्ट्स खोजें' : 'Search parts'}
+                className="rs-btn-secondary w-8 h-8 rounded-lg flex items-center justify-center text-slate-600 hover:text-orange-600 dark:text-slate-300 dark:hover:text-blue-400 shrink-0 transition-colors"
+              >
+                <Search className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              aria-label={language === 'hi' ? 'कैमरा से स्कैन करें' : 'Scan with camera'}
+              title={language === 'hi' ? 'कैमरा से स्कैन करें' : 'Scan barcode with camera'}
+              className="rs-btn-secondary w-8 h-8 rounded-lg flex items-center justify-center text-slate-600 hover:text-emerald-600 dark:text-slate-300 dark:hover:text-emerald-400 shrink-0 transition-colors"
+            >
+              <Camera className="w-4 h-4" aria-hidden="true" />
+            </button>
             {onChangeTheme && (
               <button
                 type="button"
                 onClick={handleToggleTheme}
                 aria-label={darkActive ? 'Switch to light mode' : 'Switch to dark mode'}
                 title={darkActive ? 'Light Mode' : 'Dark Mode'}
-                className="relative h-8 w-[58px] p-0.5 rounded-full bg-slate-200/90 dark:bg-slate-800/90 border border-slate-300/80 dark:border-white/15 flex items-center shrink-0 transition-all duration-300 ease-in-out shadow-inner"
+                className="relative h-8 w-[52px] p-0.5 rounded-full bg-slate-200/90 dark:bg-slate-800/90 border border-slate-300/80 dark:border-white/15 flex items-center shrink-0 transition-all duration-300 ease-in-out shadow-inner"
               >
                 <span
                   className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full shadow-sm transition-transform duration-300 ease-in-out flex items-center justify-center ${
                     darkActive
-                      ? 'translate-x-[26px] bg-gradient-to-br from-blue-500 to-purple-600 text-white shadow-blue-500/40'
+                      ? 'translate-x-[20px] bg-gradient-to-br from-blue-500 to-purple-600 text-white shadow-blue-500/40'
                       : 'translate-x-0 bg-gradient-to-br from-orange-400 to-orange-500 text-white shadow-orange-500/40'
                   }`}
                 >
@@ -640,6 +740,28 @@ export function AppShell({
                   : t('offlineLabel')}
               </span>
             </div>
+
+            {/* Quick Search & Camera Barcode Scan icons right beside Light/Dark toggle */}
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                aria-label={language === 'hi' ? 'पार्ट्स खोजें' : 'Search parts'}
+                title={language === 'hi' ? 'पार्ट्स खोजें (Ctrl+K)' : 'Search parts (Ctrl+K)'}
+                className="rs-btn-secondary w-9 h-9 rounded-lg flex items-center justify-center text-slate-600 hover:text-orange-600 dark:text-slate-300 dark:hover:text-blue-400 shrink-0 transition-colors"
+              >
+                <Search className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              aria-label={language === 'hi' ? 'कैमरा से स्कैन करें' : 'Scan with camera'}
+              title={language === 'hi' ? 'कैमरा से बारकोड स्कैन करें' : 'Scan barcode with camera'}
+              className="rs-btn-secondary w-9 h-9 rounded-lg flex items-center justify-center text-slate-600 hover:text-emerald-600 dark:text-slate-300 dark:hover:text-emerald-400 shrink-0 transition-colors"
+            >
+              <Camera className="w-4 h-4" aria-hidden="true" />
+            </button>
 
             {/* Prominent Light / Dark Mode Switch */}
             {onChangeTheme && (
@@ -795,8 +917,8 @@ export function AppShell({
               <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 {language === 'hi'
-                  ? 'Firestore दैनिक रीड कोटा (50,000/दिन) पूरा हो गया है। कैश्ड डेटा दिख रहा है।'
-                  : 'Firestore daily read quota (50,000/day) reached. Showing cached data.'}
+                  ? 'आज की क्लाउड रीड सीमा पूरी हो गई है। सहेजा गया डेटा दिख रहा है।'
+                  : 'Daily cloud limit reached. Showing saved data.'}
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -1030,41 +1152,114 @@ export function AppShell({
                 </button>
               </div>
 
-              <div className="overflow-y-auto p-3 space-y-1 pb-safe">
-                {visibleNav
-                  .filter((n) => !MOBILE_PRIMARY_IDS.includes(n.id))
-                  .map((item) => {
-                    const Icon = item.icon;
-                    const active = activeSection === item.id;
-                    const badge = getItemBadge(item.id);
-                    return (
-                      <a
-                        key={item.id}
-                        href={getSectionHref(item.id)}
-                        onClick={(e) => handleNavLinkClick(e, item.id, true)}
-                        className={`w-full min-h-[44px] px-3.5 py-2 rounded-lg flex items-center gap-3 text-sm font-medium transition-all duration-200 no-underline ${
-                          active
-                            ? 'bg-orange-500/12 text-orange-600 dark:text-orange-400 border border-orange-500/25'
-                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.05]'
+              <div className="overflow-y-auto p-3 space-y-1.5 pb-safe">
+                {NAV_CATEGORIES.map((cat) => {
+                  const items = visibleNav.filter((n) => n.category === cat.id);
+                  if (items.length === 0) return null;
+                  const CatIcon = cat.icon;
+                  const hasActiveChild = items.some((n) => n.id === activeSection);
+                  const open = isCategoryOpen(cat.id);
+                  const catBadgeCount = items.reduce(
+                    (sum, n) => sum + (getItemBadge(n.id)?.count ?? 0),
+                    0
+                  );
+                  const catHasDanger = items.some((n) => getItemBadge(n.id)?.danger);
+
+                  return (
+                    <div
+                      key={cat.id}
+                      className="rounded-xl border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/60 dark:bg-white/[0.02] overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleCategory(cat.id)}
+                        aria-expanded={open}
+                        className={`w-full min-h-[46px] px-3.5 py-2.5 flex items-center gap-3 text-sm transition-colors ${
+                          hasActiveChild
+                            ? 'text-orange-600 dark:text-orange-400 font-bold'
+                            : 'text-slate-800 dark:text-slate-100 font-semibold'
                         }`}
                       >
-                        <Icon className="pointer-events-none w-4 h-4 shrink-0" aria-hidden="true" />
-                        <span className="pointer-events-none flex-1 text-left">
-                          {t(item.labelKey)}
+                        <CatIcon
+                          className={`w-4 h-4 shrink-0 ${
+                            hasActiveChild
+                              ? 'text-orange-500 dark:text-orange-400'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="flex-1 text-left">
+                          {language === 'hi' ? cat.labelHi : cat.labelEn}
                         </span>
-                        {badge && (
+                        {!open && catBadgeCount > 0 && (
                           <span
-                            title={String(badge.count)}
-                            className={`pointer-events-none px-1.5 py-0.5 rounded-md text-white text-xs font-mono tabular-nums font-bold ${
-                              badge.danger ? 'bg-rose-500' : 'bg-orange-500'
+                            className={`px-1.5 py-0.5 rounded-md text-white text-[11px] font-mono tabular-nums font-bold ${
+                              catHasDanger ? 'bg-rose-500' : 'bg-orange-500'
                             }`}
                           >
-                            {formatBadgeCount(badge.count)}
+                            {formatBadgeCount(catBadgeCount)}
                           </span>
                         )}
-                      </a>
-                    );
-                  })}
+                        <ChevronDown
+                          className={`w-4 h-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+                            open ? 'rotate-180 text-orange-500' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+
+                      <AnimatePresence initial={false}>
+                        {open && (
+                          <motion.div
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.18, ease: RS_EASE }}
+                            className="overflow-hidden border-t border-slate-200/70 dark:border-white/[0.07]"
+                          >
+                            <div className="p-1.5 space-y-0.5">
+                              {items.map((item) => {
+                                const Icon = item.icon;
+                                const active = activeSection === item.id;
+                                const badge = getItemBadge(item.id);
+                                return (
+                                  <a
+                                    key={item.id}
+                                    href={getSectionHref(item.id)}
+                                    onClick={(e) => handleNavLinkClick(e, item.id, true)}
+                                    className={`w-full min-h-[42px] px-3 py-2 rounded-lg flex items-center gap-3 text-sm font-medium transition-all duration-150 no-underline ${
+                                      active
+                                        ? 'bg-orange-500/12 text-orange-600 dark:text-orange-400 border border-orange-500/25 font-semibold'
+                                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+                                    }`}
+                                  >
+                                    <Icon
+                                      className="pointer-events-none w-4 h-4 shrink-0 opacity-80"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="pointer-events-none flex-1 text-left">
+                                      {t(item.labelKey)}
+                                    </span>
+                                    {badge && (
+                                      <span
+                                        title={String(badge.count)}
+                                        className={`pointer-events-none px-1.5 py-0.5 rounded-md text-white text-xs font-mono tabular-nums font-bold ${
+                                          badge.danger ? 'bg-rose-500' : 'bg-orange-500'
+                                        }`}
+                                      >
+                                        {formatBadgeCount(badge.count)}
+                                      </span>
+                                    )}
+                                  </a>
+                                );
+                              })}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  );
+                })}
 
                 <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] space-y-2">
                   <button

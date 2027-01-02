@@ -211,8 +211,8 @@ export function BackupRestoreView({
             </h2>
             <p className="text-xs sm:text-sm text-amber-900/90 dark:text-amber-300 leading-relaxed">
               {language === 'hi'
-                ? `${parts.length} पार्ट्स, ${racks.length} रैक, ${balances.length} स्टॉक बैलेंस और ${vehicleEntries.length} जॉब कार्ड इस डिवाइस पर सुरक्षित हैं। इन्हें एक क्लिक में नए Cloudflare D1 क्लाउड पर अपलोड करें।`
-                : `Found ${parts.length} parts, ${racks.length} racks, ${balances.length} stock balances, and ${vehicleEntries.length} job cards cached on this device. Upload them directly to your new Cloudflare D1 cloud database.`}
+                ? `${parts.length} पार्ट्स, ${racks.length} रैक, ${balances.length} स्टॉक बैलेंस और ${vehicleEntries.length} जॉब कार्ड इस डिवाइस पर सुरक्षित हैं। इन्हें एक क्लिक में क्लाउड पर अपलोड करें।`
+                : `Found ${parts.length} parts, ${racks.length} racks, ${balances.length} stock balances, and ${vehicleEntries.length} job cards saved on this device. Upload them directly to the cloud.`}
             </p>
           </div>
           <button

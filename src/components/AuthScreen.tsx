@@ -522,9 +522,11 @@ export function AuthScreen({
                 <h1 className="text-2xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100">
                   {mode === 'registerStore' ? t('registerStoreTitle') : t('signInTitle')}
                 </h1>
-                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  {mode === 'registerStore' ? t('registerStoreSubtitle') : t('signInSubtitle')}
-                </p>
+                {(mode === 'registerStore' ? t('registerStoreSubtitle') : t('signInSubtitle')) && (
+                  <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                    {mode === 'registerStore' ? t('registerStoreSubtitle') : t('signInSubtitle')}
+                  </p>
+                )}
               </div>
 
               {error && (

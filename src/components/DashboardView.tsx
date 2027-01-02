@@ -1,38 +1,30 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import {
   Activity,
   AlertTriangle,
   ArrowDownLeft,
   ArrowRight,
   ArrowUpRight,
-  Camera,
   ClipboardList,
   Clock,
   Layers,
   Package,
   RefreshCw,
   ScanLine,
-  Search,
   Sparkles,
   TrendingUp,
 } from 'lucide-react';
 import type { TranslationKey } from '../i18n/translations.ts';
 import { getIstDateOffsetIso } from '../lib/dateUtils.ts';
 import { buildFsnSummaryMetrics, computePartFsnAgeing } from '../lib/fsnAgeingUtils.ts';
-import { useBarcodeInputHandlers, useGlobalHidBarcodeScanner } from '../lib/hidBarcode.ts';
+import { useGlobalHidBarcodeScanner } from '../lib/hidBarcode.ts';
 import { computeInventoryHealthSummary } from '../lib/inventoryService.ts';
-import {
-  partMatchesSearchQuery,
-  resolveSupersessionInfo,
-} from '../lib/partLinkingUtils.ts';
-import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import {
   CircularOccupancyGauge,
   KpiSparkline,
   MicroActivityBars,
   RackCapacityMatrix,
   SalesTrendsChart,
-  TopMovingDonutChart,
 } from './DashboardCharts.tsx';
 import { AnimatedCounter } from './MotionPrimitives.tsx';
 import type {
@@ -235,13 +227,7 @@ export function DashboardView({
   onFocusRack,
   onQuickSearchInventory,
   onOpenScanner,
-  onJumpOperation,
-  canOperate,
 }: DashboardViewProps) {
-  const [quickQuery, setQuickQuery] = useState('');
-  const deferredQuickQuery = useDeferredValue(quickQuery);
-  const [scannerOpen, setScannerOpen] = useState(false);
-
   // Automatic preview fallback when a store has 0 live stock records
   const isPreviewMode =
     parts.length === 0 &&
@@ -250,18 +236,10 @@ export function DashboardView({
     movements.length === 0 &&
     vehicleEntries.length === 0;
 
-  const quickSearchInputHandlers = useBarcodeInputHandlers({
-    value: quickQuery,
-    onValueChange: setQuickQuery,
-    onParsed: (parsed) => setQuickQuery(parsed.partNumber),
-    mode: 'search',
-    language,
-  });
-
   useGlobalHidBarcodeScanner({
-    enabled: !scannerOpen,
+    enabled: true,
     language,
-    onScan: (parsed) => setQuickQuery(parsed.partNumber),
+    onScan: (parsed) => onQuickSearchInventory(parsed.partNumber),
   });
 
   const firstName = (userName || '').trim().split(/\s+/)[0] || '';
@@ -435,33 +413,6 @@ export function DashboardView({
     return { fast, slow, reorderNeeded, dead };
   }, [isPreviewMode, parts, balances, movements]);
 
-  const quickMatches = useMemo(() => {
-    const q = deferredQuickQuery.trim();
-    if (!q || q.includes('#')) return [];
-    const balByPart = new Map<string, StockBalance[]>();
-    for (const b of balances) {
-      const arr = balByPart.get(b.partId);
-      if (arr) arr.push(b);
-      else balByPart.set(b.partId, [b]);
-    }
-    const matchingParts = parts.filter((p) =>
-      partMatchesSearchQuery(p, q, balByPart.get(p.id))
-    );
-    return matchingParts.slice(0, 5).map((part) => {
-      const rackBals = balByPart.get(part.id) ?? [];
-      const total = rackBals.reduce((acc, b) => acc + b.currentBalance, 0);
-      const supersession = resolveSupersessionInfo({ part }, parts, balances);
-      return { part, rackBals, total, supersession };
-    });
-  }, [deferredQuickQuery, parts, balances]);
-
-  const quickQuerySupersession = useMemo(() => {
-    const q = deferredQuickQuery.trim();
-    if (!q || q.includes('#')) return null;
-    const info = resolveSupersessionInfo({ query: q }, parts, balances);
-    return info.isSuperseded && !info.sourcePart ? info : null;
-  }, [deferredQuickQuery, parts, balances]);
-
   const movementTypeLabel = (type: Movement['type']): string => {
     switch (type) {
       case 'IN':
@@ -503,19 +454,17 @@ export function DashboardView({
             {isPreviewMode && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-500/12 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 border border-blue-500/25 shrink-0">
                 <Sparkles className="w-3 h-3" aria-hidden="true" />
-                <span>{language === 'hi' ? 'प्रीव्यू डेटा' : 'Demo Preview'}</span>
+                <span>{language === 'hi' ? 'प्रीव्यू' : 'Preview'}</span>
               </span>
             )}
           </div>
-          <p className="text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 mt-0.5">
-            {isPreviewMode
-              ? language === 'hi'
-                ? 'उदाहरण डेटा दिखाया जा रहा है — लाइव स्टॉक जोड़ते ही अपने आप अपडेट हो जाएगा।'
-                : 'Showing sample preview data — automatically replaced once you add real inventory.'
-              : language === 'hi'
-                ? 'रियल-टाइम स्टॉक, रैक क्षमता, और मूवमेंट ओवरव्यू'
-                : 'Live inventory health, rack occupancy, and stock movement overview'}
-          </p>
+          {!isPreviewMode && (
+            <p className="text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 mt-0.5">
+              {language === 'hi'
+                ? 'स्टॉक, रैक और मूवमेंट ओवरव्यू'
+                : 'Stock, rack, and movement overview'}
+            </p>
+          )}
         </div>
       </div>
 
@@ -708,209 +657,10 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Quick Part Locator Search Bar (preserved with barcode camera + HID support) */}
-      <section className="rs-surface dark:bg-slate-900/60 dark:backdrop-blur-xl dark:border-white/10 rounded-2xl p-4 sm:p-5 space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-display font-bold text-slate-900 dark:text-white tracking-tight">
-            {t('quickLocatorTitle')}
-          </h2>
-          <button
-            type="button"
-            onClick={() => onQuickSearchInventory(quickQuery)}
-            className="group text-xs font-semibold text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-200"
-          >
-            <span>{t('navInventory')}</span>
-            <ArrowRight
-              className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
-              aria-hidden="true"
-            />
-          </button>
-        </div>
-
-        <div className="flex flex-col sm:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <Search
-              className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={quickQuery}
-              onChange={quickSearchInputHandlers.onChange}
-              onKeyDown={quickSearchInputHandlers.onKeyDown}
-              onPaste={quickSearchInputHandlers.onPaste}
-              placeholder={t('quickLocatorSearchPlaceholderCross')}
-              className="rs-input w-full min-h-[42px] pl-10 pr-4 py-2 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setScannerOpen(true);
-              void onOpenScanner;
-            }}
-            className="rs-btn-secondary min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
-          >
-            <Camera className="w-4 h-4 text-orange-500" aria-hidden="true" />
-            <span>{t('scanBarcode')}</span>
-          </button>
-        </div>
-
-        {quickQuerySupersession && (
-          <div className="rounded-xl border border-orange-200 dark:border-orange-500/30 bg-orange-50/90 dark:bg-orange-950/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="text-orange-950 dark:text-orange-200">
-              <span className="font-semibold">{t('supersededByPrefix')}</span>{' '}
-              <span className="font-mono font-bold">
-                {quickQuerySupersession.replacementPartNumber}
-              </span>{' '}
-              —{' '}
-              {quickQuerySupersession.replacementPart ? (
-                <span className="font-mono tabular-nums">
-                  {quickQuerySupersession.replacementStock}{' '}
-                  {quickQuerySupersession.replacementRackText
-                    ? `${t('inStockAtRackPhrase')} ${quickQuerySupersession.replacementRackText}`
-                    : t('noStockAtAnyRack')}
-                </span>
-              ) : (
-                <span>{t('notInCatalogYet')}</span>
-              )}
-            </div>
-            {quickQuerySupersession.replacementPart && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setQuickQuery(quickQuerySupersession.replacementPartNumber)}
-                  className="rs-btn-primary px-2.5 py-1 rounded-lg font-semibold"
-                >
-                  {t('switchToReplacementBtn')}
-                </button>
-                {canOperate && quickQuerySupersession.replacementStock > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onJumpOperation(
-                        'OUT',
-                        quickQuerySupersession.replacementPart!.id,
-                        quickQuerySupersession.replacementBestRackId
-                      )
-                    }
-                    className="rs-btn-secondary px-2.5 py-1 rounded-lg text-orange-700 dark:text-orange-300 font-semibold"
-                  >
-                    {t('issueReplacementBtn')}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {quickMatches.length > 0 && (
-          <ul className="divide-y divide-slate-200 dark:divide-white/[0.07] border-t border-slate-200 dark:border-white/[0.07] pt-1">
-            {quickMatches.map(({ part, rackBals, total, supersession }) => (
-              <li
-                key={part.id}
-                className="rs-table-row py-3 px-2 -mx-2 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
-                      {part.partNumber}
-                    </span>
-                    <span className="text-sm text-slate-600 dark:text-slate-300 truncate">
-                      {part.description}
-                    </span>
-                    {supersession.isSuperseded && (
-                      <span className="text-[11px] font-semibold text-orange-600 dark:text-orange-400">
-                        {t('badgeSuperseded')}
-                      </span>
-                    )}
-                    {supersession.hasInStockAlternate && (
-                      <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
-                        {t('badgeAltAvailable')}
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                    <span className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200">
-                      {t('totalAcrossRacks')}: {total} {part.unit}
-                    </span>
-                    {rackBals.length === 0 ? (
-                      <span>{t('noRacksStocked')}</span>
-                    ) : (
-                      rackBals.map((b) => (
-                        <span key={b.id} className="font-mono tabular-nums">
-                          {t('rack')} {b.rackCode}: {b.currentBalance}
-                        </span>
-                      ))
-                    )}
-                    {part.compatibleModels && (
-                      <span className="text-[11px]">
-                        {t('modelsPrefix')}: {part.compatibleModels}
-                      </span>
-                    )}
-                  </div>
-                  {supersession.isSuperseded && (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-orange-700 dark:text-orange-300">
-                      <span>
-                        {t('supersededByPrefix')}{' '}
-                        <strong className="font-mono">{supersession.replacementPartNumber}</strong>
-                        {supersession.replacementPart
-                          ? ` — ${supersession.replacementStock} ${
-                              supersession.replacementRackText
-                                ? `${t('inStockAtRackPhrase')} ${supersession.replacementRackText}`
-                                : t('noStockAtAnyRack')
-                            }`
-                          : ` (${t('notInCatalogYet')})`}
-                      </span>
-                      {canOperate &&
-                        supersession.replacementPart &&
-                        supersession.replacementStock > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onJumpOperation(
-                                'OUT',
-                                supersession.replacementPart!.id,
-                                supersession.replacementBestRackId
-                              )
-                            }
-                            className="rs-btn-primary px-2 py-0.5 rounded text-[11px] font-semibold"
-                          >
-                            {t('issueReplacementBtn')}
-                          </button>
-                        )}
-                    </div>
-                  )}
-                </div>
-
-                {canOperate && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onJumpOperation('IN', part.id, rackBals[0]?.rackId)}
-                      className="rs-btn-primary min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap"
-                    >
-                      {t('quickIn')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onJumpOperation('OUT', part.id, rackBals[0]?.rackId)}
-                      className="rs-btn-secondary min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
-                    >
-                      {t('quickOut')}
-                    </button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {/* 4. Bottom Row: Critical Low Stock Table + Top Moving Products Donut + Recent Activity / Scanner Log */}
+      {/* 4. Bottom Row: Critical Low Stock Table + Recent Activity / Scanner Log */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
         {/* Critical Low Stock Table */}
-        <section className="lg:col-span-5 min-w-0 rs-surface dark:bg-slate-900/60 dark:backdrop-blur-xl dark:border-white/10 rounded-2xl overflow-hidden flex flex-col">
+        <section className="lg:col-span-7 min-w-0 rs-surface dark:bg-slate-900/60 dark:backdrop-blur-xl dark:border-white/10 rounded-2xl overflow-hidden flex flex-col">
           <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <h2 className="text-[15px] font-display font-bold text-slate-900 dark:text-white tracking-tight truncate">
@@ -992,19 +742,8 @@ export function DashboardView({
           )}
         </section>
 
-        {/* Top Moving Products Donut Chart */}
-        <div className="lg:col-span-3 min-w-0 flex flex-col">
-          <TopMovingDonutChart
-            language={language}
-            parts={parts}
-            balances={balances}
-            movements={movements}
-            previewMode={isPreviewMode}
-          />
-        </div>
-
         {/* Recent Activity & Quick Scanner Log */}
-        <section className="lg:col-span-4 min-w-0 rs-surface dark:bg-slate-900/60 dark:backdrop-blur-xl dark:border-white/10 rounded-2xl overflow-hidden flex flex-col">
+        <section className="lg:col-span-5 min-w-0 rs-surface dark:bg-slate-900/60 dark:backdrop-blur-xl dark:border-white/10 rounded-2xl overflow-hidden flex flex-col">
           <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
             <h2 className="text-[15px] font-display font-bold text-slate-900 dark:text-white tracking-tight truncate">
               {language === 'hi' ? 'हाल की गतिविधि' : 'Recent Activity'}
@@ -1012,7 +751,7 @@ export function DashboardView({
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setScannerOpen(true)}
+                onClick={onOpenScanner}
                 className="text-xs font-semibold text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300 inline-flex items-center gap-1 transition-colors"
                 title={t('scanBarcode')}
               >
@@ -1232,17 +971,6 @@ export function DashboardView({
           </button>
         </div>
       </section>
-
-      <BarcodeScannerModal
-        isOpen={scannerOpen}
-        t={t}
-        language={language}
-        requireDescription={false}
-        onClose={() => setScannerOpen(false)}
-        onScanSuccess={(scanned) => {
-          setQuickQuery(scanned.partNumber);
-        }}
-      />
     </div>
   );
 }

@@ -2623,16 +2623,9 @@ export default function App() {
         void syncFromD1Ref.current();
         showToast(t('deletedSuccessfully'), 'success');
       } else if (deleteTarget.type === 'user') {
-        const res = await deleteUserAccount(userProfile, deleteTarget.item);
+        await deleteUserAccount(userProfile, deleteTarget.item);
         void syncFromD1Ref.current();
-        showToast(
-          res.authRemovalRequired
-            ? language === 'hi'
-              ? `${t('toastUserDeleted')} (Firebase Auth अकाउंट हटाने के लिए Firebase Console उपयोग करें)`
-              : `${t('toastUserDeleted')} Remove their login in Firebase Console if permanent auth deletion is needed.`
-            : t('toastUserDeleted'),
-          'success'
-        );
+        showToast(t('toastUserDeleted'), 'success');
       } else if (deleteTarget.type === 'vehicleEntry') {
         if (!isOnline) {
           showToast(
@@ -4684,6 +4677,7 @@ export default function App() {
         user={userProfile}
         parts={parts}
         racks={racks}
+        balances={balances}
         onNavigate={navigateToSection}
         onSelectRack={(rackId) => {
           setInventorySubTab('racks');
@@ -4698,14 +4692,15 @@ export default function App() {
           setInventorySearch(partNumber);
           navigateToSection('inventory');
         }}
-        onJumpOperation={(op, partId) => {
+        onJumpOperation={(op, partId, rackId) => {
           if (!isAdmin) {
             navigateToSection('adjustmentRequests');
             return;
           }
-          setOperationPreset({ operation: op, partId });
+          setOperationPreset({ operation: op, partId, rackId });
           navigateToSection('operations');
         }}
+        onOpenScanner={() => setScannerOpen(true)}
         canOperate={effectiveCanOperate}
       />
     </>

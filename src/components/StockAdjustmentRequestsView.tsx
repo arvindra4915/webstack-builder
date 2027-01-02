@@ -699,8 +699,8 @@ export function StockAdjustmentRequestsView({
               onChange={(e) => setReason(e.target.value)}
               placeholder={
                 isHi
-                  ? 'जैसे: रैक गिनती में फिजिकल स्टॉक अंतर मिला'
-                  : 'e.g., Physical stock count variance on rack'
+                  ? 'समायोजन का कारण लिखें'
+                  : 'Enter reason for adjustment'
               }
               className="rs-input w-full h-9 px-3 rounded-md text-xs"
             />
