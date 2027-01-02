@@ -1201,9 +1201,9 @@ interface RackCellView {
   zone: string;
   skuCount: number;
   units: number;
+  inUnits: number;
   outUnits: number;
-  outCount: number;
-  activityPct: number;
+  activityUnits: number;
   isDemo?: boolean;
 }
 
@@ -1211,45 +1211,45 @@ const DEMO_AISLES: Array<{ aisle: string; items: RackCellView[] }> = [
   {
     aisle: 'A',
     items: [
-      { id: 'demo-a01', code: 'A1', zone: 'Filters', skuCount: 14, units: 192, outUnits: 84, outCount: 19, activityPct: 86, isDemo: true },
-      { id: 'demo-a02', code: 'A2', zone: 'Filters', skuCount: 18, units: 260, outUnits: 96, outCount: 24, activityPct: 98, isDemo: true },
-      { id: 'demo-a03', code: 'A3', zone: 'Engine', skuCount: 9, units: 120, outUnits: 18, outCount: 5, activityPct: 19, isDemo: true },
-      { id: 'demo-a04', code: 'A4', zone: 'Engine', skuCount: 22, units: 280, outUnits: 52, outCount: 13, activityPct: 54, isDemo: true },
-      { id: 'demo-a05', code: 'A5', zone: 'Gaskets', skuCount: 6, units: 68, outUnits: 10, outCount: 3, activityPct: 10, isDemo: true },
-      { id: 'demo-a06', code: 'A6', zone: 'Belts', skuCount: 0, units: 0, outUnits: 0, outCount: 0, activityPct: 0, isDemo: true },
+      { id: 'demo-a01', code: 'A1', zone: 'Filters', skuCount: 14, units: 192, inUnits: 3, outUnits: 2, activityUnits: 5, isDemo: true },
+      { id: 'demo-a02', code: 'A2', zone: 'Filters', skuCount: 18, units: 260, inUnits: 4, outUnits: 5, activityUnits: 9, isDemo: true },
+      { id: 'demo-a03', code: 'A3', zone: 'Engine', skuCount: 9, units: 120, inUnits: 1, outUnits: 0, activityUnits: 1, isDemo: true },
+      { id: 'demo-a04', code: 'A4', zone: 'Engine', skuCount: 22, units: 280, inUnits: 1, outUnits: 1, activityUnits: 2, isDemo: true },
+      { id: 'demo-a05', code: 'A5', zone: 'Gaskets', skuCount: 6, units: 68, inUnits: 0, outUnits: 1, activityUnits: 1, isDemo: true },
+      { id: 'demo-a06', code: 'A6', zone: 'Belts', skuCount: 0, units: 0, inUnits: 0, outUnits: 0, activityUnits: 0, isDemo: true },
     ],
   },
   {
     aisle: 'B',
     items: [
-      { id: 'demo-b04', code: 'B4', zone: 'Electrical', skuCount: 15, units: 204, outUnits: 61, outCount: 15, activityPct: 62, isDemo: true },
-      { id: 'demo-b08', code: 'B8', zone: 'Sensors', skuCount: 11, units: 152, outUnits: 24, outCount: 6, activityPct: 25, isDemo: true },
-      { id: 'demo-b10', code: 'B10', zone: 'Brakes', skuCount: 17, units: 230, outUnits: 74, outCount: 18, activityPct: 76, isDemo: true },
-      { id: 'demo-b12', code: 'B12', zone: 'Heavy Hydraulics', skuCount: 24, units: 312, outUnits: 98, outCount: 27, activityPct: 100, isDemo: true },
-      { id: 'demo-b14', code: 'B14', zone: 'Valves', skuCount: 8, units: 96, outUnits: 12, outCount: 3, activityPct: 12, isDemo: true },
-      { id: 'demo-b16', code: 'B16', zone: 'Clutches', skuCount: 13, units: 174, outUnits: 44, outCount: 11, activityPct: 45, isDemo: true },
+      { id: 'demo-b04', code: 'B4', zone: 'Electrical', skuCount: 15, units: 204, inUnits: 2, outUnits: 0, activityUnits: 2, isDemo: true },
+      { id: 'demo-b08', code: 'B8', zone: 'Sensors', skuCount: 11, units: 152, inUnits: 0, outUnits: 1, activityUnits: 1, isDemo: true },
+      { id: 'demo-b10', code: 'B10', zone: 'Brakes', skuCount: 17, units: 230, inUnits: 2, outUnits: 2, activityUnits: 4, isDemo: true },
+      { id: 'demo-b12', code: 'B12', zone: 'Heavy Hydraulics', skuCount: 24, units: 312, inUnits: 6, outUnits: 5, activityUnits: 11, isDemo: true },
+      { id: 'demo-b14', code: 'B14', zone: 'Valves', skuCount: 8, units: 96, inUnits: 0, outUnits: 0, activityUnits: 0, isDemo: true },
+      { id: 'demo-b16', code: 'B16', zone: 'Clutches', skuCount: 13, units: 174, inUnits: 0, outUnits: 2, activityUnits: 2, isDemo: true },
     ],
   },
   {
     aisle: 'C',
     items: [
-      { id: 'demo-c01', code: 'C1', zone: 'Bearings', skuCount: 19, units: 272, outUnits: 78, outCount: 21, activityPct: 80, isDemo: true },
-      { id: 'demo-c02', code: 'C2', zone: 'Seals', skuCount: 12, units: 145, outUnits: 26, outCount: 7, activityPct: 27, isDemo: true },
-      { id: 'demo-c03', code: 'C3', zone: 'Axle Parts', skuCount: 21, units: 256, outUnits: 48, outCount: 12, activityPct: 49, isDemo: true },
-      { id: 'demo-c04', code: 'C4', zone: 'Pneumatics', skuCount: 7, units: 84, outUnits: 9, outCount: 2, activityPct: 9, isDemo: true },
-      { id: 'demo-c05', code: 'C5', zone: 'Hoses', skuCount: 0, units: 0, outUnits: 0, outCount: 0, activityPct: 0, isDemo: true },
-      { id: 'demo-c06', code: 'C6', zone: 'Fasteners', skuCount: 16, units: 218, outUnits: 66, outCount: 16, activityPct: 67, isDemo: true },
+      { id: 'demo-c01', code: 'C1', zone: 'Bearings', skuCount: 19, units: 272, inUnits: 1, outUnits: 0, activityUnits: 1, isDemo: true },
+      { id: 'demo-c02', code: 'C2', zone: 'Seals', skuCount: 12, units: 145, inUnits: 0, outUnits: 0, activityUnits: 0, isDemo: true },
+      { id: 'demo-c03', code: 'C3', zone: 'Axle Parts', skuCount: 21, units: 256, inUnits: 0, outUnits: 0, activityUnits: 0, isDemo: true },
+      { id: 'demo-c04', code: 'C4', zone: 'Pneumatics', skuCount: 7, units: 84, inUnits: 0, outUnits: 0, activityUnits: 0, isDemo: true },
+      { id: 'demo-c05', code: 'C5', zone: 'Hoses', skuCount: 0, units: 0, inUnits: 0, outUnits: 0, activityUnits: 0, isDemo: true },
+      { id: 'demo-c06', code: 'C6', zone: 'Fasteners', skuCount: 16, units: 218, inUnits: 0, outUnits: 0, activityUnits: 0, isDemo: true },
     ],
   },
   {
     aisle: 'D',
     items: [
-      { id: 'demo-d01', code: 'D1', zone: 'Lubes', skuCount: 14, units: 186, outUnits: 42, outCount: 10, activityPct: 43, isDemo: true },
-      { id: 'demo-d02', code: 'D2', zone: 'Coolants', skuCount: 20, units: 266, outUnits: 72, outCount: 17, activityPct: 73, isDemo: true },
-      { id: 'demo-d03', code: 'D3', zone: 'Lighting', skuCount: 10, units: 112, outUnits: 14, outCount: 4, activityPct: 14, isDemo: true },
-      { id: 'demo-d04', code: 'D4', zone: 'Body Parts', skuCount: 17, units: 244, outUnits: 29, outCount: 8, activityPct: 30, isDemo: true },
-      { id: 'demo-d05', code: 'D5', zone: 'Hardware', skuCount: 9, units: 98, outUnits: 6, outCount: 2, activityPct: 6, isDemo: true },
-      { id: 'demo-d06', code: 'D6', zone: 'Wipers', skuCount: 23, units: 294, outUnits: 88, outCount: 22, activityPct: 90, isDemo: true },
+      { id: 'demo-d01', code: 'D1', zone: 'Lubes', skuCount: 14, units: 186, inUnits: 1, outUnits: 0, activityUnits: 1, isDemo: true },
+      { id: 'demo-d02', code: 'D2', zone: 'Coolants', skuCount: 20, units: 266, inUnits: 0, outUnits: 1, activityUnits: 1, isDemo: true },
+      { id: 'demo-d03', code: 'D3', zone: 'Lighting', skuCount: 10, units: 112, inUnits: 0, outUnits: 0, activityUnits: 0, isDemo: true },
+      { id: 'demo-d04', code: 'D4', zone: 'Body Parts', skuCount: 17, units: 244, inUnits: 0, outUnits: 0, activityUnits: 0, isDemo: true },
+      { id: 'demo-d05', code: 'D5', zone: 'Hardware', skuCount: 9, units: 98, inUnits: 0, outUnits: 0, activityUnits: 0, isDemo: true },
+      { id: 'demo-d06', code: 'D6', zone: 'Wipers', skuCount: 23, units: 294, inUnits: 0, outUnits: 0, activityUnits: 0, isDemo: true },
     ],
   },
 ];
@@ -1271,8 +1271,9 @@ interface AisleGroupSummary {
   totalCount: number;
   totalSkus: number;
   totalUnits: number;
+  totalInUnits: number;
   totalOutUnits: number;
-  groupActivityPct: number;
+  totalActivityUnits: number;
 }
 
 export function RackCapacityMatrix({
@@ -1290,15 +1291,17 @@ export function RackCapacityMatrix({
 
   const grouped = useMemo(() => {
     const finalizeGroups = (rawGroups: Array<{ aisle: string; items: RackCellView[] }>): AisleGroupSummary[] => {
-      const prelim = rawGroups.map(({ aisle, items }) => {
+      return rawGroups.map(({ aisle, items }) => {
         let occupiedCount = 0;
         let totalSkus = 0;
         let totalUnits = 0;
+        let totalInUnits = 0;
         let totalOutUnits = 0;
         for (const item of items) {
-          if (item.units > 0 || item.outUnits > 0) occupiedCount += 1;
+          if (item.units > 0 || item.activityUnits > 0) occupiedCount += 1;
           totalSkus += item.skuCount;
           totalUnits += item.units;
+          totalInUnits += item.inUnits;
           totalOutUnits += item.outUnits;
         }
         return {
@@ -1308,19 +1311,11 @@ export function RackCapacityMatrix({
           totalCount: items.length,
           totalSkus,
           totalUnits,
+          totalInUnits,
           totalOutUnits,
-          groupActivityPct: 0,
+          totalActivityUnits: totalInUnits + totalOutUnits,
         };
       });
-
-      const maxGroupOut = Math.max(0, ...prelim.map((g) => g.totalOutUnits));
-      if (maxGroupOut > 0) {
-        for (const g of prelim) {
-          g.groupActivityPct =
-            g.totalOutUnits > 0 ? Math.round((g.totalOutUnits / maxGroupOut) * 100) : 0;
-        }
-      }
-      return prelim;
     };
 
     if (previewMode) {
@@ -1359,53 +1354,49 @@ export function RackCapacityMatrix({
       statsByRack.set(b.rackId, cur);
     }
 
-    // Build outgoing activity map from OUT / TRANSFER_OUT movements
+    // Build IN + OUT activity map from IN / TRANSFER_IN / OUT / TRANSFER_OUT movements
     const rackIdByCode = new Map<string, string>();
+    const rackIdSet = new Set<string>();
     for (const r of racks) {
+      rackIdSet.add(r.id);
       const normalized = (r.code || '').trim().toUpperCase();
       if (normalized) rackIdByCode.set(normalized, r.id);
     }
 
-    const outByRack = new Map<string, { outUnits: number; outCount: number }>();
+    const activityByRack = new Map<string, { inUnits: number; outUnits: number }>();
     for (const m of movements) {
-      if (m.type !== 'OUT' && m.type !== 'TRANSFER_OUT') continue;
+      const isIn = m.type === 'IN' || m.type === 'TRANSFER_IN';
+      const isOut = m.type === 'OUT' || m.type === 'TRANSFER_OUT';
+      if (!isIn && !isOut) continue;
       const qty = Math.abs(Number(m.quantity) || 0);
       if (qty <= 0) continue;
       const targetId =
-        m.rackId && rackIdByCode.size > 0 && racks.some((r) => r.id === m.rackId)
+        m.rackId && rackIdSet.has(m.rackId)
           ? m.rackId
           : rackIdByCode.get((m.rackCode || '').trim().toUpperCase()) ?? m.rackId;
       if (!targetId) continue;
-      const cur = outByRack.get(targetId) ?? { outUnits: 0, outCount: 0 };
-      cur.outUnits += qty;
-      cur.outCount += 1;
-      outByRack.set(targetId, cur);
+      const cur = activityByRack.get(targetId) ?? { inUnits: 0, outUnits: 0 };
+      if (isIn) cur.inUnits += qty;
+      if (isOut) cur.outUnits += qty;
+      activityByRack.set(targetId, cur);
     }
 
-    let maxOutUnits = 0;
     let occupiedCount = 0;
     const enriched: RackCellView[] = racks.map((r) => {
       const stat = statsByRack.get(r.id) ?? { skuCount: 0, units: 0 };
-      const outStat = outByRack.get(r.id) ?? { outUnits: 0, outCount: 0 };
+      const act = activityByRack.get(r.id) ?? { inUnits: 0, outUnits: 0 };
       if (stat.units > 0) occupiedCount += 1;
-      if (outStat.outUnits > maxOutUnits) maxOutUnits = outStat.outUnits;
       return {
         id: r.id,
         code: r.code,
         zone: r.zone || r.name || '',
         skuCount: stat.skuCount,
         units: stat.units,
-        outUnits: outStat.outUnits,
-        outCount: outStat.outCount,
-        activityPct: 0,
+        inUnits: act.inUnits,
+        outUnits: act.outUnits,
+        activityUnits: act.inUnits + act.outUnits,
       };
     });
-
-    if (maxOutUnits > 0) {
-      for (const e of enriched) {
-        e.activityPct = e.outUnits > 0 ? Math.round((e.outUnits / maxOutUnits) * 100) : 0;
-      }
-    }
 
     const groupsMap = new Map<string, RackCellView[]>();
     for (const item of enriched) {
@@ -1449,38 +1440,46 @@ export function RackCapacityMatrix({
     };
   }, [racks, balances, movements, hoveredRackId, hoveredAisle, selectedAisle, previewMode]);
 
-  // Activity color coding: Green = high outgoing, Blue = medium, Orange = low outgoing, Slate = no outgoing
-  const cellColorClass = (pct: number): string => {
-    if (pct <= 0) {
+  // Shared IN/OUT quantity threshold color coding:
+  // 0 = Slate (no movement), 1 = Orange (low), 2 = Blue (medium), 3+ = Green (high)
+  const cellColorClass = (qty: number): string => {
+    if (qty <= 0) {
       return 'bg-slate-100 text-slate-500 border-slate-200/80 dark:bg-white/[0.04] dark:text-slate-400 dark:border-white/[0.07]';
     }
-    if (pct >= 70) {
+    if (qty >= 3) {
       return 'bg-emerald-500 text-white border-emerald-500 shadow-sm shadow-emerald-500/25';
     }
-    if (pct >= 35) {
+    if (qty === 2) {
       return 'bg-blue-600/90 text-white border-blue-500/80 dark:bg-blue-500/85 dark:border-blue-400/50 shadow-sm shadow-blue-500/20';
     }
     return 'bg-orange-500 text-white border-orange-500 shadow-sm shadow-orange-500/25';
   };
 
-  const dotColorClass = (pct: number): string => {
-    if (pct <= 0) return 'bg-slate-200 dark:bg-white/10';
-    if (pct >= 70) return 'bg-emerald-500';
-    if (pct >= 35) return 'bg-blue-500';
+  const dotColorClass = (qty: number): string => {
+    if (qty <= 0) return 'bg-slate-200 dark:bg-white/10';
+    if (qty >= 3) return 'bg-emerald-500';
+    if (qty === 2) return 'bg-blue-500';
     return 'bg-orange-500';
   };
 
-  const badgeToneClass = (pct: number): string => {
-    if (pct <= 0) {
+  const badgeToneClass = (qty: number): string => {
+    if (qty <= 0) {
       return 'bg-slate-100 text-slate-600 border-slate-200/80 dark:bg-white/[0.06] dark:text-slate-300 dark:border-white/[0.08]';
     }
-    if (pct >= 70) {
+    if (qty >= 3) {
       return 'bg-emerald-500 text-white border-emerald-500 shadow-sm shadow-emerald-500/25';
     }
-    if (pct >= 35) {
+    if (qty === 2) {
       return 'bg-blue-600 text-white border-blue-500 dark:bg-blue-500/85 dark:border-blue-400/60 shadow-sm shadow-blue-500/20';
     }
     return 'bg-orange-500 text-white border-orange-500 shadow-sm shadow-orange-500/25';
+  };
+
+  const activityTextClass = (qty: number): string => {
+    if (qty >= 3) return 'text-emerald-600 dark:text-emerald-400';
+    if (qty === 2) return 'text-blue-600 dark:text-blue-400';
+    if (qty > 0) return 'text-orange-600 dark:text-orange-400';
+    return 'text-slate-500 dark:text-slate-400';
   };
 
   const activeAisle = grouped.activeAisleObj;
@@ -1518,14 +1517,14 @@ export function RackCapacityMatrix({
                 </span>{' '}
                 · {activeAisle.occupiedCount} / {activeAisle.totalCount}{' '}
                 {language === 'hi' ? 'सक्रिय' : 'active'} ·{' '}
-                {activeAisle.totalOutUnits.toLocaleString()}{' '}
-                {language === 'hi' ? 'आउट' : 'out'}
+                {activeAisle.totalInUnits.toLocaleString()} {language === 'hi' ? 'इन' : 'in'} ·{' '}
+                {activeAisle.totalOutUnits.toLocaleString()} {language === 'hi' ? 'आउट' : 'out'}
               </>
             ) : (
               <>
                 {grouped.occupiedCount.toLocaleString()} / {grouped.totalRacks.toLocaleString()}{' '}
                 {language === 'hi' ? 'रैक सक्रिय' : 'racks occupied'} ·{' '}
-                {language === 'hi' ? 'आउट एक्टिविटी के अनुसार रंग' : 'colored by OUT activity'}
+                {language === 'hi' ? 'IN/OUT मात्रा के अनुसार रंग' : 'colored by IN/OUT qty'}
               </>
             )}
           </p>
@@ -1548,16 +1547,11 @@ export function RackCapacityMatrix({
               {grouped.hovered.zone ? ` • ${grouped.hovered.zone}` : ''}
             </span>
             <span
-              className={`font-mono tabular-nums font-semibold whitespace-nowrap shrink-0 ${
-                grouped.hovered.activityPct >= 70
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : grouped.hovered.activityPct >= 35
-                    ? 'text-blue-600 dark:text-blue-400'
-                    : grouped.hovered.outUnits > 0
-                      ? 'text-orange-600 dark:text-orange-400'
-                      : 'text-slate-500 dark:text-slate-400'
-              }`}
+              className={`font-mono tabular-nums font-semibold whitespace-nowrap shrink-0 ${activityTextClass(
+                grouped.hovered.activityUnits
+              )}`}
             >
+              {grouped.hovered.inUnits.toLocaleString()} {language === 'hi' ? 'इन' : 'in'} ·{' '}
               {grouped.hovered.outUnits.toLocaleString()} {language === 'hi' ? 'आउट' : 'out'} ·{' '}
               {grouped.hovered.units.toLocaleString()} {language === 'hi' ? 'स्टॉक' : 'stock'}
             </span>
@@ -1569,16 +1563,12 @@ export function RackCapacityMatrix({
               {language === 'hi' ? 'रैक' : grouped.hoveredAisleSummary.totalCount === 1 ? 'rack' : 'racks'}
             </span>
             <span
-              className={`font-mono tabular-nums font-semibold whitespace-nowrap shrink-0 ${
-                grouped.hoveredAisleSummary.groupActivityPct >= 70
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : grouped.hoveredAisleSummary.groupActivityPct >= 35
-                    ? 'text-blue-600 dark:text-blue-400'
-                    : grouped.hoveredAisleSummary.totalOutUnits > 0
-                      ? 'text-orange-600 dark:text-orange-400'
-                      : 'text-slate-500 dark:text-slate-400'
-              }`}
+              className={`font-mono tabular-nums font-semibold whitespace-nowrap shrink-0 ${activityTextClass(
+                grouped.hoveredAisleSummary.totalActivityUnits
+              )}`}
             >
+              {grouped.hoveredAisleSummary.totalInUnits.toLocaleString()}{' '}
+              {language === 'hi' ? 'इन' : 'in'} ·{' '}
               {grouped.hoveredAisleSummary.totalOutUnits.toLocaleString()}{' '}
               {language === 'hi' ? 'आउट' : 'out'} ·{' '}
               {grouped.hoveredAisleSummary.totalUnits.toLocaleString()}{' '}
@@ -1592,16 +1582,11 @@ export function RackCapacityMatrix({
               {grouped.hovered.zone ? ` • ${grouped.hovered.zone}` : ''}
             </span>
             <span
-              className={`font-mono tabular-nums font-semibold whitespace-nowrap shrink-0 ${
-                grouped.hovered.activityPct >= 70
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : grouped.hovered.activityPct >= 35
-                    ? 'text-blue-600 dark:text-blue-400'
-                    : grouped.hovered.outUnits > 0
-                      ? 'text-orange-600 dark:text-orange-400'
-                      : 'text-slate-500 dark:text-slate-400'
-              }`}
+              className={`font-mono tabular-nums font-semibold whitespace-nowrap shrink-0 ${activityTextClass(
+                grouped.hovered.activityUnits
+              )}`}
             >
+              {grouped.hovered.inUnits.toLocaleString()} {language === 'hi' ? 'इन' : 'in'} ·{' '}
               {grouped.hovered.outUnits.toLocaleString()} {language === 'hi' ? 'आउट' : 'out'} ·{' '}
               {grouped.hovered.units.toLocaleString()} {language === 'hi' ? 'स्टॉक' : 'stock'}
             </span>
@@ -1674,9 +1659,9 @@ export function RackCapacityMatrix({
                 onMouseLeave={() => {
                   if (!grouped.isSample) setHoveredRackId(null);
                 }}
-                title={`${cell.code}${cell.zone ? ` • ${cell.zone}` : ''} | Out: ${cell.outUnits} units (${cell.outCount} moves) | Stock: ${cell.units} units (${cell.skuCount} SKUs)`}
+                title={`${cell.code}${cell.zone ? ` • ${cell.zone}` : ''} | In: ${cell.inUnits} | Out: ${cell.outUnits} | Stock: ${cell.units} units (${cell.skuCount} SKUs)`}
                 className={`h-9 px-1.5 rounded-lg border text-[10px] font-mono font-bold tabular-nums transition-all duration-200 ease-in-out hover:scale-105 cursor-pointer flex flex-col items-center justify-center leading-none ${cellColorClass(
-                  cell.activityPct
+                  cell.activityUnits
                 )} ${
                   grouped.hovered?.id === cell.id
                     ? 'ring-2 ring-slate-900/40 dark:ring-white/60 scale-105 z-10'
@@ -1684,8 +1669,8 @@ export function RackCapacityMatrix({
                 }`}
               >
                 <span className="truncate max-w-full">{cell.code}</span>
-                <span className="text-[8px] font-medium opacity-85 mt-0.5">
-                  {cell.outUnits > 0 ? `${cell.outUnits} out` : '0 out'}
+                <span className="text-[8px] font-medium opacity-90 mt-0.5 whitespace-nowrap">
+                  {cell.inUnits}/{cell.outUnits}
                 </span>
               </button>
             ))}
@@ -1693,7 +1678,7 @@ export function RackCapacityMatrix({
         </div>
       ) : (
         /* Top-level overview: clean A, B, C, D, E... cards — click to open all racks inside */
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 flex-1 max-h-[268px] overflow-y-auto pr-0.5 content-start">
+        <div className="rs-dashboard-grid gap-2 flex-1 max-h-[320px] sm:max-h-[268px] overflow-y-auto pr-0.5 content-start">
           {grouped.aisles.map((group) => (
             <button
               key={group.aisle}
@@ -1702,14 +1687,14 @@ export function RackCapacityMatrix({
               onMouseEnter={() => setHoveredAisle(group.aisle)}
               onFocus={() => setHoveredAisle(group.aisle)}
               onMouseLeave={() => setHoveredAisle(null)}
-              title={`${group.aisle}: ${group.totalCount} racks · ${group.totalOutUnits.toLocaleString()} out · ${group.totalUnits.toLocaleString()} stock`}
+              title={`${group.aisle}: ${group.totalCount} racks · ${group.totalInUnits.toLocaleString()} in · ${group.totalOutUnits.toLocaleString()} out · ${group.totalUnits.toLocaleString()} stock`}
               className="group text-left rounded-xl p-2.5 border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/80 hover:bg-white dark:bg-white/[0.03] dark:hover:bg-white/[0.07] hover:border-emerald-400/50 dark:hover:border-emerald-400/40 transition-all duration-200 cursor-pointer flex flex-col gap-2"
             >
               <div className="flex items-center justify-between gap-1.5">
                 <div className="flex items-center gap-2 min-w-0">
                   <span
                     className={`w-9 h-9 rounded-lg border text-base font-mono font-extrabold flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${badgeToneClass(
-                      group.groupActivityPct
+                      group.totalActivityUnits
                     )}`}
                   >
                     {group.aisle}
@@ -1719,16 +1704,11 @@ export function RackCapacityMatrix({
                       {group.totalCount} {language === 'hi' ? 'रैक' : group.totalCount === 1 ? 'rack' : 'racks'}
                     </div>
                     <div
-                      className={`text-[10px] font-mono font-semibold tabular-nums leading-tight mt-0.5 ${
-                        group.groupActivityPct >= 70
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : group.groupActivityPct >= 35
-                            ? 'text-blue-600 dark:text-blue-400'
-                            : group.totalOutUnits > 0
-                              ? 'text-orange-600 dark:text-orange-400'
-                              : 'text-slate-400 dark:text-slate-500'
-                      }`}
+                      className={`text-[10px] font-mono font-semibold tabular-nums leading-tight mt-0.5 ${activityTextClass(
+                        group.totalActivityUnits
+                      )}`}
                     >
+                      {group.totalInUnits.toLocaleString()} {language === 'hi' ? 'इन' : 'in'} ·{' '}
                       {group.totalOutUnits.toLocaleString()} {language === 'hi' ? 'आउट' : 'out'}
                     </div>
                   </div>
@@ -1744,7 +1724,7 @@ export function RackCapacityMatrix({
                 {group.items.slice(0, 10).map((item) => (
                   <span
                     key={item.id}
-                    className={`w-2 h-2 rounded-[2px] ${dotColorClass(item.activityPct)}`}
+                    className={`w-2 h-2 rounded-[2px] ${dotColorClass(item.activityUnits)}`}
                   />
                 ))}
                 {group.items.length > 10 && (
@@ -1770,19 +1750,19 @@ export function RackCapacityMatrix({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="inline-flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-sm bg-slate-200 dark:bg-white/10" />
-            {language === 'hi' ? '0 आउट' : 'No Out'}
+            {language === 'hi' ? '0 इन/आउट' : '0 Qty'}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-sm bg-orange-500" />
-            {language === 'hi' ? 'कम आउट' : 'Low Out'}
+            {language === 'hi' ? '1 (कम)' : '1 (Low)'}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-sm bg-blue-500" />
-            {language === 'hi' ? 'मध्यम' : 'Medium'}
+            {language === 'hi' ? '2 (मध्यम)' : '2 (Medium)'}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
-            {language === 'hi' ? 'ज़्यादा आउट' : 'High Out'}
+            {language === 'hi' ? '3+ (ज़्यादा)' : '3+ (High)'}
           </span>
         </div>
         {!activeAisle && grouped.aisles.length > 0 && (

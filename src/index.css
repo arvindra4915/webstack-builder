@@ -73,6 +73,7 @@
 
   html {
     font-family: var(--font-sans);
+    background-color: #0b0f17;
     scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -82,10 +83,12 @@
   }
 
   body {
-    background-color: var(--rs-canvas);
+    background-color: #0b0f17;
     color: var(--rs-text);
     width: 100%;
     max-width: 100%;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
     overflow-x: clip;
     transition: background-color 300ms ease-in-out, color 300ms ease-in-out;
   }

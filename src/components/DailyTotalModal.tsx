@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BarChart3,
   Calendar,
@@ -288,6 +289,20 @@ export function DailyTotalModal({
     };
   }, [hiddenSeries, previewMode, selectedMonth, vehicleEntries]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const toggleSeries = (key: SeriesKey) => {
@@ -357,20 +372,20 @@ export function DailyTotalModal({
   const barW = Math.max(3, Math.min(7, (groupW - 10 - barGap * (Math.max(1, visibleSeries.length) - 1)) / Math.max(1, visibleSeries.length)));
   const activeRow = hoveredIdx !== null ? rows[hoveredIdx] ?? null : null;
 
-  return (
+  const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/65 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Daily Total Sales Report"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[1260px] max-h-[94vh] flex flex-col rounded-2xl bg-white dark:bg-[#0d1321] border border-slate-200 dark:border-white/10 shadow-2xl overflow-hidden"
+        className="w-full max-w-[1320px] h-[100dvh] sm:h-auto sm:max-h-[94vh] flex flex-col sm:rounded-2xl bg-white dark:bg-[#0d1321] border-0 sm:border border-slate-200 dark:border-white/10 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Modal Header */}
-        <div className="px-4 sm:px-6 py-3.5 bg-[#3f6f78] dark:bg-gradient-to-r dark:from-[#1f444d] dark:to-[#162638] text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-6 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3.5 sm:py-3.5 bg-[#3f6f78] dark:bg-gradient-to-r dark:from-[#1f444d] dark:to-[#162638] text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
               <Calendar className="w-4 h-4" aria-hidden="true" />
@@ -491,7 +506,7 @@ export function DailyTotalModal({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-5 bg-slate-50 dark:bg-[#0b0f19]">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-5 bg-slate-50 dark:bg-[#0b0f19]">
           {/* Compact Summary Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
             {SERIES_META.map((s) => (
@@ -500,6 +515,8 @@ export function DailyTotalModal({
                 type="button"
                 onClick={() => toggleSeries(s.key)}
                 className={`rounded-xl px-3 py-2 text-left border transition-all cursor-pointer ${
+                  s.key === 'grandTotal' ? 'col-span-2 sm:col-span-1' : ''
+                } ${
                   hiddenSeries[s.key]
                     ? 'opacity-40 bg-slate-100 dark:bg-white/[0.02] border-slate-200 dark:border-white/5'
                     : 'bg-white dark:bg-slate-900/70 border-slate-200/80 dark:border-white/10 shadow-sm'
@@ -713,11 +730,11 @@ export function DailyTotalModal({
               <div className="px-4 py-2 bg-[#4a7c85] dark:bg-[#1f444d] text-white text-center font-display font-bold tracking-wider uppercase text-sm">
                 DAILY TOTAL — {formatMonthLabel(selectedMonth, language)}
               </div>
-              <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
+              <div className="overflow-x-auto">
                 <table className="w-full text-xs border-collapse font-mono tabular-nums">
-                  <thead className="sticky top-0 z-10 bg-[#1e3d3b] dark:bg-slate-950 text-white text-[11px]">
+                  <thead className="bg-[#1e3d3b] dark:bg-slate-950 text-white text-[11px]">
                     <tr>
-                      <th className="py-2 px-3 text-left italic font-semibold border-r border-white/15 whitespace-nowrap">
+                      <th className="sticky left-0 z-10 bg-[#1e3d3b] dark:bg-slate-950 py-2 px-3 text-left italic font-semibold border-r border-white/15 whitespace-nowrap">
                         DATE
                       </th>
                       <th className="py-2 px-3 text-right font-semibold border-r border-white/15 whitespace-nowrap">
@@ -757,9 +774,15 @@ export function DailyTotalModal({
                           }`}
                         >
                           <td
-                            className={`py-1.5 px-3 font-bold border-r border-slate-200 dark:border-white/[0.08] whitespace-nowrap text-slate-900 dark:text-slate-100 ${
-                              isLast ? 'font-extrabold' : ''
-                            }`}
+                            className={`sticky left-0 z-[1] py-1.5 px-3 font-bold border-r border-slate-200 dark:border-white/[0.08] whitespace-nowrap text-slate-900 dark:text-slate-100 ${
+                              hoveredIdx === idx
+                                ? 'bg-blue-50 dark:bg-[#14223a]'
+                                : isToday
+                                  ? 'bg-emerald-50 dark:bg-[#102423]'
+                                  : idx % 2 === 1
+                                    ? 'bg-slate-50 dark:bg-[#141a2a]'
+                                    : 'bg-white dark:bg-[#0f172a]'
+                            } ${isLast ? 'font-extrabold' : ''}`}
                           >
                             {r.label}
                           </td>
@@ -806,9 +829,9 @@ export function DailyTotalModal({
                       );
                     })}
                   </tbody>
-                  <tfoot className="sticky bottom-0 z-10 bg-[#b8cbc3] dark:bg-[#1a3330] text-slate-900 dark:text-emerald-100 font-bold border-t-2 border-slate-400 dark:border-emerald-500/40">
+                  <tfoot className="bg-[#b8cbc3] dark:bg-[#1a3330] text-slate-900 dark:text-emerald-100 font-bold border-t-2 border-slate-400 dark:border-emerald-500/40">
                     <tr>
-                      <td className="py-2 px-3 font-sans border-r border-slate-400/50 dark:border-white/15 whitespace-nowrap">
+                      <td className="sticky left-0 z-[1] bg-[#b8cbc3] dark:bg-[#1a3330] py-2 px-3 font-sans border-r border-slate-400/50 dark:border-white/15 whitespace-nowrap">
                         Grand Total
                       </td>
                       <td className="py-2 px-3 text-right border-r border-slate-400/50 dark:border-white/15 whitespace-nowrap">
@@ -844,4 +867,6 @@ export function DailyTotalModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

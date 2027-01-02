@@ -84,7 +84,7 @@ test('2. public/_headers, public/robots.txt, and public/manifest.json match stri
   assert.equal(manifest.short_name, 'RackStock');
   assert.equal(manifest.start_url, '/');
   assert.equal(manifest.display, 'standalone');
-  assert.equal(manifest.theme_color, '#1d4ed8');
+  assert.equal(manifest.theme_color, '#0b0f17');
   assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2);
   assert.ok(manifest.icons.some((i: { sizes: string }) => i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i: { sizes: string }) => i.sizes === '512x512'));

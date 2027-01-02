@@ -567,8 +567,8 @@ export function AppShell({
       {/* Main Column */}
       <div className="flex-1 w-full max-w-full min-w-0 flex flex-col">
         {/* Mobile Sticky Header (52px) */}
-        <header className="lg:hidden rs-navbar rs-glass-panel sticky top-0 z-30 w-full max-w-full h-[52px] px-3 sm:px-4 gap-2.5 border-x-0 border-t-0 print:hidden">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="lg:hidden rs-navbar rs-glass-panel sticky top-0 z-30 w-full max-w-full h-[52px] px-3 sm:px-4 flex flex-nowrap items-center justify-between gap-2 border-x-0 border-t-0 print:hidden">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             {activeSection !== 'dashboard' ? (
               <button
                 type="button"
@@ -632,9 +632,9 @@ export function AppShell({
                 className="relative h-8 w-[52px] p-0.5 rounded-full bg-slate-200/90 dark:bg-slate-800/90 border border-slate-300/80 dark:border-white/15 flex items-center shrink-0 transition-all duration-300 ease-in-out shadow-inner"
               >
                 <span
-                  className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full shadow-sm transition-transform duration-300 ease-in-out flex items-center justify-center ${
+                  className={`absolute top-0.5 left-0.5 z-10 w-6 h-6 rounded-full shadow-sm transition-transform duration-300 ease-in-out flex items-center justify-center ${
                     darkActive
-                      ? 'translate-x-[20px] bg-gradient-to-br from-blue-500 to-purple-600 text-white shadow-blue-500/40'
+                      ? 'translate-x-[22px] bg-gradient-to-br from-blue-500 to-purple-600 text-white shadow-blue-500/40'
                       : 'translate-x-0 bg-gradient-to-br from-orange-400 to-orange-500 text-white shadow-orange-500/40'
                   }`}
                 >
@@ -645,8 +645,18 @@ export function AppShell({
                   )}
                 </span>
                 <span className="w-full flex items-center justify-between px-1.5 text-slate-400 dark:text-slate-500 pointer-events-none">
-                  <Sun className="w-3 h-3 opacity-60" aria-hidden="true" />
-                  <Moon className="w-3 h-3 opacity-60" aria-hidden="true" />
+                  <Sun
+                    className={`w-3 h-3 transition-opacity duration-200 ${
+                      !darkActive ? 'opacity-0' : 'opacity-60'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <Moon
+                    className={`w-3 h-3 transition-opacity duration-200 ${
+                      darkActive ? 'opacity-0' : 'opacity-60'
+                    }`}
+                    aria-hidden="true"
+                  />
                 </span>
               </button>
             )}
@@ -675,7 +685,7 @@ export function AppShell({
         </header>
 
         {/* Desktop Top Navigation Bar (64px) — zero overflow-x-auto so badges/dropdowns never clip */}
-        <header className="hidden lg:flex rs-navbar rs-glass-panel w-full max-w-full h-16 px-5 gap-4 border-x-0 border-t-0 sticky top-0 z-20 print:hidden">
+        <header className="hidden lg:flex rs-navbar rs-glass-panel w-full max-w-full h-16 px-5 flex-nowrap items-center justify-between gap-4 border-x-0 border-t-0 sticky top-0 z-20 print:hidden">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
               type="button"
